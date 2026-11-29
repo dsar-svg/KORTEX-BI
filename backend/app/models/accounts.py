@@ -47,6 +47,10 @@ class Tenant(Identity, Base):
     sales_channel_rule: Mapped[str] = mapped_column(sa.String(20), server_default=SalesChannelRule.JOURNAL_POS)
     wholesale_erp_values: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
     retail_erp_values: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    erp_companies: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    excluded_partner_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    intercompany_partner_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    exclude_intercompany: Mapped[bool] = mapped_column(server_default=sa.false())
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
 
@@ -70,7 +74,19 @@ class User(Identity, Base):
     erp_salesperson_name: Mapped[str | None] = mapped_column(sa.String(240))
     allowed_modules: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
     allowed_warehouses: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    company_warehouses: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB(none_as_null=True))
+    credential_version: Mapped[int] = mapped_column(server_default="0")
+    must_change_password: Mapped[bool] = mapped_column(server_default=sa.false())
     can_view_margins: Mapped[bool] = mapped_column(server_default=sa.false())
+
+
+class PasswordReset(Identity, Base):
+    __tablename__ = "password_resets"
+
+    actor_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
+    user_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
+    tenant_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tenants.id", ondelete="SET NULL"))
+    occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
 
 class ERPConnection(Identity, TenantScoped, Base):

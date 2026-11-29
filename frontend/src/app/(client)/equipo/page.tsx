@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 type Member = {
   id: string; email: string; full_name: string; role: Role; erp_salesperson_name: string | null;
   allowed_modules: Module[]; allowed_warehouses: string[]; can_view_margins: boolean;
+  company_warehouses: Record<string, string[]> | null;
 };
 
 export default function Team() {
@@ -36,6 +37,9 @@ export default function Team() {
       full_name: form.get("full_name"), role, erp_salesperson_name: form.get("erp_salesperson_name") || null,
       allowed_modules: form.getAll("module"), allowed_warehouses: form.getAll("warehouse"),
       can_view_margins: role === "area_manager" && form.has("can_view_margins"),
+      company_warehouses: profile.companies.length ? Object.fromEntries(profile.companies
+        .filter(({ id }) => form.has(`company-${id}`))
+        .map(({ id }) => [id, form.getAll(`warehouses-${id}`)])) : null,
       ...(selected ? {} : { email: form.get("email"), password: form.get("password") }),
     };
     try {
@@ -89,13 +93,31 @@ export default function Team() {
             <input type="checkbox" name="module" value={module} defaultChecked={selected?.allowed_modules.includes(module)} />{labels[module]}
           </label>)}
         </fieldset>
-        <fieldset className="flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-line p-3">
+        {profile.companies.length ? <fieldset className="grid gap-3 rounded-xl border border-line p-3">
+          <legend className="px-2 font-semibold">Razones sociales y almacenes permitidos</legend>
+          {profile.companies.map((company) => {
+            const legacy = profile.companies.length === 1 && selected?.company_warehouses == null && !!selected?.allowed_warehouses.length;
+            const permitted = selected?.company_warehouses?.[company.id] ?? (legacy ? selected?.allowed_warehouses : []);
+            return <div key={company.id} className="rounded-lg border border-line p-3">
+              <label className="flex items-center gap-2 font-semibold">
+                <input type="checkbox" name={`company-${company.id}`} defaultChecked={legacy || !!selected?.company_warehouses?.[company.id]} />
+                {company.name}
+              </label>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 pl-5 text-sm">
+                {company.warehouses.map((warehouse) => <label key={warehouse} className="flex items-center gap-2">
+                  <input type="checkbox" name={`warehouses-${company.id}`} value={warehouse} defaultChecked={permitted?.includes(warehouse)} />{warehouse}
+                </label>)}
+                {!company.warehouses.length && <span className="text-muted">Todavía no hay almacenes sincronizados.</span>}
+              </div>
+            </div>;
+          })}
+        </fieldset> : <fieldset className="flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-line p-3">
           <legend className="px-2 font-semibold">Almacenes permitidos</legend>
           {Array.from(new Set([...profile.warehouses, ...selected?.allowed_warehouses ?? []])).map((warehouse) =>
             <label key={warehouse} className="flex items-center gap-2"><input type="checkbox" name="warehouse" value={warehouse}
               defaultChecked={selected?.allowed_warehouses.includes(warehouse)} />{warehouse}</label>)}
           {!profile.warehouses.length && !selected?.allowed_warehouses.length && <span className="text-muted">Todavía no hay almacenes disponibles.</span>}
-        </fieldset>
+        </fieldset>}
         {role === "area_manager" && <label className="flex items-center gap-2"><input type="checkbox" name="can_view_margins" defaultChecked={selected?.can_view_margins} /> Permitir ver costos y márgenes</label>}
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
         <Button type="submit" className="justify-self-end" disabled={pending}>{pending ? "Guardando…" : "Guardar usuario"}</Button>

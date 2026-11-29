@@ -17,12 +17,18 @@ class Login(BaseModel):
     password: Annotated[str, StringConstraints(max_length=256)]
 
 
+class ChangePassword(BaseModel):
+    current_password: Annotated[str, StringConstraints(max_length=256)]
+    new_password: Annotated[str, StringConstraints(min_length=16, max_length=256)]
+
+
 class MemberConfig(BaseModel):
     full_name: Name
     role: Literal[Role.AREA_MANAGER, Role.SALES_REP]
     erp_salesperson_name: Name | None = None
     allowed_modules: list[Module] = Field(default_factory=list, max_length=5)
     allowed_warehouses: list[Name] = Field(default_factory=list, max_length=200)
+    company_warehouses: dict[str, Annotated[list[Name], Field(max_length=200)]] | None = Field(default=None, max_length=5)
     can_view_margins: bool = False
 
 
@@ -64,3 +70,9 @@ class ConnectorConfig(BaseModel):
     db_name: Name
     username: Name
     api_key: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
+
+
+class ERPScopeConfig(BaseModel):
+    company_ids: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(min_length=1, max_length=5)
+    exclude_intercompany: bool = False
+    employee_partner_ids: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(default_factory=list, max_length=2000)

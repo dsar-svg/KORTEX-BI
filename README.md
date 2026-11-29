@@ -148,6 +148,16 @@ En `/superadmin/tenants`, activa la segmentación y elige el origen de los canal
 
 En instalaciones existentes, ejecuta `alembic upgrade head` desde `backend`. En la base de demostración, vuelve a ejecutar `python seed.py` para clasificar las facturas de Ferretería Industrial KÓRTEX. TechCore tiene la segmentación desactivada.
 
+## Razones sociales, permisos y exclusiones
+
+En **SuperAdmin → Conectores ERP**, guarda las credenciales, prueba la conexión y selecciona las razones sociales en **Alcance de la sincronización**. Pulso permite una, Brújula dos y Estratega hasta cinco. Las razones sociales de un mismo espacio KÓRTEX deben usar su moneda base. Revisa el impacto de las exclusiones para ventas entre compañías del grupo o a contactos de empleados, guarda el alcance y sincroniza.
+
+Las exclusiones afectan ventas, márgenes, rankings y consultas comerciales del agente. La cartera e inventario conservan las operaciones reales. El administrador del cliente asigna razones sociales y almacenes en **Equipo**. Al migrar un conector previo, selecciona el alcance, sincroniza y confirma los permisos de los usuarios antes de entregarles acceso a las nuevas razones sociales.
+
+Desde **SuperAdmin → Empresas → Usuarios**, soporte puede restablecer una contraseña. La clave temporal se muestra al terminar la operación, invalida las sesiones previas y debe cambiarse al iniciar sesión.
+
+Los reportes y las respuestas del Agente Estratega permiten descargar Excel y PDF con sus gráficas. En las tarjetas con **Ver detalle** se abre el desglose para los filtros seleccionados.
+
 ## Suscripciones y setup ERP
 
 Dirección consulta el plan activo y las tarifas en **Suscripción y Facturación** (`/suscripcion`). La consola SuperAdmin muestra los mismos planes al crear o editar una empresa y calcula el pago único del ERP según el plan y la complejidad elegida. Tier 3 muestra el rango de cotización en USD.
@@ -160,7 +170,7 @@ Dirección consulta el plan activo y las tarifas en **Suscripción y Facturació
 
 ## Operación
 
-En `/superadmin`, registra la empresa con su cuenta de dirección y guarda las credenciales del ERP. La cuenta de Odoo debe poder leer facturas contabilizadas, productos, ubicaciones, existencias y, cuando estén instalados, los módulos de ventas y almacén. La sincronización importa una instantánea de la compañía predeterminada del usuario de Odoo y reemplaza los datos de esa empresa en una transacción. Las facturas sin un almacén de origen inequívoco aparecen únicamente para dirección sin filtro de almacén.
+En `/superadmin`, registra la empresa con su cuenta de dirección y guarda las credenciales del ERP. La cuenta de Odoo debe poder leer facturas contabilizadas, productos, ubicaciones, existencias y, cuando estén instalados, los módulos de ventas y almacén. Cada sincronización reemplaza los datos de las razones sociales seleccionadas en una transacción. Las facturas sin un almacén de origen inequívoco aparecen únicamente para dirección sin filtro de almacén.
 
 El conector protege la clave API con AES-256-GCM dentro de un token Fernet autenticado. Las tablas auxiliares de Finanzas guardan saldos de bancos y caja, vencimientos de proveedores y fechas de pago conciliadas. Los saldos y las salidas globales están disponibles para dirección en la vista de todos los almacenes. La cartera muestra saldos actualizados de facturas emitidas hasta el final del período seleccionado. El adaptador Profit Plus define el contrato para la futura implementación SQL Server.
 

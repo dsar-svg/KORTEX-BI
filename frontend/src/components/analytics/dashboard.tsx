@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { BusinessChart } from "@/components/charts/business-chart";
@@ -10,7 +10,8 @@ import { useSession } from "@/components/layout/session";
 import { Card } from "@/components/ui/card";
 import { DataTable, ExcelButton, type Column } from "@/components/ui/data-table";
 import { DashboardSkeleton } from "@/components/ui/dashboard-skeleton";
-import { api, channelLabels, type AnalyticsData } from "@/lib/api";
+import { ReportExport } from "@/components/ui/report-export";
+import { api, labels, channelLabels, type AnalyticsData } from "@/lib/api";
 import { localDate, money, number } from "@/lib/utils";
 
 type AnalyticsModule = "pulso" | "ventas" | "finanzas" | "inventario";
@@ -35,7 +36,7 @@ const stockColumns: Column[] = [
 function Panel({ title, detail, children, className = "", action }: {
   title: string; detail?: string; children: ReactNode; className?: string; action?: ReactNode;
 }) {
-  return <Card className={`grid content-start gap-4 ${className}`}>
+  return <Card data-report-panel={title} className={`grid content-start gap-4 ${className}`}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2>{title}</h2>{detail && <p className="mt-1 text-xs text-muted">{detail}</p>}</div>
       {action}
@@ -51,10 +52,14 @@ function Pulse({ data }: { data: AnalyticsData }) {
   const rows = data.products ?? [];
   return <>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Metric label="Ventas Netas" value={money(m.sales, currency)} detail="En el período seleccionado" icon="wallet-money" change={m.sales_change} />
-      {margins && <Metric label="Margen Bruto Promedio" value={`${number(m.margin_rate, 1)}%`} detail="Sobre las ventas netas" icon="chart-square" tone="teal" />}
-      <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Saldo pendiente al día de hoy" icon="alarm" tone="red" />
-      {"immobilized" in m ? <Metric label="Capital Inmovilizado (>60d)" value={money(m.immobilized, currency)} detail="Existencias sin ventas recientes" icon="box" tone="dark" />
+      <Metric label="Ventas Netas" value={money(m.sales, currency)} detail="En el período seleccionado" icon="wallet-money" change={m.sales_change}
+        breakdown={<BusinessChart kind="area" rows={data.trend ?? []} label="period" currency={currency} series={[sales]} />} />
+      {margins && <Metric label="Margen Bruto Promedio" value={`${number(m.margin_rate, 1)}%`} detail="Sobre las ventas netas" icon="chart-square" tone="teal"
+        breakdown={<BusinessChart kind="area" rows={data.trend ?? []} label="period" currency={currency} series={[sales, costs]} />} />}
+      <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Saldo pendiente al día de hoy" icon="alarm" tone="red"
+        breakdown={<DataTable columns={invoiceColumns} rows={data.overdue_30_invoices ?? []} currency={currency} initialRows={8} />} />
+      {"immobilized" in m ? <Metric label="Capital Inmovilizado (>60d)" value={money(m.immobilized, currency)} detail="Existencias sin ventas recientes" icon="box" tone="dark"
+        breakdown={<DataTable columns={[...stockColumns, { key: "value", label: "Capital", display: "money" }]} rows={data.stock_alerts ?? []} currency={currency} initialRows={8} />} />
         : <Metric label="Ticket Promedio" value={money(m.average_ticket, currency)} detail="Venta neta por factura" icon="bill-list" tone="dark" />}
     </div>
     <div className="grid gap-5 lg:grid-cols-12">
@@ -108,13 +113,18 @@ function Sales({ data }: { data: AnalyticsData }) {
   ];
   return <>
     <div className="grid gap-4 sm:grid-cols-3">
-      <Metric label="Ventas Netas" value={money(m.sales, currency)} detail="En el período seleccionado" icon="wallet-money" change={m.sales_change} />
-      {margins && <Metric label="Utilidad Bruta Real" value={money(m.profit, currency)} detail={`${number(m.margin_rate, 1)}% sobre las ventas netas`} icon="chart-square" tone="teal" />}
+      <Metric label="Ventas Netas" value={money(m.sales, currency)} detail="En el período seleccionado" icon="wallet-money" change={m.sales_change}
+        breakdown={<BusinessChart kind="area" rows={data.trend ?? []} label="period" currency={currency} series={[sales]} />} />
+      {margins && <Metric label="Utilidad Bruta Real" value={money(m.profit, currency)} detail={`${number(m.margin_rate, 1)}% sobre las ventas netas`} icon="chart-square" tone="teal"
+        breakdown={<BusinessChart kind="horizontal" rows={data.categories ?? []} label="category" currency={currency} series={[{ key: "margin", name: "Margen" }]} />} />}
       <Metric label="Ticket Promedio" value={money(m.average_ticket, currency)} detail="Venta neta por factura" icon="bill-list" />
     </div>
     {tenant?.has_dual_sales_channels === true && comparison && <Panel title="Mayor vs. Detal"
       detail="Ventas netas de ambos canales para el período y almacén seleccionados">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2" data-report-values={JSON.stringify({
+        columns: ["Canal", "Ventas netas", "Facturas"],
+        rows: comparison.channels.map((row) => [channelLabels[row.channel], row.sales, row.invoices]),
+      })}>
         {comparison.channels.map((row) => <div key={row.channel}
           className={`grid gap-1 rounded-xl p-4 ${row.channel === "wholesale" ? "bg-brand-soft text-primary" : "bg-teal-soft text-sidebar"}`}>
           <p className="text-sm font-semibold">{channelLabels[row.channel]}</p>
@@ -157,8 +167,10 @@ function Finance({ data }: { data: AnalyticsData }) {
     <div className="grid gap-4 sm:grid-cols-3">
       {"available_liquidity" in m && <Metric label="Liquidez Disponible" value={money(m.available_liquidity, currency)}
         detail={m.available_liquidity == null ? "Saldos bancarios sin fuente conectada" : "Saldo contabilizado de bancos y caja"} icon="wallet" tone="teal" />}
-      <Metric label={role === "sales_rep" ? "Cartera Vencida" : "Total por Cobrar"} value={money(m.receivable, currency)} detail="Saldos contabilizados pendientes" icon="card" />
-      {role === "sales_rep" ? <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Facturas con más de 30 días vencidas" icon="alarm" tone="red" />
+      <Metric label={role === "sales_rep" ? "Cartera Vencida" : "Total por Cobrar"} value={money(m.receivable, currency)} detail="Saldos contabilizados pendientes" icon="card"
+        breakdown={<BusinessChart kind="bar" rows={data.aging ?? []} label="period" currency={currency} series={[amount]} />} />
+      {role === "sales_rep" ? <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Facturas con más de 30 días vencidas" icon="alarm" tone="red"
+        breakdown={<DataTable columns={invoiceColumns} rows={data.overdue_30_invoices ?? []} currency={currency} initialRows={8} />} />
         : <Metric label="Días Promedio Cobro" value={number(m.average_collection_days, 1)}
           detail={m.average_collection_days == null ? "Sin fechas de pago conciliadas" : "Según facturas emitidas en el período"} icon="clock-circle" tone="amber" />}
     </div>
@@ -191,8 +203,10 @@ function Inventory({ data }: { data: AnalyticsData }) {
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {margins && <Metric label="Rotación Anualizada" value={m.stock_turnover == null ? "—" : `${number(m.stock_turnover, 1)}×`} detail="Costo anualizado sobre stock actual" icon="refresh" />}
       {margins && <Metric label="Días de Inventario (DIO)" value={number(m.inventory_days, 1)} detail="Cobertura estimada según rotación" icon="clock-circle" tone="teal" />}
-      <Metric label="SKUs en Quiebre" value={number(m.stockouts)} detail="Disponibilidad igual o menor a cero" icon="box" tone="amber" />
-      {margins && <Metric label="Capital Inmovilizado (>60d)" value={money(m.immobilized, currency)} detail="Existencias valoradas al costo" icon="box" tone="dark" />}
+      <Metric label="SKUs en Quiebre" value={number(m.stockouts)} detail="Disponibilidad igual o menor a cero" icon="box" tone="amber"
+        breakdown={<DataTable columns={stockColumns} rows={data.shortages ?? []} initialRows={8} />} />
+      {margins && <Metric label="Capital Inmovilizado (>60d)" value={money(m.immobilized, currency)} detail="Existencias valoradas al costo" icon="box" tone="dark"
+        breakdown={<DataTable columns={[...stockColumns, { key: "value", label: "Capital", display: "money" }]} rows={data.stock_alerts ?? []} currency={currency} initialRows={8} />} />}
     </div>
     <div className="grid gap-5 lg:grid-cols-12">
       <Panel title="Alertas de Existencias de Baja Rotación" detail="Productos con stock y más de 60 días desde su última venta" className="lg:col-span-7">
@@ -212,15 +226,19 @@ function Inventory({ data }: { data: AnalyticsData }) {
 const views = { pulso: Pulse, ventas: Sales, finanzas: Finance, inventario: Inventory };
 
 export function AnalyticsDashboard({ module }: { module: AnalyticsModule }) {
-  const { start, end, warehouse, channel } = useFilters();
+  const { start, end, warehouse, channel, company } = useFilters();
   const params = new URLSearchParams({ start, end, ...(warehouse ? { warehouse } : {}) });
   if (channel) params.set("channel", channel);
+  if (company) params.set("company_id", company);
   const path = `/analytics/${module}?${params}`;
   return <DashboardRequest key={path} module={module} path={path} />;
 }
 
 function DashboardRequest({ module, path }: { module: AnalyticsModule; path: string }) {
   const [result, setResult] = useState<{ data: AnalyticsData } | { error: string } | null>(null);
+  const report = useRef<HTMLDivElement>(null);
+  const { tenant, companies } = useSession();
+  const filters = useFilters();
   useEffect(() => {
     const controller = new AbortController();
     api<AnalyticsData>(path, { signal: controller.signal })
@@ -235,6 +253,14 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
   if (!result) return <DashboardSkeleton module={module} />;
   const View = views[module];
   return <main className="workspace grid gap-5">
-    {"error" in result ? <p role="alert" className="notice-error">{result.error}</p> : <View data={result.data} />}
+    {"error" in result ? <p role="alert" className="notice-error">{result.error}</p> : <>
+      <div className="flex justify-end">
+        <ReportExport source={report} title={labels[module]} filename={`kortex-${module}-${filters.end}`}
+          context={[tenant?.company_name, companies.find(({ id }) => String(id) === filters.company)?.name,
+            `${localDate(filters.start)} – ${localDate(filters.end)}`, filters.warehouse,
+            filters.channel ? channelLabels[filters.channel] : "", result.data.currency].filter(Boolean).join(" · ")} />
+      </div>
+      <div ref={report} className="grid gap-5"><View data={result.data} /></div>
+    </>}
   </main>;
 }

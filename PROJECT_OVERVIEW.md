@@ -60,7 +60,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
 * **Ideal para:** Empresas en expansión con varios almacenes, sucursales y fuerza de ventas activa que necesitan control operativo y separación por canal.
 * **Alcance:**
   * Todo lo incluido en el **Plan Pulso**.
-  * Soporte Multi-Almacén / Multi-Sucursal (sincronización cada 4 horas).
+  * Hasta 2 razones sociales y múltiples almacenes o sucursales (sincronización cada 4 horas).
   * **Segmentación Dual Al Mayor vs. Al Detal:** Filtro global y comparativa de ventas y márgenes por canal comercial (activable según la operación de cada empresa).
   * **Inventario y Rotación:** Radar de capital inmovilizado (>60 días sin venta), alertas de quiebre de stock y sugerencias automáticas de reposición.
   * **Finanzas Completo:** Antigüedad de saldos (0-30, 31-60, +60 días) y proyección de flujo de caja a 30 días.
@@ -71,7 +71,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
 * **Ideal para:** Empresas consolidadas, distribuidoras y grupos comerciales que desean velocidad máxima de análisis y toma de decisiones asistida por IA.
 * **Alcance:**
   * Todo lo incluido en el **Plan Brújula**.
-  * Soporte Multi-Empresa (hasta 3 razones sociales) y sincronización de alta frecuencia (cada 30 minutos).
+  * Soporte multiempresa (hasta 5 razones sociales) y sincronización de alta frecuencia (cada 30 minutos).
   * **Agente Estratega (IA Analítica):** Interfaz conversacional privada conectada en modo de solo lectura a los datos de la empresa. Permite hacer preguntas en español natural (*"¿Qué productos de redes tienen mejor margen este trimestre al mayor?"*, *"¿Qué clientes recurrentes dejaron de comprar este mes?"*) obteniendo respuestas ejecutivas, tablas y gráficas exportables al instante.
   * **Usuarios ilimitados** y soporte prioritario VIP por WhatsApp.
 

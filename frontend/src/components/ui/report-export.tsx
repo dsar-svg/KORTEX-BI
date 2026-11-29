@@ -1,0 +1,30 @@
+"use client";
+
+import { useState, type RefObject } from "react";
+import { Button } from "./button";
+import { SolarIcon } from "./solar-icon";
+import { exportReport } from "@/lib/report-export";
+
+export function ReportExport({ source, title, context, filename }: {
+  source: RefObject<HTMLElement | null>; title: string; context: string; filename: string;
+}) {
+  const [busy, setBusy] = useState<"excel" | "pdf">();
+  const [error, setError] = useState("");
+  async function download(format: "excel" | "pdf") {
+    if (!source.current) return;
+    setBusy(format);
+    setError("");
+    try { await exportReport(source.current, format, title, context, filename); }
+    catch { setError("No se pudo generar el reporte. Intenta de nuevo."); }
+    finally { setBusy(undefined); }
+  }
+  return <div className="flex flex-wrap items-center gap-2">
+    <Button variant="outline" disabled={!!busy} onClick={() => void download("excel")}>
+      <SolarIcon name="download" />{busy === "excel" ? "Exportando…" : "Exportar a Excel"}
+    </Button>
+    <Button variant="outline" disabled={!!busy} onClick={() => void download("pdf")}>
+      <SolarIcon name="download" />{busy === "pdf" ? "Exportando…" : "Exportar a PDF"}
+    </Button>
+    {error && <span className="text-xs text-crimson" role="alert">{error}</span>}
+  </div>;
+}

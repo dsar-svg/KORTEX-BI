@@ -1,9 +1,10 @@
 from uuid import UUID
+from secrets import token_urlsafe
 from xmlrpc.client import Error as XMLRPCError
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -16,8 +17,9 @@ from app.core.plans import ERP_SETUP_TIERS, PLANS, plan_catalog
 from app.core.sales_channels import normalize_source
 from app.core.security import encrypt_erp_key, passwords
 from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant, UnifiedInvoice, User
-from app.schemas.accounts import ConnectorConfig, SalesChannelConfig, TenantCreate, TenantUpdate
-from app.services.sync_service import connector_adapter, persist_snapshot, sync_time
+from app.models.accounts import PasswordReset
+from app.schemas.accounts import ConnectorConfig, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
+from app.services.sync_service import connector_adapter, persist_snapshots, sync_time
 
 router = APIRouter(prefix="/superadmin", tags=["superadmin"], dependencies=[Depends(require_superadmin)])
 
@@ -65,6 +67,8 @@ async def update_tenant(tenant_id: UUID, payload: TenantUpdate, db: AsyncSession
     if tenant is None:
         raise HTTPException(404, "Empresa no encontrada.")
     limit = PLANS[payload.plan_tier].user_limit
+    if len(tenant.erp_companies) > PLANS[payload.plan_tier].legal_entity_limit:
+        raise HTTPException(409, "Reduce las razones sociales del conector antes de cambiar el plan.")
     if limit is not None and await db.scalar(select(func.count()).select_from(User).where(User.tenant_id == tenant_id)) > limit:
         raise HTTPException(409, "La empresa excede el límite de usuarios del plan seleccionado.")
     fields = set(SalesChannelConfig.model_fields)
@@ -88,6 +92,29 @@ async def update_tenant(tenant_id: UUID, payload: TenantUpdate, db: AsyncSession
     return tenant_data(tenant)
 
 
+@router.get("/tenants/{tenant_id}/users")
+async def tenant_users(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
+    rows = await db.execute(select(User.id, User.email, User.full_name, User.role).where(
+        User.tenant_id == tenant_id).order_by(User.full_name, User.email))
+    return [dict(row) for row in rows.mappings()]
+
+
+@router.post("/tenants/{tenant_id}/users/{user_id}/reset-password")
+async def reset_tenant_password(tenant_id: UUID, user_id: UUID, response: Response,
+                                actor: User = Depends(require_superadmin), db: AsyncSession = Depends(get_db)):
+    user = await db.scalar(select(User).where(User.id == user_id, User.tenant_id == tenant_id).with_for_update())
+    if user is None:
+        raise HTTPException(404, "Usuario no encontrado en esta empresa.")
+    temporary = token_urlsafe(24)
+    user.hashed_password = await run_in_threadpool(passwords.hash, temporary)
+    user.credential_version += 1
+    user.must_change_password = True
+    db.add(PasswordReset(actor_id=actor.id, user_id=user.id, tenant_id=tenant_id))
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"temporary_password": temporary}
+
+
 @router.get("/connectors")
 async def connectors(db: AsyncSession = Depends(get_db)):
     return [connector_data(row) for row in await db.scalars(select(ERPConnection))]
@@ -98,6 +125,84 @@ async def connection_for(db: AsyncSession, tenant_id: UUID, lock: bool = False):
     if lock:
         query = query.with_for_update()
     return await db.scalar(query)
+
+
+async def scope_context(db: AsyncSession, tenant_id: UUID, lock: bool = False):
+    query = select(Tenant).where(Tenant.id == tenant_id)
+    tenant = await db.scalar(query.with_for_update() if lock else query)
+    connection = await connection_for(db, tenant_id, lock)
+    if tenant is None or connection is None or connection.erp_type != ERPType.ODOO_17:
+        raise HTTPException(404, "Configura primero la conexión con Odoo 17.")
+    return tenant, connection
+
+
+async def odoo_request(connection, tenant, method, *args):
+    try:
+        adapter = connector_adapter(connection, tenant)
+        return await run_in_threadpool(getattr(adapter, method), *args)
+    except (InvalidTag, InvalidToken, XMLRPCError, OSError, ValueError, KeyError):
+        raise HTTPException(502, "No se pudo consultar la configuración de Odoo 17.") from None
+
+
+@router.get("/connectors/{tenant_id}/scope")
+async def erp_scope(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
+    tenant, connection = await scope_context(db, tenant_id)
+    companies = await odoo_request(connection, tenant, "discover_companies")
+    employees = await odoo_request(connection, tenant, "find_partners", "", tenant.excluded_partner_ids) if tenant.excluded_partner_ids else []
+    return {"companies": companies, "selected_ids": [item["id"] for item in tenant.erp_companies],
+            "employees": employees, "exclude_intercompany": tenant.exclude_intercompany,
+            "limit": PLANS[tenant.plan_tier].legal_entity_limit}
+
+
+@router.get("/connectors/{tenant_id}/partners")
+async def erp_partners(tenant_id: UUID, q: str = Query(min_length=2, max_length=100), db: AsyncSession = Depends(get_db)):
+    tenant, connection = await scope_context(db, tenant_id)
+    return await odoo_request(connection, tenant, "find_partners", q)
+
+
+async def validate_erp_scope(tenant, connection, payload):
+    companies = await odoo_request(connection, tenant, "discover_companies")
+    requested = set(payload.company_ids)
+    if len(requested) != len(payload.company_ids) or len(requested) > PLANS[tenant.plan_tier].legal_entity_limit:
+        raise HTTPException(422, "La selección excede el límite de razones sociales del plan o incluye duplicados.")
+    selected = [item for item in companies if item["id"] in requested]
+    if len(selected) != len(requested):
+        raise HTTPException(422, "Hay razones sociales que la cuenta de Odoo no puede consultar.")
+    if any(item["currency"] != tenant.base_currency for item in selected):
+        raise HTTPException(422, "Las razones sociales seleccionadas deben compartir la moneda base configurada en KÓRTEX.")
+    group = {item["partner_id"] for item in companies if item["partner_id"]} if payload.exclude_intercompany else set()
+    employees = sorted(set(payload.employee_partner_ids))
+    if employees:
+        available = await odoo_request(connection, tenant, "find_partners", "", employees)
+        if {row["id"] for row in available} != set(employees):
+            raise HTTPException(422, "Hay contactos que la cuenta de Odoo no puede consultar.")
+    return selected, employees, sorted(group)
+
+
+@router.post("/connectors/{tenant_id}/scope/preview")
+async def preview_erp_scope(tenant_id: UUID, payload: ERPScopeConfig, db: AsyncSession = Depends(get_db)):
+    tenant, connection = await scope_context(db, tenant_id)
+    _, employees, group = await validate_erp_scope(tenant, connection, payload)
+    preview = await odoo_request(connection, tenant, "preview_sales", payload.company_ids, employees, group)
+    return {**preview, "currency": tenant.base_currency}
+
+
+@router.put("/connectors/{tenant_id}/scope")
+async def save_erp_scope(tenant_id: UUID, payload: ERPScopeConfig, db: AsyncSession = Depends(get_db)):
+    tenant, connection = await scope_context(db, tenant_id, lock=True)
+    selected, employees, group = await validate_erp_scope(tenant, connection, payload)
+    allowed = {str(item["id"]) for item in selected}
+    removed = {str(item["id"]) for item in tenant.erp_companies} - allowed
+    if removed:
+        members = await db.scalars(select(User).where(User.tenant_id == tenant.id, User.company_warehouses.is_not(None)))
+        for member in members:
+            member.company_warehouses = {key: values for key, values in member.company_warehouses.items() if key in allowed}
+    tenant.erp_companies = [{"id": item["id"], "name": item["name"]} for item in selected]
+    tenant.excluded_partner_ids, tenant.intercompany_partner_ids = employees, group
+    tenant.exclude_intercompany = payload.exclude_intercompany
+    connection.sync_status = None
+    await db.commit()
+    return {"selected_ids": payload.company_ids}
 
 
 @router.put("/connectors/{tenant_id}")
@@ -113,6 +218,8 @@ async def configure(tenant_id: UUID, payload: ConnectorConfig, db: AsyncSession 
         db.add(connection)
     config = payload.model_dump(exclude={"api_key"}, mode="json")
     config["url"] = config["url"].rstrip("/")
+    if tenant.erp_companies and any(getattr(connection, key) != config[key] for key in ("erp_type", "url", "db_name")):
+        raise HTTPException(409, "Cambiar la base de Odoo requiere una migración de la configuración por soporte.")
     if any(getattr(connection, key) != value for key, value in config.items()) and payload.api_key is None:
         raise HTTPException(422, "Introduce la clave API para guardar nuevos datos de conexión.")
     for key, value in config.items():
@@ -147,11 +254,16 @@ async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
     try:
         adapter = connector_adapter(connection, tenant)
         if sync:
-            snapshot = await run_in_threadpool(adapter.fetch_snapshot)
+            company_ids = [item["id"] for item in tenant.erp_companies]
+            if not company_ids and connection.last_sync_at is None:
+                raise HTTPException(409, "Selecciona la razón social de Odoo antes de sincronizar.")
+            snapshots = await run_in_threadpool(adapter.fetch_snapshots, company_ids)
             async with db.begin_nested():
-                await persist_snapshot(db, tenant, snapshot)
+                await persist_snapshots(db, tenant, snapshots)
             connection.last_sync_at = sync_time()
-            message = f"Sincronización completada. {len(snapshot.products)} productos y {len(snapshot.invoices)} facturas."
+            products = sum(len(snapshot.products) for _, snapshot in snapshots)
+            invoices = sum(len(snapshot.invoices) for _, snapshot in snapshots)
+            message = f"Sincronización completada. {products} productos y {invoices} facturas."
         else:
             await run_in_threadpool(adapter.test_connection)
     except (InvalidTag, InvalidToken, XMLRPCError, OSError, ValueError, KeyError):

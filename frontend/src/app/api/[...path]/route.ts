@@ -41,7 +41,7 @@ async function proxy(request: NextRequest, context: Context) {
       cache: "no-store",
       redirect: "manual",
     });
-    if (path === "auth/login" && request.method === "POST" && upstream.ok) {
+    if ((path === "auth/login" || path === "auth/change-password") && request.method === "POST" && upstream.ok) {
       const data = await upstream.json() as { access_token: string };
       if (split) {
         const profile = await fetch(`${backend}/api/auth/me`, {

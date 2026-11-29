@@ -10,7 +10,7 @@ from app.core.access import require_owner
 from app.core.db import get_db
 from app.core.plans import PLANS
 from app.core.security import passwords
-from app.models import Role, Tenant, User
+from app.models import Role, Tenant, UnifiedInvoice, User, WarehouseStock
 from app.schemas.accounts import MemberConfig, MemberCreate
 
 router = APIRouter(prefix="/team", tags=["equipo"])
@@ -19,11 +19,11 @@ router = APIRouter(prefix="/team", tags=["equipo"])
 def member_data(user: User):
     return {key: getattr(user, key) for key in (
         "id", "email", "full_name", "role", "erp_salesperson_name", "allowed_modules", "allowed_warehouses",
-        "can_view_margins",
+        "can_view_margins", "company_warehouses",
     )}
 
 
-def member_config(payload: MemberConfig, tenant: Tenant):
+async def member_config(payload: MemberConfig, tenant: Tenant, db: AsyncSession):
     fields = payload.model_dump(include=set(MemberConfig.model_fields))
     requested = set(payload.allowed_modules)
     if not requested <= PLANS[tenant.plan_tier].modules:
@@ -32,6 +32,22 @@ def member_config(payload: MemberConfig, tenant: Tenant):
         if not payload.erp_salesperson_name or not requested <= {"ventas", "finanzas"}:
             raise HTTPException(422, "El vendedor requiere un nombre de Odoo y acceso limitado a ventas y finanzas.")
         fields["can_view_margins"] = False
+    company_ids = [item["id"] for item in tenant.erp_companies]
+    if company_ids and (payload.company_warehouses is None or
+                        not payload.company_warehouses.keys() <= {str(number) for number in company_ids}):
+        raise HTTPException(422, "Indica los permisos para las razones sociales de la empresa.")
+    if payload.company_warehouses is not None:
+        if not company_ids:
+            raise HTTPException(422, "La empresa todavía no tiene razones sociales seleccionadas.")
+        stock = select(WarehouseStock.erp_company_id, WarehouseStock.warehouse_name).where(
+            WarehouseStock.tenant_id == tenant.id, WarehouseStock.erp_company_id.in_(company_ids))
+        invoices = select(UnifiedInvoice.erp_company_id, UnifiedInvoice.warehouse_name).where(
+            UnifiedInvoice.tenant_id == tenant.id, UnifiedInvoice.erp_company_id.in_(company_ids))
+        available = set((await db.execute(stock.union(invoices))).all())
+        if any((int(company), name) not in available
+               for company, names in payload.company_warehouses.items() for name in names):
+            raise HTTPException(422, "Algún almacén no pertenece a la razón social indicada.")
+        fields["allowed_warehouses"] = []
     return fields
 
 
@@ -48,7 +64,7 @@ async def create_member(payload: MemberCreate, owner: User = Depends(require_own
     limit = PLANS[tenant.plan_tier].user_limit
     if limit is not None and count >= limit:
         raise HTTPException(409, "La empresa alcanzó el límite de usuarios del plan.")
-    user = User(tenant_id=owner.tenant_id, email=payload.email, **member_config(payload, tenant),
+    user = User(tenant_id=owner.tenant_id, email=payload.email, **await member_config(payload, tenant, db),
                 hashed_password=await run_in_threadpool(passwords.hash, payload.password))
     db.add(user)
     try:
@@ -61,12 +77,12 @@ async def create_member(payload: MemberCreate, owner: User = Depends(require_own
 @router.patch("/{member_id}")
 async def edit_member(member_id: UUID, payload: MemberConfig,
                       owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
+    tenant = await db.scalar(select(Tenant).where(Tenant.id == owner.tenant_id).with_for_update())
     user = await db.scalar(select(User).where(User.id == member_id, User.tenant_id == owner.tenant_id,
                                              User.role.in_([Role.AREA_MANAGER, Role.SALES_REP])))
     if user is None:
         raise HTTPException(404, "Usuario no encontrado.")
-    tenant = await db.get(Tenant, owner.tenant_id)
-    for key, value in member_config(payload, tenant).items():
+    for key, value in (await member_config(payload, tenant, db)).items():
         setattr(user, key, value)
     await db.commit()
     return member_data(user)

@@ -114,8 +114,8 @@ El sistema separa completamente la administración técnica interna (realizada e
 | Plan | Mensual | Anual | Alcance comercial |
 |---|---:|---:|---|
 | Pulso | $69 | $690 | 1 sede/almacén, sincronización cada 24 h, Pulso Ejecutivo, Ventas Top 10, Cartera Vencida (+30d), hasta 3 usuarios |
-| Brújula · Más Popular | $139 | $1,390 | Multi-almacén/sucursal, sincronización cada 4 h, Inventario y Rotación con Capital Inmovilizado >60d y Sugerencias de Reposición, Flujo de Caja 30d, roles granulares (`owner_admin`, `area_manager`, `sales_rep`), hasta 10 usuarios |
-| Estratega | $249 | $2,490 | Multi-empresa con hasta 3 razones sociales, sincronización cada 30 min, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
+| Brújula · Más Popular | $139 | $1,390 | Hasta 2 razones sociales y múltiples almacenes, sincronización cada 4 h, Inventario y Rotación con Capital Inmovilizado >60d y Sugerencias de Reposición, Flujo de Caja 30d, roles granulares (`owner_admin`, `area_manager`, `sales_rep`), hasta 10 usuarios |
+| Estratega | $249 | $2,490 | Hasta 5 razones sociales y múltiples almacenes, sincronización cada 30 min, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
 
 El catálogo en `backend/app/core/plans.py` reúne las tarifas en USD, los límites de usuarios, los módulos habilitados y las condiciones comerciales. La vista `/suscripcion` usa `GET /api/billing/subscription` con acceso de `owner_admin`. La consola consulta `GET /api/superadmin/pricing` para el selector y el setup único.
 

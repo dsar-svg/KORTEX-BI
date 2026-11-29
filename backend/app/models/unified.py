@@ -26,6 +26,7 @@ class UnifiedProduct(Identity, TenantScoped, Base):
     )
 
     external_id: Mapped[str] = mapped_column(sa.String(128))
+    erp_company_id: Mapped[int] = mapped_column(server_default="0")
     sku: Mapped[str] = mapped_column(sa.String(128))
     name: Mapped[str] = mapped_column(sa.String(320))
     category: Mapped[str] = mapped_column(sa.String(240))
@@ -44,10 +45,14 @@ class UnifiedInvoice(Identity, TenantScoped, Base):
         sa.Index("ix_invoice_tenant_salesperson", "tenant_id", "salesperson_name", "invoice_date"),
         sa.Index("ix_invoice_tenant_warehouse", "tenant_id", "warehouse_name", "invoice_date"),
         sa.Index("ix_invoice_tenant_channel", "tenant_id", "sales_channel", "invoice_date"),
+        sa.Index("ix_invoice_tenant_company_period", "tenant_id", "erp_company_id", "invoice_date"),
         sa.CheckConstraint("sales_channel IN ('wholesale', 'retail')", name="sales_channel"),
     )
 
     external_id: Mapped[str] = mapped_column(sa.String(128))
+    erp_company_id: Mapped[int] = mapped_column(server_default="0")
+    erp_partner_id: Mapped[int | None]
+    erp_commercial_partner_id: Mapped[int | None]
     invoice_number: Mapped[str] = mapped_column(sa.String(128))
     customer_name: Mapped[str] = mapped_column(sa.String(320))
     salesperson_name: Mapped[str | None] = mapped_column(sa.String(240))
@@ -93,4 +98,5 @@ class WarehouseStock(TenantScoped, Base):
     tenant_id: Mapped[UUID] = mapped_column(sa.ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
     product_id: Mapped[UUID] = mapped_column(primary_key=True)
     warehouse_name: Mapped[str] = mapped_column(sa.String(240), primary_key=True)
+    erp_company_id: Mapped[int] = mapped_column(server_default="0")
     available: Mapped[Decimal] = mapped_column(QUANTITY)

@@ -10,8 +10,8 @@ import { channelLabels, labels, routes, type Module, type SalesChannel } from "@
 import { businessDate, cn, localDate } from "@/lib/utils";
 import { KortexLogo } from "./kortex-logo";
 
-type Filters = { start: string; end: string; warehouse: string; channel: SalesChannel | "" };
-const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: "", channel: "" });
+type Filters = { start: string; end: string; warehouse: string; channel: SalesChannel | ""; company: string };
+const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: "", channel: "", company: "" });
 export const useFilters = () => useContext(FilterContext);
 const icons = {
   pulso: "chart-square", ventas: "graph-up", finanzas: "wallet",
@@ -27,11 +27,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [logoutError, setLogoutError] = useState("");
   const today = businessDate();
   const firstOfMonth = `${today.slice(0, 7)}-01`;
-  const [filters, setFilters] = useState<Filters>(() => ({ start: firstOfMonth, end: today, warehouse: "", channel: "" }));
+  const [filters, setFilters] = useState<Filters>(() => ({ start: firstOfMonth, end: today, warehouse: "", channel: "", company: "" }));
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
   const visibleFilters = module !== "equipo" && module !== "suscripcion";
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
+  const warehouses = session.companies.find(({ id }) => String(id) === filters.company)?.warehouses ?? session.warehouses;
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
   return <div className="min-h-dvh lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
     {drawer && <button className="fixed inset-0 z-30 bg-ink/30 lg:hidden" aria-label="Cerrar navegación" onClick={() => setDrawer(false)} />}
@@ -90,9 +91,16 @@ export function ClientShell({ children }: { children: ReactNode }) {
                   <Button type="submit">Aplicar período</Button>
                 </form>
               </details>
+              {session.companies.length > 1 && <label className="pill max-w-[230px]"><SolarIcon name="buildings-2" />
+                <select className="max-w-[185px] bg-transparent" aria-label="Filtrar por razón social" value={filters.company}
+                  onChange={(event) => setFilters({ ...filters, company: event.target.value, warehouse: "" })}>
+                  <option value="">Todas las razones sociales</option>
+                  {session.companies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>}
               <label className="pill max-w-[230px]"><SolarIcon name="garage" /><select className="max-w-[185px] bg-transparent" aria-label="Filtrar por almacén"
                 value={filters.warehouse} onChange={(event) => setFilters({ ...filters, warehouse: event.target.value })}>
-                <option value="">Todos los almacenes</option>{session.warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
+                <option value="">Todos los almacenes</option>{warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
               </select></label>
               {hasDualChannels && <label className="pill"><SolarIcon name="graph-up" /><select className="bg-transparent" aria-label="Canal de venta"
                 value={filters.channel} onChange={(event) => setFilters({ ...filters, channel: event.target.value as Filters["channel"] })}>

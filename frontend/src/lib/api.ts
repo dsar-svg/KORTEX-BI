@@ -14,6 +14,8 @@ export interface Session {
   can_view_margins: boolean;
   modules: Module[];
   warehouses: string[];
+  companies: { id: number; name: string; warehouses: string[] }[];
+  must_change_password: boolean;
   tenant: { id: string; company_name: string; plan_tier: Plan; plan_name: string; base_currency: string; has_dual_sales_channels: boolean } | null;
   sync: { status: "healthy" | "error" | null; last_sync_at: string | null } | null;
 }
@@ -32,6 +34,7 @@ export interface AnalyticsData {
   aging?: DataRow[];
   cashflow?: DataRow[];
   overdue_invoices?: DataRow[];
+  overdue_30_invoices?: DataRow[];
   overdue_customers?: DataRow[];
   stock_alerts?: DataRow[];
   stock_aging?: DataRow[];
@@ -79,6 +82,7 @@ export const routes: Record<Module, string> = {
 };
 
 export function landing(session: Session) {
+  if (session.must_change_password) return "/cambiar-clave";
   if (session.role === "superadmin") return "/superadmin";
   const initialModule = (Object.keys(routes) as Module[])
     .find((module) => session.modules.includes(module));

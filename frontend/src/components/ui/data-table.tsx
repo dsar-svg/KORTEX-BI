@@ -16,7 +16,9 @@ export function DataTable({ columns, rows, currency = "USD", initialRows }: {
   if (!rows.length) return <p className="empty">No hay registros para este período.</p>;
   const visible = expanded || !initialRows ? rows : rows.slice(0, initialRows);
   return <>
-    <div className="overflow-x-auto"><table className="data-table">
+    <div className="overflow-x-auto" data-report-table={JSON.stringify({
+      columns: columns.map(({ label }) => label), rows: rows.map((row) => columns.map(({ key }) => row[key])),
+    })}><table className="data-table">
       <thead><tr>{columns.map((column) => <th key={column.key} scope="col" className={cn(numeric.has(column.display) && "text-right")}>{column.label}</th>)}</tr></thead>
       <tbody>{visible.map((row, i) => <tr key={i}>{columns.map((column, index) => {
         const value = row[column.key];

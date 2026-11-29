@@ -1,3 +1,4 @@
+import json
 import re
 from uuid import UUID
 
@@ -5,9 +6,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlglot import ErrorLevel, exp, parse
 from sqlglot.errors import SqlglotError
 
-from app.core.db import engine
+from app.core.access import company_scope, scoped_warehouses
+from app.core.db import Session, engine
 from app.core.sales_channels import SalesChannel
-from app.models import Role, User
+from app.models import Role, Tenant, User
 
 SCHEMA = {
     "unified_products": {
@@ -21,7 +23,12 @@ SCHEMA = {
         "customer_name": "Cliente", "salesperson_name": "Vendedor", "warehouse_name": "Almacén",
         "invoice_date": "Fecha de emisión", "due_date": "Fecha de vencimiento",
         "total_amount": "Total contabilizado", "amount_due": "Saldo por cobrar", "total_margin": "Margen de la factura",
-        "status": "paid, open u overdue según saldo y fecha de corte",
+        "status": "paid, open u overdue según saldo y fecha de corte", "erp_company_id": "Razón social",
+    },
+    "unified_receivables": {
+        "id": "UUID", "erp_company_id": "Razón social", "invoice_number": "Factura", "customer_name": "Cliente",
+        "warehouse_name": "Almacén", "invoice_date": "Fecha de emisión", "due_date": "Fecha de vencimiento",
+        "amount_due": "Saldo por cobrar, incluidas las transacciones internas permitidas", "status": "open u overdue",
     },
     "unified_invoice_lines": {
         "id": "UUID", "tenant_id": "UUID", "invoice_id": "FK unified_invoices.id",
@@ -50,7 +57,7 @@ CASTS = {"DATE", "TIMESTAMP", "TIMESTAMPTZ", "INT", "BIGINT", "DECIMAL", "DOUBLE
 def get_schema_context(user: User):
     return {
         "tables": SCHEMA,
-        "money": "Los montos están en la moneda base de la empresa. Usa SUM(subtotal) para ventas netas.",
+        "money": "Los montos están en la moneda base de la empresa. Usa SUM(subtotal) para ventas netas y unified_receivables para cartera contable.",
         "permissions": "Costos y márgenes visibles." if user.can_view_margins else "Costos y márgenes enmascarados.",
         "limits": "SELECT con tablas sin esquema, máximo 50 filas. Emplea fechas ISO y alias distintos.",
     }
@@ -73,7 +80,7 @@ def validated_select(query: str) -> str:
             if isinstance(node, exp.Table) and (
                 node.db or node.catalog or not isinstance(node.this, exp.Identifier) or node.name not in SCHEMA
             ):
-                raise ValueError("Solo se permiten las tres tablas unificadas, sin calificar el esquema.")
+                raise ValueError("Solo se permiten las tablas unificadas, sin calificar el esquema.")
             if isinstance(node, exp.Anonymous) and node.name.upper() not in CUSTOM_FUNCTIONS:
                 raise ValueError("Función SQL fuera del conjunto permitido.")
             if isinstance(node, exp.DataType) and (node.this.name not in CASTS or node.expressions):
@@ -87,20 +94,32 @@ def validated_select(query: str) -> str:
 
 def scoped_query(query: str) -> str:
     return f"""
-        WITH unified_invoices AS MATERIALIZED (
-            SELECT id, tenant_id, external_id, invoice_number, customer_name, salesperson_name, warehouse_name,
+        WITH authorized_invoices AS MATERIALIZED (
+            SELECT id, tenant_id, external_id, invoice_number, customer_name, salesperson_name, warehouse_name, erp_company_id,
                    invoice_date, due_date, total_amount,
                    CASE WHEN $5 THEN amount_due END AS amount_due,
                    CASE WHEN $4 THEN total_margin END AS total_margin,
                    CASE WHEN $5 THEN
                        CASE WHEN amount_due <= 0 THEN 'paid'
                             WHEN due_date < CURRENT_DATE THEN 'overdue' ELSE 'open' END
-                   END AS status
+                   END AS status,
+                   (coalesce(erp_partner_id = ANY($11::int[]), false)
+                    OR coalesce(erp_commercial_partner_id = ANY($12::int[]), false)) AS excluded_sale
             FROM public.unified_invoices
-            WHERE tenant_id = $1 AND ($2 OR warehouse_name = ANY($3::text[]))
+            WHERE tenant_id = $1 AND erp_company_id = ANY($10::int[])
+              AND ($2 OR jsonb_exists($3::jsonb -> erp_company_id::text, warehouse_name))
               AND ($8::text IS NULL OR warehouse_name = $8)
               AND ($9::text IS NULL OR sales_channel = $9)
               AND ($6 OR ($5 AND amount_due > 0 AND due_date < CURRENT_DATE))
+        ),
+        unified_invoices AS MATERIALIZED (
+            SELECT id, tenant_id, external_id, invoice_number, customer_name, salesperson_name, warehouse_name,
+                   erp_company_id, invoice_date, due_date, total_amount, amount_due, total_margin, status
+            FROM authorized_invoices WHERE $6 AND NOT excluded_sale
+        ),
+        unified_receivables AS MATERIALIZED (
+            SELECT id, erp_company_id, invoice_number, customer_name, warehouse_name, invoice_date,
+                   due_date, amount_due, status FROM authorized_invoices WHERE $5 AND amount_due > 0
         ),
         unified_invoice_lines AS MATERIALIZED (
             SELECT l.id, l.tenant_id, l.invoice_id, l.product_id, l.quantity, l.unit_price,
@@ -119,13 +138,15 @@ def scoped_query(query: str) -> str:
                 SELECT SUM(available) AS available
                 FROM public.warehouse_stock w
                 WHERE w.tenant_id = $1 AND w.product_id = p.id
-                  AND ($2 OR w.warehouse_name = ANY($3::text[])) AND $7
+                  AND w.erp_company_id = ANY($10::int[])
+                  AND ($2 OR jsonb_exists($3::jsonb -> w.erp_company_id::text, w.warehouse_name)) AND $7
                   AND ($8::text IS NULL OR w.warehouse_name = $8)
             ) s ON TRUE
             LEFT JOIN LATERAL (
                 SELECT MAX(i.invoice_date) AS last_sale_date
-                FROM unified_invoice_lines l JOIN unified_invoices i ON i.id = l.invoice_id
-                WHERE l.product_id = p.id
+                FROM public.unified_invoice_lines l JOIN authorized_invoices i
+                  ON i.id = l.invoice_id AND i.tenant_id = l.tenant_id
+                WHERE l.product_id = p.id AND $6
             ) h ON TRUE
             WHERE p.tenant_id = $1 AND (s.available IS NOT NULL OR h.last_sale_date IS NOT NULL)
         )
@@ -134,15 +155,22 @@ def scoped_query(query: str) -> str:
 
 
 async def execute_safe_readonly_sql(query: str, tenant_id: str, user: User, *,
-                                    warehouse: str | None = None, channel: SalesChannel | None = None) -> list[dict]:
-    tenant = UUID(tenant_id)
-    if user.tenant_id != tenant or user.role in {Role.SUPERADMIN, Role.SALES_REP}:
+                                    warehouse: str | None = None, channel: SalesChannel | None = None,
+                                    company_id: int | None = None) -> list[dict]:
+    tenant_uuid = UUID(tenant_id)
+    if user.tenant_id != tenant_uuid or user.role in {Role.SUPERADMIN, Role.SALES_REP}:
         raise ValueError("Usuario sin autorización para consultar estos datos.")
+    async with Session() as db:
+        tenant = await db.get(Tenant, tenant_uuid)
+    if tenant is None:
+        raise ValueError("Empresa no disponible.")
+    companies = company_scope(tenant, user, company_id)
     owner = user.role == Role.OWNER_ADMIN
     modules = set(user.allowed_modules)
     params = (
-        tenant, owner, user.allowed_warehouses, user.can_view_margins,
+        tenant_uuid, owner, json.dumps(scoped_warehouses(user, companies)), user.can_view_margins,
         owner or "finanzas" in modules, owner or "ventas" in modules, owner or "inventario" in modules, warehouse, channel,
+        companies, tenant.excluded_partner_ids, tenant.intercompany_partner_ids,
     )
     sql = scoped_query(validated_select(query))
     try:

@@ -8,7 +8,8 @@ import { useFilters } from "@/components/layout/client-shell";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DataTable, ExcelButton } from "@/components/ui/data-table";
+import { DataTable } from "@/components/ui/data-table";
+import { ReportExport } from "@/components/ui/report-export";
 import { api, type Cell, type DataRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ type Conversation = { id: string; turns: Turn[] };
 const ideas = ["¿Qué productos dejan más margen?", "¿Qué clientes tienen saldo vencido?", "¿Qué inventario lleva más de 60 días sin rotación?"];
 
 function Response({ answer }: { answer: Answer }) {
+  const report = useRef<HTMLDivElement>(null);
   const table = answer.table_data;
   const chart = answer.chart_data;
   const keys = table?.columns.map((label, index) => ({ key: String(index), label }));
@@ -30,23 +32,31 @@ function Response({ answer }: { answer: Answer }) {
       <span className="icon-tile"><SolarIcon name="stars" /></span>
       <h2 className="text-[15px]">Agente Estratega</h2>
     </div>
-    <div className="prose-answer"><ReactMarkdown>{answer.markdown}</ReactMarkdown></div>
-    {table && keys && <div className="grid gap-2"><h3>{table.title}</h3>
-      <DataTable columns={keys} rows={table.rows.map((row) => Object.fromEntries(row.map((value, index) => [String(index), value])))} initialRows={8} />
-    </div>}
-    {chart && <div className="grid gap-2"><h3>{chart.title}</h3>
-      <BusinessChart kind={chart.type} label={chart.label} rows={chart.rows} series={chart.series.map((name) => ({ key: name, name }))} />
-    </div>}
-    {(table || chart) && <div className="border-t border-line pt-3"><ExcelButton filename="kortex-estratega"
-      columns={table?.columns ?? [chart!.label, ...chart!.series]}
-      rows={table?.rows ?? chart!.rows.map((row) => [row[chart!.label], ...chart!.series.map((key) => row[key])])} /></div>}
+    <div ref={report} className="grid gap-4">
+      <div className="prose-answer" data-report-narrative><ReactMarkdown>{answer.markdown}</ReactMarkdown></div>
+      {table && keys && <div className="grid gap-2" data-report-panel={table.title}><h3>{table.title}</h3>
+        <DataTable columns={keys} rows={table.rows.map((row) => Object.fromEntries(row.map((value, index) => [String(index), value])))} initialRows={8} />
+      </div>}
+      {chart && <div className="grid gap-2" data-report-panel={chart.title}><h3>{chart.title}</h3>
+        <BusinessChart kind={chart.type} label={chart.label} rows={chart.rows} series={chart.series.map((name) => ({ key: name, name }))} />
+      </div>}
+    </div>
+    <div className="border-t border-line pt-3">
+      <ReportExport source={report} filename="kortex-estratega" title="Agente Estratega" context="" />
+    </div>
   </Card>;
 }
 
 export default function Agent() {
   const user = useSession();
   const filters = useFilters();
-  const storageKey = `kortex-history:${user.tenant?.id}:${user.id}`;
+  const scope = JSON.stringify([user.modules, user.can_view_margins, user.companies, user.warehouses, filters]);
+  const storageKey = `kortex-history:${user.tenant?.id}:${user.id}:${scope}`;
+  return <ScopedAgent key={storageKey} storageKey={storageKey} />;
+}
+
+function ScopedAgent({ storageKey }: { storageKey: string }) {
+  const filters = useFilters();
   const [stored, setStored] = useState<{ key: string; values: Conversation[] }>({ key: "", values: [] });
   const [active, setActive] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -82,7 +92,7 @@ export default function Agent() {
       ]);
       const answer = await api<Answer>("/agent/chat", { method: "POST", body: JSON.stringify({
         message, history, start: filters.start, end: filters.end, warehouse: filters.warehouse || undefined,
-        channel: filters.channel || undefined,
+        channel: filters.channel || undefined, company_id: filters.company ? Number(filters.company) : undefined,
       }) });
       const values = [{ id: conversationId, turns: [...turns, { question: message, answer }] },
         ...conversations.filter((item) => item.id !== conversationId)].slice(0, 20);

@@ -72,6 +72,28 @@ jobs:
           request --fail -c "$RUNNER_TEMP/kortex-client-cookies" -H 'Content-Type: application/json' \
             -d "$payload" https://app.localhost/api/auth/login | jq -e '.authenticated'
           request --fail -b "$RUNNER_TEMP/kortex-client-cookies" https://app.localhost/api/analytics/ventas | jq -e '.channel_comparison.channels | length == 2'
+      - name: Verificar restablecimiento de contraseña
+        run: |
+          set -euo pipefail
+          request() {
+            curl --silent --show-error --insecure --max-time 10 \
+              --resolve app.localhost:443:127.0.0.1 --resolve admin.localhost:443:127.0.0.1 "$@"
+          }
+          admin="https://admin.localhost/api"
+          client="https://app.localhost/api"
+          auth="$RUNNER_TEMP/kortex-cookies"
+          owner="$RUNNER_TEMP/kortex-client-cookies"
+          tenant=$(request --fail -b "$auth" "$admin/superadmin/tenants" | jq -er '.[0].id')
+          user=$(request --fail -b "$auth" "$admin/superadmin/tenants/$tenant/users" | jq -er '.[0].id')
+          secret=$(request --fail -X POST -b "$auth" "$admin/superadmin/tenants/$tenant/users/$user/reset-password" | jq -er '.temporary_password')
+          test "$(request -b "$owner" -o /dev/null -w '%{http_code}' "$client/auth/me")" = 401
+          login=$(jq -nc --arg password "$secret" '{email:"smoke-owner@example.com",$password}')
+          request --fail -H 'Content-Type: application/json' -c "$owner" -d "$login" "$client/auth/login" | jq -e '.authenticated'
+          request --fail -b "$owner" "$client/auth/me" | jq -e '.must_change_password'
+          test "$(request -b "$owner" -o /dev/null -w '%{http_code}' "$client/analytics/ventas")" = 403
+          change=$(jq -nc --arg current_password "$secret" --arg new_password "$(openssl rand -hex 24)" '{$current_password,$new_password}')
+          request --fail -b "$owner" -c "$owner" -H 'Content-Type: application/json' -d "$change" "$client/auth/change-password" | jq -e '.authenticated'
+          request --fail -b "$owner" "$client/auth/me" | jq -e '.must_change_password == false'
       - name: Mostrar diagnóstico si falla
         if: failure()
         run: |

@@ -15,7 +15,16 @@ const tooltip = { border: "1px solid #e2e8f0", borderRadius: 12, boxShadow: "0 8
 type Series = { key: string; name: string };
 type Props = { rows: DataRow[]; label: string; series: Series[]; currency?: string; kind?: "area" | "bar" | "line" | "horizontal" | "donut" | "scatter"; };
 
-export function BusinessChart({ rows, label, series, currency, kind = "bar" }: Props) {
+export function BusinessChart(props: Props) {
+  const { rows, label, series } = props;
+  const values = { columns: [label, ...series.map(({ name }) => name)],
+    rows: rows.map((row) => [row[label], ...series.map(({ key }) => row[key])]) };
+  return <div className="min-w-0" data-report-chart={JSON.stringify(values)}>
+    <ChartGraphic {...props} />
+  </div>;
+}
+
+function ChartGraphic({ rows, label, series, currency, kind = "bar" }: Props) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const format = (value: unknown) => currency ? money(value, currency) : number(value, 1);
   const compact = (value: number) => currency ? money(value, currency, true) : number(value);

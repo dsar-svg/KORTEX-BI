@@ -39,6 +39,8 @@ class Invoice:
     amount_due: Decimal
     lines: list[InvoiceLine]
     sales_channel: SalesChannel | None = None
+    erp_partner_id: int | None = None
+    erp_commercial_partner_id: int | None = None
 
 
 @dataclass(frozen=True)

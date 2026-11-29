@@ -97,7 +97,7 @@ async def backfill_demo_channels(db, tenant_id: UUID):
 
 
 async def seed_finance(db, tenant_id: UUID, today: date, slug: str):
-    if await db.get(FinancePosition, tenant_id):
+    if await db.get(FinancePosition, (tenant_id, 0)):
         return
     invoices = (await db.scalars(select(UnifiedInvoice).where(
         UnifiedInvoice.tenant_id == tenant_id, UnifiedInvoice.external_id.startswith("demo-"),
@@ -106,7 +106,7 @@ async def seed_finance(db, tenant_id: UUID, today: date, slug: str):
         return
     random = Random(f"{slug}/finance")
     cash = Decimal("24680.45") if slug == "ferreteria" else Decimal("37120.80")
-    db.add(FinancePosition(tenant_id=tenant_id, cash_balance=cash, payables_available=True))
+    db.add(FinancePosition(tenant_id=tenant_id, erp_company_id=0, cash_balance=cash, payables_available=True))
     db.add_all(FinancePayable(tenant_id=tenant_id, due_date=today + timedelta(days=day),
                               amount_due=Decimal(random.randrange(150000, 950000)) / 100)
                for day in (4, 9, 12, 16, 20, 23, 26, 30))

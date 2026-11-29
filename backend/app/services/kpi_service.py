@@ -2,10 +2,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pandas as pd
-from sqlalchemy import and_, distinct, func, literal, select
+from sqlalchemy import and_, distinct, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.access import business_today, invoice_predicates, modules_for, warehouse_predicates
+from app.core.access import business_today, company_scope, modules_for, report_predicates
 from app.core.sales_channels import SalesChannel
 from app.models import FinancePayable, FinancePosition, InvoiceSettlement, PlanTier, Role, Tenant
 from app.models import UnifiedInvoice as Invoice, UnifiedInvoiceLine as Line
@@ -18,14 +18,25 @@ async def records(db, query):
 
 class Analytics:
     def __init__(self, db: AsyncSession, user: User, tenant: Tenant, start: date, end: date,
-                 warehouse: str | None, channel: SalesChannel | None = None):
+                 warehouse: str | None, channel: SalesChannel | None = None, company_id: int | None = None):
         self.db, self.user, self.tenant = db, user, tenant
         self.warehouse, self.today = warehouse, business_today()
         self.start, self.end = start, end
         self.channel = channel
-        self.base_scope = invoice_predicates(Invoice, user, warehouse)
-        self.scope = [*self.base_scope, Invoice.sales_channel == channel] if channel is not None else self.base_scope
+        self.company_ids = company_scope(tenant, user, company_id)
+        accessible = report_predicates(Invoice, user, self.company_ids, warehouse)
+        exclusions = [
+            or_(column.is_(None), column.not_in(values)) for column, values in (
+                (Invoice.erp_partner_id, tenant.excluded_partner_ids),
+                (Invoice.erp_commercial_partner_id, tenant.intercompany_partner_ids),
+            ) if values
+        ]
+        self.base_scope = [*accessible, *exclusions]
+        channel_filter = [Invoice.sales_channel == channel] if channel is not None else []
+        self.scope = [*accessible, *channel_filter]
+        self.sales_scope = [*self.base_scope, *channel_filter]
         self.period = [*self.scope, Invoice.invoice_date.between(start, end)]
+        self.sales_period = [*self.sales_scope, Invoice.invoice_date.between(start, end)]
         self.margins = user.can_view_margins
         self.advanced = tenant.plan_tier != PlanTier.PULSO
         self.line_join = and_(Line.invoice_id == Invoice.id, Line.tenant_id == Invoice.tenant_id)
@@ -36,7 +47,7 @@ class Analytics:
         if self.margins:
             columns.append(func.coalesce(func.sum(Line.unit_cost * Line.quantity), 0).label("costs"))
         daily = await records(self.db, select(*columns).select_from(Invoice).outerjoin(Line, self.line_join)
-                              .where(*self.period).group_by(Invoice.invoice_date).order_by(Invoice.invoice_date))
+                              .where(*self.sales_period).group_by(Invoice.invoice_date).order_by(Invoice.invoice_date))
         totals = {"sales": sum(row["sales"] for row in daily)}
         if self.margins:
             totals.update(costs=sum(row["costs"] for row in daily))
@@ -48,7 +59,7 @@ class Analytics:
         invoice_columns = [func.count().label("count")]
         if self.margins:
             invoice_columns.append(func.coalesce(func.sum(Invoice.total_margin), 0).label("profit"))
-        invoice_totals = (await records(self.db, select(*invoice_columns).where(*self.period)))[0]
+        invoice_totals = (await records(self.db, select(*invoice_columns).where(*self.sales_period)))[0]
         totals["average_ticket"] = totals["sales"] / invoice_totals["count"] if invoice_totals["count"] else 0
         if self.margins:
             totals["profit"] = invoice_totals["profit"]
@@ -56,7 +67,7 @@ class Analytics:
         days = (self.end - self.start).days + 1
         previous = await self.db.scalar(select(func.coalesce(func.sum(Line.subtotal), 0)).select_from(Line)
                                         .join(Invoice, self.line_join).where(
-            *self.scope, Invoice.invoice_date.between(self.start - timedelta(days=days), self.start - timedelta(days=1))))
+            *self.sales_scope, Invoice.invoice_date.between(self.start - timedelta(days=days), self.start - timedelta(days=1))))
         totals["sales_change"] = 100 * (totals["sales"] - previous) / previous if previous else None
         return totals, trend
 
@@ -68,8 +79,7 @@ class Analytics:
             groupings.extend((Product.id, Product.sku))
         if include_stock:
             stock = select(func.coalesce(func.sum(Stock.available), 0)).where(
-                Stock.tenant_id == self.tenant.id, Stock.product_id == Product.id,
-                *warehouse_predicates(Stock.warehouse_name, self.user, self.warehouse),
+                Stock.product_id == Product.id, *report_predicates(Stock, self.user, self.company_ids, self.warehouse),
             ).correlate(Product).scalar_subquery()
             fields.append(stock.label("available"))
         margin = func.sum(Line.line_margin)
@@ -79,7 +89,7 @@ class Analytics:
                 fields.append((100 * margin / func.nullif(func.sum(Line.subtotal), 0)).label("margin_rate"))
         order = margin if self.margins and label == "product" else func.sum(Line.subtotal)
         return await records(self.db, select(*fields).select_from(Line).join(Invoice, self.line_join)
-                             .join(Product, self.product_join).where(*self.period).group_by(*groupings)
+                             .join(Product, self.product_join).where(*self.sales_period).group_by(*groupings)
                              .order_by(order.desc(), grouped_by).limit(limit))
 
     async def customer_groups(self, column, label, limit=10):
@@ -88,13 +98,13 @@ class Analytics:
         if label == "customer" and self.margins:
             fields.append((100 * func.sum(Line.line_margin) / func.nullif(sales, 0)).label("margin_rate"))
         return await records(self.db, select(*fields).select_from(Invoice).outerjoin(Line, self.line_join)
-            .where(*self.period, column.is_not(None)).group_by(column).order_by(sales.desc(), column).limit(limit))
+            .where(*self.sales_period, column.is_not(None)).group_by(column).order_by(sales.desc(), column).limit(limit))
 
-    async def overdue_rows(self):
+    async def overdue_rows(self, minimum_days: int = 0):
         return await records(self.db, select(Invoice.invoice_number, Invoice.customer_name, Invoice.amount_due,
                                              Invoice.due_date, (self.today - Invoice.due_date).label("days_overdue"))
                              .where(*self.scope, Invoice.amount_due > 0,
-                                             Invoice.due_date < self.today, Invoice.invoice_date <= self.end)
+                                             Invoice.due_date < self.today - timedelta(days=minimum_days), Invoice.invoice_date <= self.end)
                              .order_by(Invoice.amount_due.desc()).limit(50))
 
     async def overdue_customers(self):
@@ -126,9 +136,14 @@ class Analytics:
         overdue = sum(value for key, value in buckets.items() if key not in {"Por vencer", "1–30 días"})
         metrics = {"overdue": overdue, "receivable": sum(buckets.values())}
         company_position = self.user.role == Role.OWNER_ADMIN and self.warehouse is None and self.channel is None
-        position = await self.db.get(FinancePosition, self.tenant.id) if company_position else None
+        positions = list(await self.db.scalars(select(FinancePosition).where(
+            FinancePosition.tenant_id == self.tenant.id,
+            FinancePosition.erp_company_id.in_(self.company_ids),
+        ))) if company_position else []
         if company_position:
-            metrics["available_liquidity"] = position.cash_balance if position else None
+            metrics["available_liquidity"] = (sum(position.cash_balance for position in positions)
+                if len(positions) == len(self.company_ids) and all(position.cash_balance is not None for position in positions)
+                else None)
         if not sales_rep:
             metrics["average_collection_days"] = await self.db.scalar(select(
                 func.avg(InvoiceSettlement.paid_date - Invoice.invoice_date)).select_from(Invoice)
@@ -136,10 +151,10 @@ class Analytics:
                       & (InvoiceSettlement.tenant_id == Invoice.tenant_id))
                 .where(*self.period, InvoiceSettlement.paid_date <= self.today))
         outflows = None
-        if position and position.payables_available:
+        if positions and len(positions) == len(self.company_ids) and all(position.payables_available for position in positions):
             outflows = {}
             due = await records(self.db, select(FinancePayable.due_date, FinancePayable.amount_due).where(
-                FinancePayable.tenant_id == self.tenant.id,
+                FinancePayable.tenant_id == self.tenant.id, FinancePayable.erp_company_id.in_(self.company_ids),
                 FinancePayable.due_date.between(self.today, self.today + timedelta(days=30)),
             ))
             for row in due:
@@ -151,11 +166,12 @@ class Analytics:
                 "cashflow": [{"period": f"Semana {week + 1}", "amount": projection.get(week, 0),
                               **({"outflow": outflows.get(week, 0)} if outflows is not None else {})} for week in range(5)]
                 if not sales_rep else [], "overdue_invoices": await self.overdue_rows(),
-                "overdue_customers": await self.overdue_customers()}
+                "overdue_customers": await self.overdue_customers(),
+                **({"overdue_30_invoices": await self.overdue_rows(30)} if sales_rep else {})}
 
     async def inventory(self):
         stock = select(Stock.product_id, func.sum(Stock.available).label("available")).where(
-            Stock.tenant_id == self.tenant.id, *warehouse_predicates(Stock.warehouse_name, self.user, self.warehouse),
+            *report_predicates(Stock, self.user, self.company_ids, self.warehouse),
         ).group_by(Stock.product_id).subquery()
         fields = [Line.product_id, func.max(Invoice.invoice_date).label("last_sale"),
                   func.sum(Line.quantity).filter(Invoice.invoice_date >= self.start).label("quantity_sold")]
@@ -203,7 +219,7 @@ class Analytics:
         return {"metrics": metrics, "stock_alerts": sorted(alerts, key=lambda row: row["days_without_sales"], reverse=True)[:50],
                 "stock_aging": [{"period": k, "amount": v} for k, v in aging.items()],
                 "reorder": sorted(reorder, key=lambda row: row["suggested"], reverse=True)[:30],
-                "shortages": shortages[:5]}
+                "shortages": shortages[:50]}
 
     async def channel_comparison(self):
         columns = [Invoice.sales_channel.label("channel"), func.coalesce(func.sum(Line.subtotal), 0).label("sales"),
@@ -246,15 +262,17 @@ class Analytics:
         data = {"metrics": metrics, "trend": trend,
                 "categories": await self.product_groups(Product.category, "category", 8),
                 "products": await self.product_groups(Product.name, "product", 10, include_stock=has_inventory),
-                "overdue_invoices": (await self.overdue_rows())[:5]}
+                "overdue_invoices": (await self.overdue_rows())[:5],
+                "overdue_30_invoices": await self.overdue_rows(30)}
         if self.advanced:
             weekly = await self.db.scalar(select(func.coalesce(func.sum(Line.subtotal), 0)).select_from(Line)
                                           .join(Invoice, self.line_join).where(
-                *self.scope, Invoice.invoice_date.between(self.end - timedelta(days=6), self.end)))
+                *self.sales_scope, Invoice.invoice_date.between(self.end - timedelta(days=6), self.end)))
             data["weekly_summary"] = {"sales": weekly, "period_end": self.end}
             if has_inventory:
                 stock = await self.inventory()
-                data["shortages"] = stock["shortages"]
+                data["shortages"] = stock["shortages"][:5]
+                data["stock_alerts"] = stock["stock_alerts"]
                 if self.margins:
                     metrics["immobilized"] = stock["metrics"]["immobilized"]
         return data

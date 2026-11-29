@@ -21,7 +21,7 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
   useEffect(() => {
     const controller = new AbortController();
     api<Session>("/auth/me", { signal: controller.signal }).then((profile) => {
-      if ((profile.role === "superadmin") !== admin) router.replace(landing(profile));
+      if (profile.must_change_password || (profile.role === "superadmin") !== admin) router.replace(landing(profile));
       else setSession(profile);
     }).catch((issue: unknown) => {
       if (controller.signal.aborted) return;

@@ -17,6 +17,7 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 async def analytics(
     module: Literal["pulso", "ventas", "finanzas", "inventario"], start: date | None = None, end: date | None = None,
     warehouse: str | None = Query(default=None, max_length=240), channel: SalesChannel | None = None,
+    company_id: int | None = Query(default=None, gt=0, le=2147483647),
     user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
 ):
     end = end or business_today()
@@ -29,6 +30,6 @@ async def analytics(
     tenant = await require_module(module, user, db)
     if channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
-    service = Analytics(db, user, tenant, start, end, warehouse, channel)
+    service = Analytics(db, user, tenant, start, end, warehouse, channel, company_id)
     handler = {"pulso": service.pulse, "ventas": service.sales, "finanzas": service.finance, "inventario": service.inventory}
     return {"currency": tenant.base_currency, "start": start, "end": end, **await handler[module]()}

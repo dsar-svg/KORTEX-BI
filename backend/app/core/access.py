@@ -2,6 +2,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, HTTPException
+from sqlalchemy import and_, false, or_
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,22 +19,29 @@ def business_today():
     return datetime.now(ZoneInfo("America/Caracas")).date()
 
 
-async def current_user(
+async def authenticated_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: AsyncSession = Depends(get_db),
 ) -> User:
     failure = HTTPException(401, "Sesión inválida o expirada.", headers={"WWW-Authenticate": "Bearer"})
     if credentials is None:
         raise failure
     try:
-        user = await db.get(User, token_subject(credentials.credentials))
+        user_id, version = token_subject(credentials.credentials)
+        user = await db.get(User, user_id)
     except (InvalidTokenError, ValueError):
         raise failure from None
-    if user is None:
+    if user is None or user.credential_version != version:
         raise failure
     if user.tenant_id:
         tenant = await db.get(Tenant, user.tenant_id)
         if tenant is None or not tenant.is_active:
             raise HTTPException(403, "Empresa suspendida.")
+    return user
+
+
+async def current_user(user: User = Depends(authenticated_user)) -> User:
+    if user.must_change_password:
+        raise HTTPException(403, "Debes cambiar tu contraseña temporal.")
     return user
 
 
@@ -65,19 +73,34 @@ async def require_module(module: str, user: User, db: AsyncSession) -> Tenant:
     return tenant
 
 
-def warehouse_predicates(column, user: User, warehouse: str | None = None):
-    predicates = []
+def company_scope(tenant: Tenant, user: User, company_id: int | None = None) -> list[int]:
+    ids = [item["id"] for item in tenant.erp_companies] or [0]
     if user.role != Role.OWNER_ADMIN:
-        predicates.append(column.in_(user.allowed_warehouses))
-    if warehouse is not None:
-        if user.role != Role.OWNER_ADMIN and warehouse not in user.allowed_warehouses:
+        scopes = user.company_warehouses
+        ids = [item for item in ids if str(item) in scopes] if scopes is not None else [item for item in ids if item == 0]
+    if company_id is not None:
+        if company_id not in ids:
+            raise HTTPException(403, "Razón social fuera de tus permisos.")
+        return [company_id]
+    return ids
+
+
+def scoped_warehouses(user: User, company_ids: list[int]) -> dict[str, list[str]]:
+    explicit = user.company_warehouses
+    return {str(item): explicit.get(str(item), []) if explicit is not None else user.allowed_warehouses for item in company_ids}
+
+
+def report_predicates(table, user: User, company_ids: list[int], warehouse: str | None = None):
+    filters = [table.tenant_id == user.tenant_id, table.erp_company_id.in_(company_ids)]
+    if user.role != Role.OWNER_ADMIN:
+        scopes = scoped_warehouses(user, company_ids)
+        pairs = [and_(table.erp_company_id == int(key), table.warehouse_name.in_(names))
+                 for key, names in scopes.items() if names]
+        if warehouse is not None and not any(warehouse in names for names in scopes.values()):
             raise HTTPException(403, "Almacén fuera de tus permisos.")
-        predicates.append(column == warehouse)
-    return predicates
-
-
-def invoice_predicates(table, user: User, warehouse: str | None = None):
-    predicates = [table.tenant_id == user.tenant_id, *warehouse_predicates(table.warehouse_name, user, warehouse)]
-    if user.role == Role.SALES_REP:
-        predicates.append(table.salesperson_name == user.erp_salesperson_name)
-    return predicates
+        filters.append(or_(*pairs) if pairs else false())
+    if warehouse is not None:
+        filters.append(table.warehouse_name == warehouse)
+    if hasattr(table, "salesperson_name") and user.role == Role.SALES_REP:
+        filters.append(table.salesperson_name == user.erp_salesperson_name)
+    return filters

@@ -29,7 +29,7 @@ PLANS = {
     ),
     PlanTier.BRUJULA: Plan(
         id=PlanTier.BRUJULA, name="Brújula", monthly_usd=139, annual_usd=1390,
-        sync_minutes=240, user_limit=10, warehouse_limit=None, legal_entity_limit=1,
+        sync_minutes=240, user_limit=10, warehouse_limit=None, legal_entity_limit=2,
         features=(
             "Todo lo incluido en Pulso",
             "Inventario y Rotación (capital inmovilizado >60d y sugerencias de reposición)",
@@ -39,7 +39,7 @@ PLANS = {
     ),
     PlanTier.ESTRATEGA: Plan(
         id=PlanTier.ESTRATEGA, name="Estratega", monthly_usd=249, annual_usd=2490,
-        sync_minutes=30, user_limit=None, warehouse_limit=None, legal_entity_limit=3,
+        sync_minutes=30, user_limit=None, warehouse_limit=None, legal_entity_limit=5,
         features=("Todo lo incluido en Brújula", "Agente Estratega (IA conversacional ilimitada)", "Soporte VIP"),
         modules=BRUJULA_MODULES | {"agente"},
     ),

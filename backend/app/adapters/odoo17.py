@@ -82,40 +82,85 @@ class Odoo17Adapter(ERPAdapter):
             last_id = batch[-1]["id"]
 
     def fetch_snapshot(self) -> Snapshot:
+        return self.fetch_snapshots([])[0][1]
+
+    def _companies(self, models):
+        account = self._call(models, "res.users", "read", [[self.uid]], fields=["company_id", "company_ids"])[0]
+        primary = relation_id(account["company_id"])
+        return primary, self._call(models, "res.company", "read", [account["company_ids"]],
+                                   fields=["name", "partner_id", "currency_id"])
+
+    def discover_companies(self):
         self.test_connection()
         with self._proxy("object") as models:
-            account = self._call(models, "res.users", "read", [[self.uid]], fields=["company_id"])[0]
-            company_id = relation_id(account["company_id"])
-            self.context["allowed_company_ids"] = [company_id]
-            company = self._call(models, "res.company", "read", [[company_id]], fields=["currency_id"])[0]
-            currency = relation_name(company["currency_id"])
-            own_company = [("company_id", "=", company_id)]
-            warehouses = {row["id"]: row["name"] for row in self._rows(
-                models, "stock.warehouse", own_company, ["name"])}
-            if len(set(warehouses.values())) != len(warehouses):
-                raise ValueError("Los nombres de almacén deben ser únicos en la empresa de Odoo.")
-            unassigned = "Sin almacén asignado"
-            while unassigned in warehouses.values():
-                unassigned += " ·"
-            location_warehouses = {row["id"]: warehouses.get(relation_id(row["warehouse_id"])) for row in
-                                   self._rows(models, "stock.location", [("usage", "=", "internal")], ["warehouse_id"])}
-            stock = defaultdict(lambda: defaultdict(Decimal))
-            for quant in self._rows(models, "stock.quant", own_company + [("location_id.usage", "=", "internal")],
-                                    ["product_id", "location_id", "quantity", "reserved_quantity"]):
-                name = location_warehouses.get(relation_id(quant["location_id"])) or unassigned
-                stock[relation_id(quant["product_id"])][name] += (
-                    number(quant["quantity"]) - number(quant["reserved_quantity"])
-                )
-            products = {}
-            for row in self._rows(models, "product.product", [("company_id", "in", [False, company_id])],
-                                  ["default_code", "display_name", "categ_id", "standard_price", "lst_price", "type"]):
-                quantities = dict.fromkeys(warehouses.values(), Decimal(0)) if row["type"] == "product" else {}
-                quantities.update(stock[row["id"]])
-                products[row["id"]] = Product(str(row["id"]), row["default_code"] or f"ODOO-{row['id']}",
-                                              row["display_name"], relation_name(row["categ_id"]) or "Sin categoría",
-                                              number(row["standard_price"]), number(row["lst_price"]), quantities)
-            invoices = self._invoices(models, own_company, products, warehouses, currency)
-            finance = self._finance(models, own_company, invoices)
+            primary, rows = self._companies(models)
+            return [{"id": row["id"], "name": row["name"], "currency": relation_name(row["currency_id"]),
+                     "partner_id": relation_id(row["partner_id"]), "default": row["id"] == primary} for row in rows]
+
+    def find_partners(self, query, ids=None):
+        self.test_connection()
+        domain = [("id", "in", ids)] if ids is not None else ["|", ("name", "ilike", query), ("vat", "ilike", query)]
+        with self._proxy("object") as models:
+            rows = self._call(models, "res.partner", "search_read", [domain], fields=["display_name"],
+                              limit=len(ids) if ids is not None else 20, order="name,id")
+        return [{"id": row["id"], "name": row["display_name"]} for row in rows]
+
+    def preview_sales(self, company_ids, employee_ids, group_ids):
+        if not employee_ids and not group_ids:
+            return {"invoices": 0, "sales": Decimal(0)}
+        self.test_connection()
+        total, count = Decimal(0), 0
+        with self._proxy("object") as models:
+            for company in company_ids:
+                self.context["allowed_company_ids"] = [company]
+                for invoice in self._rows(models, "account.move", [
+                    ("company_id", "=", company), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
+                    "|", ("partner_id", "in", employee_ids), ("commercial_partner_id", "in", group_ids),
+                ], ["amount_untaxed_signed"]):
+                    total += number(invoice["amount_untaxed_signed"])
+                    count += 1
+        return {"invoices": count, "sales": total}
+
+    def fetch_snapshots(self, company_ids):
+        self.test_connection()
+        with self._proxy("object") as models:
+            primary, companies = self._companies(models)
+            available = {row["id"]: row for row in companies}
+            if not set(company_ids or [primary]) <= available.keys():
+                raise ValueError("Una razón social seleccionada ya no está disponible en Odoo.")
+            return [(company_id if company_ids else 0, self._fetch_company(models, company_id, available[company_id]))
+                    for company_id in (company_ids or [primary])]
+
+    def _fetch_company(self, models, company_id, company):
+        self.context["allowed_company_ids"] = [company_id]
+        currency = relation_name(company["currency_id"])
+        own_company = [("company_id", "=", company_id)]
+        warehouses = {row["id"]: row["name"] for row in self._rows(
+            models, "stock.warehouse", own_company, ["name"])}
+        if len(set(warehouses.values())) != len(warehouses):
+            raise ValueError("Los nombres de almacén deben ser únicos en la empresa de Odoo.")
+        unassigned = "Sin almacén asignado"
+        while unassigned in warehouses.values():
+            unassigned += " ·"
+        location_warehouses = {row["id"]: warehouses.get(relation_id(row["warehouse_id"])) for row in
+                               self._rows(models, "stock.location", [("usage", "=", "internal")], ["warehouse_id"])}
+        stock = defaultdict(lambda: defaultdict(Decimal))
+        for quant in self._rows(models, "stock.quant", own_company + [("location_id.usage", "=", "internal")],
+                                ["product_id", "location_id", "quantity", "reserved_quantity"]):
+            name = location_warehouses.get(relation_id(quant["location_id"])) or unassigned
+            stock[relation_id(quant["product_id"])][name] += (
+                number(quant["quantity"]) - number(quant["reserved_quantity"])
+            )
+        products = {}
+        for row in self._rows(models, "product.product", [("company_id", "in", [False, company_id])],
+                              ["default_code", "display_name", "categ_id", "standard_price", "lst_price", "type"]):
+            quantities = dict.fromkeys(warehouses.values(), Decimal(0)) if row["type"] == "product" else {}
+            quantities.update(stock[row["id"]])
+            products[row["id"]] = Product(str(row["id"]), row["default_code"] or f"ODOO-{row['id']}",
+                                          row["display_name"], relation_name(row["categ_id"]) or "Sin categoría",
+                                          number(row["standard_price"]), number(row["lst_price"]), quantities)
+        invoices = self._invoices(models, own_company, products, warehouses, currency)
+        finance = self._finance(models, own_company, invoices)
         return Snapshot(list(products.values()), invoices, currency, finance)
 
     def _finance(self, models, own_company, invoices):
@@ -157,7 +202,7 @@ class Odoo17Adapter(ERPAdapter):
     def _invoices(self, models, own_company, products, warehouses, currency):
         domain = own_company + [("move_type", "=", "out_invoice"), ("state", "=", "posted")]
         fields = ["name", "partner_id", "invoice_user_id", "invoice_date", "invoice_date_due",
-                  "amount_total_signed", "amount_residual_signed", "currency_id"]
+                  "amount_total_signed", "amount_residual_signed", "currency_id", "commercial_partner_id"]
         rule = self.sales_channel_rule if self.sales_channel_mapping else None
         can_read_pos = False
         if rule == SalesChannelRule.JOURNAL_POS:
@@ -231,6 +276,7 @@ class Odoo17Adapter(ERPAdapter):
                     relation_name(move["invoice_user_id"]), next(iter(all_warehouses)) if len(all_warehouses) == 1 else None,
                     day, date.fromisoformat(move["invoice_date_due"]) if move["invoice_date_due"] else day,
                     number(move["amount_total_signed"]), number(move["amount_residual_signed"]), lines, channel,
+                    relation_id(move["partner_id"]), relation_id(move.get("commercial_partner_id") or move["partner_id"]),
                 ))
         return invoices
 

@@ -25,21 +25,21 @@ def jwt_key() -> str:
     return key
 
 
-def issue_token(user_id: UUID) -> str:
+def issue_token(user_id: UUID, credential_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user_id), "iat": now, "exp": now + timedelta(hours=8), "iss": "kortex"},
+        {"sub": str(user_id), "iat": now, "exp": now + timedelta(hours=8), "iss": "kortex", "cv": credential_version},
         jwt_key(),
         algorithm="HS256",
     )
 
 
-def token_subject(token: str) -> UUID:
+def token_subject(token: str) -> tuple[UUID, int]:
     claims = jwt.decode(
         token, jwt_key(), algorithms=["HS256"], issuer="kortex",
         options={"require": ["sub", "iat", "exp", "iss"]},
     )
-    return UUID(claims["sub"])
+    return UUID(claims["sub"]), claims.get("cv", 0)
 
 
 def erp_ciphers() -> tuple[Fernet, AESGCM]:

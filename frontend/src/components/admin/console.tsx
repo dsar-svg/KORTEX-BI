@@ -6,6 +6,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { useLogout } from "@/components/layout/session";
 import { ErpSetupQuote } from "@/components/admin/erp-setup-quote";
+import { ErpScope } from "@/components/admin/erp-scope";
+import { TenantUsers } from "@/components/admin/tenant-users";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DashboardSkeleton } from "@/components/ui/dashboard-skeleton";
@@ -135,6 +137,7 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave }: {
           <Button type="submit" className="justify-self-end" disabled={busy}>{busy ? "Guardando…" : "Guardar empresa"}</Button>
         </form>}
     </Card>
+    {!creating && selected && <div className="xl:col-start-2"><TenantUsers key={selected.id} tenantId={selected.id} /></div>}
   </div>;
 }
 
@@ -144,6 +147,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
   const [logs, setLogs] = useState<SyncLog[]>([]);
   const [logError, setLogError] = useState("");
   const [pending, setPending] = useState("");
+  const [scopeRefresh, setScopeRefresh] = useState(0);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
   const base = `/superadmin/connectors/${selected.id}`;
   useEffect(() => {
@@ -163,6 +167,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
     try {
       const value = await api<Connector>(base, { method: "PUT", body: JSON.stringify({ ...data, api_key: data.api_key || null }) });
       onSave(value);
+      setScopeRefresh((value) => value + 1);
       (form.elements.namedItem("api_key") as HTMLInputElement).value = "";
       setNotice({ error: false, text: "Credenciales guardadas." });
     } catch (error) { setNotice({ error: true, text: error instanceof Error ? error.message : "No se pudieron guardar las credenciales." }); }
@@ -174,6 +179,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
     try {
       const value = await api<Connector & { message: string }>(`${base}/${action}`, { method: "POST" });
       onSave(value);
+      if (action === "test-connection") setScopeRefresh((value) => value + 1);
       setNotice({ error: false, text: value.message });
     } catch (error) {
       setNotice({ error: true, text: error instanceof Error ? error.message : "No se pudo completar la operación." });
@@ -232,6 +238,8 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
         </li>)}</ol>
       </Card>
     </div>
+    {connector && <ErpScope base={base} currency={selected.base_currency} refresh={scopeRefresh}
+      onSaved={() => onSave({ ...connector, sync_status: null })} />}
   </>;
 }
 

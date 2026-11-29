@@ -27,8 +27,8 @@ export function businessDate() {
 }
 
 export async function exportExcel(filename: string, columns: string[], rows: (string | number | boolean | null)[][]) {
-  const { Workbook } = await import("exceljs");
-  const workbook = new Workbook();
+  const { default: ExcelJS } = await import("exceljs");
+  const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("KÓRTEX");
   sheet.addRow(columns).font = { bold: true, color: { argb: "FFFFFFFF" } };
   sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F4C81" } };
