@@ -36,7 +36,8 @@ def dashboard_url():
 
 
 async def emit_n8n_alert(tenant: Tenant | None, alert_type: str, payload: dict):
-    webhook = settings().n8n_webhook_alerts_url
+    config = settings()
+    webhook = config.n8n_webhook_alerts_url
     if not webhook:
         raise RuntimeError("Webhook n8n sin configurar.")
     title, severity = ALERTS[alert_type]
@@ -44,8 +45,12 @@ async def emit_n8n_alert(tenant: Tenant | None, alert_type: str, payload: dict):
             "plan_tier": tenant.plan_tier if tenant else None,
             "alert_type": alert_type, "alert_title": title, "severity": severity,
             "dashboard_url": dashboard_url(), **payload}
-    async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
-        result = await client.post(str(webhook), json=data, headers={"Idempotency-Key": data["event_id"]})
+    headers = {"Idempotency-Key": data["event_id"]}
+    secret = config.n8n_webhook_alerts_secret.get_secret_value()
+    if secret:
+        headers["X-KORTEX-WEBHOOK-KEY"] = secret
+    async with httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
+        result = await client.post(str(webhook), json=data, headers=headers)
         result.raise_for_status()
 
 

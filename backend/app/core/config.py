@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1-mini"
     demo_enabled: bool = False
     n8n_webhook_alerts_url: AnyHttpUrl | None = None
+    n8n_webhook_alerts_secret: SecretStr = SecretStr("")
     n8n_internal_api_key: SecretStr = SecretStr("")
     kortex_dashboard_url: AnyHttpUrl | None = None
 
