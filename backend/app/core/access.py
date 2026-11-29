@@ -60,9 +60,9 @@ async def require_owner(user: User = Depends(current_user)) -> User:
 def modules_for(user: User, tenant: Tenant) -> frozenset[str]:
     available = PLANS[tenant.plan_tier].modules
     if user.role == Role.OWNER_ADMIN:
-        return available | {"equipo", "suscripcion"}
+        return available | {"equipo", "suscripcion", "configuracion"}
     if user.role == Role.SALES_REP:
-        return available & {"ventas", "finanzas"} & set(user.allowed_modules)
+        return available & {"ventas", "finanzas", "clientes"} & set(user.allowed_modules)
     return available & set(user.allowed_modules)
 
 

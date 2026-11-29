@@ -14,8 +14,8 @@ type Filters = { start: string; end: string; warehouse: string; channel: SalesCh
 const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: "", channel: "", company: "" });
 export const useFilters = () => useContext(FilterContext);
 const icons = {
-  pulso: "chart-square", ventas: "graph-up", finanzas: "wallet",
-  inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card",
+  pulso: "chart-square", ventas: "graph-up", clientes: "users-group-two-rounded", finanzas: "wallet",
+  inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card", configuracion: "settings",
 } satisfies Record<Module, SolarIconName>;
 
 export function ClientShell({ children }: { children: ReactNode }) {
@@ -30,7 +30,8 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [filters, setFilters] = useState<Filters>(() => ({ start: firstOfMonth, end: today, warehouse: "", channel: "", company: "" }));
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
-  const visibleFilters = module !== "equipo" && module !== "suscripcion";
+  const lockedCustomers = session.tenant?.plan_tier === "pulso";
+  const visibleFilters = !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
   const warehouses = session.companies.find(({ id }) => String(id) === filters.company)?.warehouses ?? session.warehouses;
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
@@ -43,11 +44,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" className="px-2 text-sidebar hover:bg-white/70 hover:text-sidebar lg:hidden" aria-label="Cerrar menú" onClick={() => setDrawer(false)}><SolarIcon name="close-circle" /></Button>
         </div>
         <nav aria-label="Navegación principal" className="mt-6 grid gap-1">
-          {(Object.keys(routes) as Module[]).filter((item) => session.modules.includes(item)).map((item) => {
+          {(Object.keys(routes) as Module[]).filter((item) => session.modules.includes(item) || (item === "clientes" && lockedCustomers)).map((item) => {
             const active = item === module;
             return <Link key={item} href={routes[item]} onClick={() => setDrawer(false)} aria-current={active ? "page" : undefined}
               className={cn("flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold transition-colors duration-120 lg:min-h-10", active ? "bg-white text-primary" : "hover:bg-white/60")}>
               <SolarIcon name={icons[item]} size={20} className={cn("size-5 shrink-0", active ? "text-primary" : "text-slate-500/85")} /> {labels[item]}
+              {item === "clientes" && lockedCustomers && <SolarIcon name="lock-keyhole" size={15} className="ml-auto text-slate-500" />}
             </Link>;
           })}
         </nav>
@@ -118,7 +120,8 @@ export function ClientShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <FilterContext.Provider value={hasDualChannels ? filters : { ...filters, channel: "" }}>
-        {session.modules.includes(module) ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
+        {session.modules.includes(module) || (module === "clientes" && lockedCustomers)
+          ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
       </FilterContext.Provider>
     </div>
   </div>;

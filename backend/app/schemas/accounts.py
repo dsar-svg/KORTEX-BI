@@ -9,7 +9,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320,
                                          pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
 Password = Annotated[str, StringConstraints(min_length=8, max_length=256)]
-Module = Literal["pulso", "ventas", "finanzas", "inventario", "agente"]
+Module = Literal["pulso", "ventas", "clientes", "finanzas", "inventario", "agente"]
 
 
 class Login(BaseModel):
@@ -26,7 +26,7 @@ class MemberConfig(BaseModel):
     full_name: Name
     role: Literal[Role.AREA_MANAGER, Role.SALES_REP]
     erp_salesperson_name: Name | None = None
-    allowed_modules: list[Module] = Field(default_factory=list, max_length=5)
+    allowed_modules: list[Module] = Field(default_factory=list, max_length=6)
     allowed_warehouses: list[Name] = Field(default_factory=list, max_length=200)
     company_warehouses: dict[str, Annotated[list[Name], Field(max_length=200)]] | None = Field(default=None, max_length=5)
     can_view_margins: bool = False

@@ -1,0 +1,138 @@
+import asyncio
+import json
+from datetime import timedelta
+from secrets import compare_digest
+from typing import Literal
+from uuid import uuid4
+
+import httpx
+import openai
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.access import business_today, require_owner, require_superadmin
+from app.core.config import settings
+from app.core.db import get_db
+from app.models import PlanTier, Role, Tenant, User
+from app.services.kpi_service import Analytics
+from app.services.notification_service import dashboard_url, digest_frequencies, emit_n8n_alert
+
+router = APIRouter(tags=["notificaciones y n8n"])
+
+
+class Preferences(BaseModel):
+    email_digest_frequency: Literal["none", "weekly", "daily"]
+    email_alerts_enabled: bool
+
+
+def describe_preferences(user, tenant):
+    available = digest_frequencies(tenant.plan_tier)
+    return {
+        "allowed_frequencies": available,
+        "alerts_available": bool(available),
+        "anomaly_alerts_available": tenant.plan_tier == PlanTier.ESTRATEGA,
+        "email_digest_frequency": user.email_digest_frequency if user.email_digest_frequency in available else "none",
+        "email_alerts_enabled": user.email_alerts_enabled and bool(available),
+    }
+
+
+@router.get("/settings/notifications")
+async def read_preferences(owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
+    return describe_preferences(owner, await db.get(Tenant, owner.tenant_id))
+
+
+@router.put("/settings/notifications")
+async def edit_preferences(payload: Preferences, owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
+    tenant = await db.get(Tenant, owner.tenant_id)
+    allowable = digest_frequencies(tenant.plan_tier)
+    if (payload.email_digest_frequency not in ["none", *allowable]) or (payload.email_alerts_enabled and not allowable):
+        raise HTTPException(403, "Notificaciones fuera del alcance de tu plan.")
+    owner.email_digest_frequency = payload.email_digest_frequency
+    owner.email_alerts_enabled = payload.email_alerts_enabled
+    await db.commit()
+    return describe_preferences(owner, tenant)
+
+
+async def require_n8n(key: str | None = Header(default=None, alias="X-N8N-API-KEY")):
+    configured = settings().n8n_internal_api_key.get_secret_value()
+    if not configured:
+        raise HTTPException(503, "Integración n8n sin configurar.")
+    if not key or not compare_digest(key.encode("utf-8"), configured.encode("utf-8")):
+        raise HTTPException(401, "Clave de integración inválida.")
+
+
+async def executive_analysis(metrics, currency, start, end):
+    key = settings().openai_api_key.get_secret_value()
+    if not key:
+        return None
+    try:
+        async with openai.AsyncOpenAI(api_key=key, timeout=7, max_retries=0) as client:
+            completion = await client.chat.completions.create(
+                model=settings().openai_model, max_completion_tokens=230,
+                messages=[{"role": "system", "content": (
+                    "Escribe un párrafo ejecutivo de máximo 60 palabras en español usando solo los indicadores numéricos recibidos. "
+                    "Indica una acción concreta. No inventes causas ni valores ni infieras datos cuando un indicador es nulo."
+                )}, {"role": "user", "content": json.dumps({
+                    "currency": currency, "start": str(start), "end": str(end), "metrics": metrics,
+                })}],
+            )
+        return (completion.choices[0].message.content or "").strip()[:850] or None
+    except openai.OpenAIError:
+        return None
+
+
+@router.get("/integrations/n8n/pending-digests", dependencies=[Depends(require_n8n)])
+async def pending_digests(response: Response, frequency: Literal["weekly", "daily"], db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    today = business_today()
+    end = today - timedelta(days=today.weekday() + 1 if frequency == "weekly" else 1)
+    start = end - timedelta(days=6) if frequency == "weekly" else end
+    plans = [plan for plan in PlanTier if frequency in digest_frequencies(plan)]
+    rows = (await db.execute(select(Tenant, User).join(User, User.tenant_id == Tenant.id).where(
+        Tenant.is_active, Tenant.plan_tier.in_(plans), User.role == Role.OWNER_ADMIN,
+        User.email_digest_frequency == frequency, ~User.must_change_password,
+    ).order_by(Tenant.id, User.email))).all()
+    groups = {}
+    for tenant, owner in rows:
+        groups.setdefault(tenant.id, (tenant, []))[1].append(owner)
+    result = []
+    for tenant, recipients in groups.values():
+        # Los destinatarios sin permiso financiero reciben su propio envío sin costos ni márgenes.
+        for margins in {owner.can_view_margins for owner in recipients}:
+            audience = [owner for owner in recipients if owner.can_view_margins == margins]
+            values = (await Analytics(db, audience[0], tenant, start, end, None).pulse())["metrics"]
+            indicators = {name: float(values[key]) if values.get(key) is not None else None for name, key in (
+                ("net_sales", "sales"), ("gross_margin_pct", "margin_rate"),
+                ("overdue_receivables", "overdue"), ("immobilized_capital", "immobilized"),
+            )}
+            result.append({"digest_key": f"{tenant.id}:{frequency}:{end}:{int(margins)}",
+                           "tenant_name": tenant.company_name, "plan_tier": tenant.plan_tier, "frequency": frequency,
+                           "recipient_emails": [owner.email for owner in audience], "currency": tenant.base_currency,
+                           "start": str(start), "end": str(end), "kpis": indicators, "dashboard_url": dashboard_url()})
+    await db.commit()
+    parallel = asyncio.Semaphore(4)
+
+    async def enrich(digest):
+        if digest["plan_tier"] == PlanTier.ESTRATEGA:
+            async with parallel:
+                digest["executive_analysis"] = await executive_analysis(digest["kpis"], digest["currency"], start, end)
+
+    await asyncio.gather(*(enrich(digest) for digest in result))
+    return result
+
+
+@router.post("/superadmin/n8n/test-webhook", dependencies=[Depends(require_superadmin)])
+async def test_webhook():
+    if not settings().n8n_webhook_alerts_url:
+        raise HTTPException(503, "Configura N8N_WEBHOOK_ALERTS_URL.")
+    try:
+        await emit_n8n_alert(None, "test", {
+            "event_id": str(uuid4()), "test": True, "recipient_emails": [],
+            "metrics_summary": {"message": "El webhook recibió una prueba desde SuperAdmin."},
+        })
+    except httpx.HTTPError:
+        raise HTTPException(502, "El webhook de n8n no confirmó la recepción.") from None
+    return {"message": "n8n recibió el payload de prueba."}

@@ -51,3 +51,7 @@
   .prose-answer ul { @apply list-disc pl-6; }
   .prose-answer ol { @apply list-decimal pl-6; }
 }
+@keyframes sheet-in {
+  from { translate: 100% 0; }
+  to { translate: 0 0; }
+}

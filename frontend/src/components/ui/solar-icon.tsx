@@ -35,8 +35,11 @@ import logout2 from "@iconify-icons/solar/logout-2-bold-duotone";
 import refresh from "@iconify-icons/solar/refresh-bold-duotone";
 import shieldCheck from "@iconify-icons/solar/shield-check-bold-duotone";
 import stars from "@iconify-icons/solar/stars-bold-duotone";
+import settings from "@iconify-icons/solar/settings-bold-duotone";
+import magnifer from "@iconify-icons/solar/magnifer-bold-duotone";
 import testTube from "@iconify-icons/solar/test-tube-bold-duotone";
 import usersGroupRounded from "@iconify-icons/solar/users-group-rounded-bold-duotone";
+import usersGroupTwoRounded from "@iconify-icons/solar/users-group-two-rounded-bold-duotone";
 import wallet from "@iconify-icons/solar/wallet-bold-duotone";
 import walletMoney from "@iconify-icons/solar/wallet-money-bold-duotone";
 
@@ -72,11 +75,14 @@ const icons = {
   "letter": letter,
   "lock-keyhole": lockKeyhole,
   "logout-2": logout2,
+  "magnifer": magnifer,
   "refresh": refresh,
   "shield-check": shieldCheck,
+  "settings": settings,
   "stars": stars,
   "test-tube": testTube,
   "users-group-rounded": usersGroupRounded,
+  "users-group-two-rounded": usersGroupTwoRounded,
   "wallet": wallet,
   "wallet-money": walletMoney,
 };

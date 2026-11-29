@@ -29,8 +29,8 @@ async def member_config(payload: MemberConfig, tenant: Tenant, db: AsyncSession)
     if not requested <= PLANS[tenant.plan_tier].modules:
         raise HTTPException(422, "El plan no incluye todos los módulos seleccionados.")
     if payload.role == Role.SALES_REP:
-        if not payload.erp_salesperson_name or not requested <= {"ventas", "finanzas"}:
-            raise HTTPException(422, "El vendedor requiere un nombre de Odoo y acceso limitado a ventas y finanzas.")
+        if not payload.erp_salesperson_name or not requested <= {"ventas", "clientes", "finanzas"}:
+            raise HTTPException(422, "El vendedor requiere un nombre de Odoo y acceso limitado a ventas, clientes y finanzas.")
         fields["can_view_margins"] = False
     company_ids = [item["id"] for item in tenant.erp_companies]
     if company_ids and (payload.company_warehouses is None or

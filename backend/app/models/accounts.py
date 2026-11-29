@@ -77,6 +77,8 @@ class User(Identity, Base):
     company_warehouses: Mapped[dict[str, list[str]] | None] = mapped_column(JSONB(none_as_null=True))
     credential_version: Mapped[int] = mapped_column(server_default="0")
     must_change_password: Mapped[bool] = mapped_column(server_default=sa.false())
+    email_digest_frequency: Mapped[str] = mapped_column(sa.String(6), server_default="none")
+    email_alerts_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
     can_view_margins: Mapped[bool] = mapped_column(server_default=sa.false())
 
 

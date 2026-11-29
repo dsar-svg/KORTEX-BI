@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 from secrets import token_urlsafe
 from xmlrpc.client import Error as XMLRPCError
@@ -7,7 +8,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -20,8 +21,10 @@ from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant
 from app.models.accounts import PasswordReset
 from app.schemas.accounts import ConnectorConfig, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
 from app.services.sync_service import connector_adapter, persist_snapshots, sync_time
+from app.services.notification_service import queue_sync_alerts
 
 router = APIRouter(prefix="/superadmin", tags=["superadmin"], dependencies=[Depends(require_superadmin)])
+logger = logging.getLogger(__name__)
 
 
 def tenant_data(tenant: Tenant):
@@ -260,6 +263,11 @@ async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
             snapshots = await run_in_threadpool(adapter.fetch_snapshots, company_ids)
             async with db.begin_nested():
                 await persist_snapshots(db, tenant, snapshots)
+            try:
+                async with db.begin_nested():
+                    await queue_sync_alerts(db, tenant, connection.last_sync_at)
+            except SQLAlchemyError:
+                logger.exception("No se pudieron preparar las alertas para %s", tenant.id)
             connection.last_sync_at = sync_time()
             products = sum(len(snapshot.products) for _, snapshot in snapshots)
             invoices = sum(len(snapshot.invoices) for _, snapshot in snapshots)

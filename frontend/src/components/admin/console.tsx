@@ -250,6 +250,8 @@ export function AdminConsole() {
   const [data, setData] = useState<{ tenants: Tenant[]; connectors: Connector[]; pricing: AdminPricing } | null>(null);
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
+  const [webhookPending, setWebhookPending] = useState(false);
+  const [webhookTest, setWebhookTest] = useState<{ error: boolean; message: string }>();
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
@@ -269,6 +271,15 @@ export function AdminConsole() {
   }
   function saveConnector(value: Connector) {
     setData((current) => current && ({ ...current, connectors: [...current.connectors.filter((item) => item.id !== value.id), value] }));
+  }
+  async function testWebhook() {
+    setWebhookPending(true);
+    setWebhookTest(undefined);
+    try {
+      const result = await api<{ message: string }>("/superadmin/n8n/test-webhook", { method: "POST" });
+      setWebhookTest({ error: false, message: result.message });
+    } catch (issue) { setWebhookTest({ error: true, message: (issue as Error).message }); }
+    finally { setWebhookPending(false); }
   }
   return <>
     <div className="bg-navy text-white"><div className="mx-auto flex min-h-10 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
@@ -291,6 +302,13 @@ export function AdminConsole() {
           <Link key={String(href)} href={String(href)} aria-current={active ? "page" : undefined}
             className={cn("rounded-lg px-3 py-2 text-[13px] font-semibold", active ? "bg-brand-soft text-primary" : "text-muted hover:bg-white")}>{label}</Link>)}
       </nav>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {webhookTest && <p role={webhookTest.error ? "alert" : "status"}
+          className={webhookTest.error ? "notice-error" : "notice-ok"}>{webhookTest.message}</p>}
+        <Button variant="outline" disabled={webhookPending} onClick={() => void testWebhook()}>
+          <SolarIcon name="test-tube" />{webhookPending ? "Probando…" : "Probar Webhook n8n"}
+        </Button>
+      </div>
       {error && <p role="alert" className="notice-error">{error}</p>}
       {!data && !error && <DashboardSkeleton module="superadmin" embedded />}
       {data && (managing ? <TenantManager tenants={data.tenants} selected={tenant} pricing={data.pricing} onChange={setSelected} onSave={saveTenant} />

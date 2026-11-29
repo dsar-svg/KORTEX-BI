@@ -152,7 +152,7 @@ async def seed():
             for mailbox, full_name, role, modules in [
                 ("dueno", "Dirección General", Role.OWNER_ADMIN, []),
                 ("gerente", "Gerencia de Operaciones", Role.AREA_MANAGER, ["ventas", "inventario"]),
-                ("ventas", agents[0], Role.SALES_REP, ["ventas", "finanzas"]),
+                ("ventas", agents[0], Role.SALES_REP, ["ventas", "clientes", "finanzas"]),
             ]:
                 db.add(User(
                     id=seed_id(f"{slug}/{mailbox}"), tenant_id=tenant_id, email=f"{mailbox}@{slug}.kortex.com",

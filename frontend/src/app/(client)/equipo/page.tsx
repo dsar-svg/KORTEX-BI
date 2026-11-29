@@ -53,8 +53,8 @@ export default function Team() {
     } catch (error) { setNotice({ text: error instanceof Error ? error.message : "No se pudieron guardar los permisos.", error: true }); }
     finally { setPending(false); }
   }
-  const availableModules = profile.modules.filter((module) => module !== "equipo" && module !== "suscripcion" &&
-    (role === "area_manager" || ["ventas", "finanzas"].includes(module)));
+  const availableModules = profile.modules.filter((module) => !["equipo", "suscripcion", "configuracion"].includes(module) &&
+    (role === "area_manager" || ["ventas", "clientes", "finanzas"].includes(module)));
   return <main className="workspace grid gap-5 xl:grid-cols-[5fr_7fr]">
     <Card className="grid content-start gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

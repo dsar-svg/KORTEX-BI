@@ -19,7 +19,7 @@ class Plan:
 
 
 PULSO_MODULES = frozenset({"pulso", "ventas", "finanzas"})
-BRUJULA_MODULES = PULSO_MODULES | {"inventario"}
+BRUJULA_MODULES = PULSO_MODULES | {"inventario", "clientes"}
 
 PLANS = {
     PlanTier.PULSO: Plan(
@@ -34,6 +34,7 @@ PLANS = {
             "Todo lo incluido en Pulso",
             "Inventario y Rotación (capital inmovilizado >60d y sugerencias de reposición)",
             "Flujo de caja a 30 días",
+            "Inteligencia comercial de clientes",
             "Roles granulares (owner_admin, area_manager y sales_rep)",
         ), modules=BRUJULA_MODULES, badge="Más Popular",
     ),

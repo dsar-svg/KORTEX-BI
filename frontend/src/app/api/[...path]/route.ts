@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const clientRoutes = new Set(["analytics", "agent", "billing", "team"]);
+const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings"]);
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: Context) {
   const { path: segments } = await context.params;
-  if (segments.some((segment) => !segment || segment === "." || segment === ".." || /[/\\]/.test(segment))) {
+  const customerDetail = segments.length === 3 && segments[0] === "analytics" && segments[1] === "clientes";
+  if (segments.some((segment, index) => !segment || segment === "." || segment === ".." ||
+      (/[/\\]/.test(segment) && !(customerDetail && index === 2)))) {
     return NextResponse.json({ detail: "Ruta inválida." }, { status: 404 });
   }
   const path = segments.map(encodeURIComponent).join("/");
   const surface = process.env.KORTEX_SURFACE;
   const split = surface === "client" || surface === "admin";
+  const digest = path === "integrations/n8n/pending-digests" && request.method === "GET" && surface !== "admin";
   if (split && segments[0] !== "auth" && path !== "health" &&
-      !(surface === "admin" ? segments[0] === "superadmin" : clientRoutes.has(segments[0]))) {
+      !digest && !(surface === "admin" ? segments[0] === "superadmin" : clientRoutes.has(segments[0]))) {
     return NextResponse.json({ detail: "Ruta no disponible." }, { status: 404 });
   }
   const cookie = surface === "admin" ? "kortex_admin_session" : "kortex_session";
@@ -31,8 +34,12 @@ async function proxy(request: NextRequest, context: Context) {
   }
   const backend = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   const headers = new Headers({ "Content-Type": "application/json", Accept: "application/json" });
+  if (digest) {
+    const key = request.headers.get("X-N8N-API-KEY");
+    if (key) headers.set("X-N8N-API-KEY", key);
+  }
   const token = request.cookies.get(cookie)?.value;
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (token && !digest) headers.set("Authorization", `Bearer ${token}`);
   try {
     const upstream = await fetch(`${backend}/api/${path}${request.nextUrl.search}`, {
       method: request.method,

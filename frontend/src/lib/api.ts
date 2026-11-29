@@ -4,7 +4,7 @@ export type SalesChannel = "wholesale" | "retail";
 export const channelLabels: Record<SalesChannel, string> = { wholesale: "Al Mayor", retail: "Al Detal" };
 export type Cell = string | number | boolean | null;
 export type DataRow = Record<string, Cell>;
-export type Module = "pulso" | "ventas" | "finanzas" | "inventario" | "agente" | "equipo" | "suscripcion";
+export type Module = "pulso" | "ventas" | "clientes" | "finanzas" | "inventario" | "agente" | "equipo" | "suscripcion" | "configuracion";
 
 export interface Session {
   id: string;
@@ -69,16 +69,18 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export const labels = {
   pulso: "Pulso Ejecutivo",
   ventas: "Ventas y Rentabilidad",
+  clientes: "Clientes",
   finanzas: "Finanzas y Cartera",
   inventario: "Inventario y Rotación",
   agente: "Agente Estratega",
   equipo: "Equipo",
   suscripcion: "Suscripción y Facturación",
+  configuracion: "Configuración",
 };
 
 export const routes: Record<Module, string> = {
-  pulso: "/dashboard", ventas: "/ventas", finanzas: "/finanzas", inventario: "/inventario", agente: "/agente", equipo: "/equipo",
-  suscripcion: "/suscripcion",
+  pulso: "/dashboard", ventas: "/ventas", clientes: "/clientes", finanzas: "/finanzas", inventario: "/inventario",
+  agente: "/agente", equipo: "/equipo", suscripcion: "/suscripcion", configuracion: "/configuracion",
 };
 
 export function landing(session: Session) {

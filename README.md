@@ -158,6 +158,28 @@ Desde **SuperAdmin → Empresas → Usuarios**, soporte puede restablecer una co
 
 Los reportes y las respuestas del Agente Estratega permiten descargar Excel y PDF con sus gráficas. En las tarjetas con **Ver detalle** se abre el desglose para los filtros seleccionados.
 
+## Clientes y retención
+
+**Clientes** está disponible desde Brújula. Filtra por período, razón social, almacén y canal. El estado se calcula al cierre elegido. Un cliente activo compró en los últimos 30 días. Un cliente recurrente tiene al menos dos facturas en los últimos 365 días y entra en riesgo cuando supera 60 días sin compras. El indicador de clientes activos cuenta los que compraron durante el período del reporte. Abre una fila para consultar su historial mensual y sus cinco productos más comprados por unidades.
+
+## Alertas y resúmenes con n8n
+
+Agrega estas variables al entorno de ejecución de la API. En Coolify aparecen en **Environment Variables** al recargar el Compose.
+
+| Variable | Valor |
+|---|---|
+| `N8N_WEBHOOK_ALERTS_URL` | URL de producción del webhook POST de n8n |
+| `N8N_INTERNAL_API_KEY` | Secreto generado con `openssl rand -hex 32`. Configura el mismo valor como credencial de encabezado en n8n. |
+| `KORTEX_DASHBOARD_URL` | URL HTTPS completa del tablero de clientes, por ejemplo `https://app.tudominio.com/dashboard` |
+| `OPENAI_API_KEY` | Clave para generar el análisis de los resúmenes Estratega. Los KPIs siguen disponibles si falla la IA. |
+
+Las cuentas de dirección activan su correo en **Configuración → Notificaciones por correo**. Pulso tiene la opción bloqueada. Brújula admite el resumen semanal y alertas operativas. Estratega admite también el resumen diario y alertas de anomalías. El resumen semanal usa la última semana cerrada de lunes a domingo y el diario usa el día anterior, en hora de Caracas.
+
+1. En n8n, publica un flujo con **Webhook POST** y configura su URL de producción en KÓRTEX. En el flujo lee el JSON desde `body`, verifica `test` y los destinatarios antes de enviar correo, y deduplica por `event_id`. El botón **Probar Webhook n8n** envía un evento de prueba con lista de destinatarios vacía. [Webhook de n8n](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)
+2. Programa el resumen semanal con **Schedule Trigger**, lunes a las **7:30 a. m.**, zona `America/Caracas`. Crea otro flujo diario con el mismo huso a la hora que prefieras. Usa un **HTTP Request** GET a `https://app.tudominio.com/api/integrations/n8n/pending-digests?frequency=weekly` o `?frequency=daily`. Envía el encabezado `X-N8N-API-KEY` con la credencial. Entrega el correo por cada item a `recipient_emails` y registra su `digest_key` para deduplicar reintentos. [Programación en n8n](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/)
+
+Las alertas se detectan sobre cada sincronización exitosa. El stock crítico identifica productos del 20 % superior por unidades en su almacén, con al menos cinco unidades vendidas en 30 días y disponibilidad igual a cero o negativa. La alerta de cartera detecta facturas pendientes que superaron 30 días desde su vencimiento. En Estratega, el margen se compara entre dos ventanas cerradas de 30 días con al menos cinco facturas en cada una y dispara si cae 10 puntos porcentuales o más. La cola reintenta entregas fallidas hasta ocho veces.
+
 ## Suscripciones y setup ERP
 
 Dirección consulta el plan activo y las tarifas en **Suscripción y Facturación** (`/suscripcion`). La consola SuperAdmin muestra los mismos planes al crear o editar una empresa y calcula el pago único del ERP según el plan y la complejidad elegida. Tier 3 muestra el rango de cotización en USD.

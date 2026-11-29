@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import AnyHttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,14 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = "gpt-4.1-mini"
     demo_enabled: bool = False
+    n8n_webhook_alerts_url: AnyHttpUrl | None = None
+    n8n_internal_api_key: SecretStr = SecretStr("")
+    kortex_dashboard_url: AnyHttpUrl | None = None
+
+    @field_validator("n8n_webhook_alerts_url", "kortex_dashboard_url", mode="before")
+    @classmethod
+    def empty_url(cls, value):
+        return value or None
 
 
 @lru_cache
