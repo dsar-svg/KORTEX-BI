@@ -16,7 +16,7 @@ type Scope = {
 };
 
 export function ErpScope({ base, currency, refresh, onSaved }: {
-  base: string; currency: string; refresh: number; onSaved: () => void;
+  base: string; currency: string; refresh: number; onSaved: (requiresSync: boolean) => void;
 }) {
   const [scope, setScope] = useState<Scope>();
   const [companies, setCompanies] = useState<number[]>([]);
@@ -64,9 +64,11 @@ export function ErpScope({ base, currency, refresh, onSaved }: {
       if (action === "preview") {
         setPreview(await api(`${base}/scope/preview`, { method: "POST", body }));
       } else {
-        await api(`${base}/scope`, { method: "PUT", body });
-        onSaved();
-        setNotice({ error: false, text: "Configuración guardada. Ejecuta la sincronización para actualizar los reportes." });
+        const result = await api<{ requires_sync: boolean }>(`${base}/scope`, { method: "PUT", body });
+        onSaved(result.requires_sync);
+        setNotice({ error: false, text: result.requires_sync
+          ? "Configuración guardada. Sincroniza el ERP para publicar datos del alcance seleccionado."
+          : "Configuración guardada. Las exclusiones se aplican a los reportes comerciales." });
       }
     } catch (issue) { setNotice({ error: true, text: (issue as Error).message }); }
     finally { setPending(""); }
@@ -92,6 +94,7 @@ export function ErpScope({ base, currency, refresh, onSaved }: {
       </fieldset>
       <section className="grid gap-3 rounded-xl border border-line p-4">
         <h3 className="text-sm font-semibold">Ventas a excluir</h3>
+        <p className="text-xs text-muted">Las exclusiones se aplican a ventas, márgenes y compras de clientes. Los saldos contables y las existencias siguen reflejando las operaciones de Odoo.</p>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={excludeGroup} disabled={!!pending}
           onChange={(event) => { setExcludeGroup(event.target.checked); setPreview(undefined); }} /> Entre empresas del grupo</label>
         <form onSubmit={search} className="flex flex-wrap items-end gap-2">
@@ -114,7 +117,7 @@ export function ErpScope({ base, currency, refresh, onSaved }: {
             {item.name} ×
           </button>)}</div>}
       </section>
-      {preview && <p className="notice-ok" role="status">{number(preview.invoices)} facturas · {money(preview.sales, preview.currency)} excluidos de ventas.</p>}
+      {preview && <p className="notice-ok" role="status">Impacto histórico en Odoo · {number(preview.invoices)} facturas y {money(preview.sales, preview.currency)} excluidos de ventas.</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" disabled={!!pending || !companies.length} onClick={() => void apply("preview")}>
           {pending === "preview" ? "Consultando…" : "Ver impacto"}

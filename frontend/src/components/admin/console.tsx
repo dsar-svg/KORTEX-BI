@@ -239,7 +239,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
       </Card>
     </div>
     {connector && <ErpScope base={base} currency={selected.base_currency} refresh={scopeRefresh}
-      onSaved={() => onSave({ ...connector, sync_status: null })} />}
+      onSaved={(requiresSync) => { if (requiresSync) onSave({ ...connector, sync_status: null }); }} />}
   </>;
 }
 

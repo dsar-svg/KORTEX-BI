@@ -25,12 +25,11 @@ class Analytics:
         self.channel = channel
         self.company_ids = company_scope(tenant, user, company_id)
         accessible = report_predicates(Invoice, user, self.company_ids, warehouse)
+        excluded_ids = tenant.sales_exclusion_ids
         exclusions = [
-            or_(column.is_(None), column.not_in(values)) for column, values in (
-                (Invoice.erp_partner_id, tenant.excluded_partner_ids),
-                (Invoice.erp_commercial_partner_id, tenant.intercompany_partner_ids),
-            ) if values
-        ]
+            or_(column.is_(None), column.not_in(excluded_ids))
+            for column in (Invoice.erp_partner_id, Invoice.erp_commercial_partner_id)
+        ] if excluded_ids else []
         self.base_scope = [*accessible, *exclusions]
         channel_filter = [Invoice.sales_channel == channel] if channel is not None else []
         self.scope = [*accessible, *channel_filter]

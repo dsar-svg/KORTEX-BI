@@ -240,6 +240,7 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
   const report = useRef<HTMLDivElement>(null);
   const { tenant, companies, sync } = useSession();
   const lastSync = sync?.last_sync_at;
+  const salesRulesRevision = sync?.sales_rules_revision;
   const filters = useFilters();
   useEffect(() => {
     const controller = new AbortController();
@@ -254,7 +255,7 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
         }));
       });
     return () => controller.abort();
-  }, [path, lastSync]);
+  }, [path, lastSync, salesRulesRevision]);
   if (!result) return <DashboardSkeleton module={module} />;
   const View = views[module];
   return <main className="workspace grid gap-5">

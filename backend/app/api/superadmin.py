@@ -195,7 +195,8 @@ async def save_erp_scope(tenant_id: UUID, payload: ERPScopeConfig, db: AsyncSess
     tenant, connection = await scope_context(db, tenant_id, lock=True)
     selected, employees, group = await validate_erp_scope(tenant, connection, payload)
     allowed = {str(item["id"]) for item in selected}
-    removed = {str(item["id"]) for item in tenant.erp_companies} - allowed
+    previous = {str(item["id"]) for item in tenant.erp_companies}
+    removed = previous - allowed
     if removed:
         members = await db.scalars(select(User).where(User.tenant_id == tenant.id, User.company_warehouses.is_not(None)))
         for member in members:
@@ -203,9 +204,11 @@ async def save_erp_scope(tenant_id: UUID, payload: ERPScopeConfig, db: AsyncSess
     tenant.erp_companies = [{"id": item["id"], "name": item["name"]} for item in selected]
     tenant.excluded_partner_ids, tenant.intercompany_partner_ids = employees, group
     tenant.exclude_intercompany = payload.exclude_intercompany
-    connection.sync_status = None
+    if previous != allowed:
+        connection.sync_status = None
+    requires_sync = connection.last_sync_at is None or connection.sync_status is None
     await db.commit()
-    return {"selected_ids": payload.company_ids}
+    return {"selected_ids": payload.company_ids, "requires_sync": requires_sync}
 
 
 @router.put("/connectors/{tenant_id}")

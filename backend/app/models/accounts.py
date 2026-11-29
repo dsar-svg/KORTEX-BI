@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.sales_channels import SalesChannelRule
+from app.core.sales_exclusions import excluded_contact_ids
 from app.models.base import Base, Identity, TenantScoped, enum_column
 
 
@@ -52,6 +53,11 @@ class Tenant(Identity, Base):
     intercompany_partner_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
     exclude_intercompany: Mapped[bool] = mapped_column(server_default=sa.false())
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+    @property
+    def sales_exclusion_ids(self) -> list[int]:
+        return excluded_contact_ids(self.excluded_partner_ids or (),
+                                    (self.intercompany_partner_ids or ()) if self.exclude_intercompany else ())
 
 
 class User(Identity, Base):

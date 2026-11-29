@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from hashlib import blake2s
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, select, update
@@ -21,14 +22,16 @@ def sync_lock_key(tenant_id: UUID):
     return func.hashtextextended(f"kortex:erp-sync:{tenant_id}", 0)
 
 
-async def tenant_sync_status(db: AsyncSession, tenant_id: UUID):
+async def tenant_sync_status(db: AsyncSession, tenant: Tenant):
     row = (await db.execute(select(
         ERPConnection.sync_status, ERPConnection.last_sync_at,
-        func.pg_try_advisory_xact_lock_shared(sync_lock_key(tenant_id)).label("idle"),
-    ).where(ERPConnection.tenant_id == tenant_id))).one_or_none()
+        func.pg_try_advisory_xact_lock_shared(sync_lock_key(tenant.id)).label("idle"),
+    ).where(ERPConnection.tenant_id == tenant.id))).one_or_none()
     if row is None:
         return None
-    return {"status": row.sync_status if row.idle else "syncing", "last_sync_at": row.last_sync_at}
+    revision = blake2s(str(tenant.sales_exclusion_ids).encode(), digest_size=12).hexdigest()
+    return {"status": row.sync_status if row.idle else "syncing", "last_sync_at": row.last_sync_at,
+            "sales_rules_revision": revision}
 
 
 async def has_snapshot(db: AsyncSession, tenant_id: UUID, company_ids: list[int]) -> bool:

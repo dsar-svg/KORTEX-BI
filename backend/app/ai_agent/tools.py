@@ -104,7 +104,7 @@ def scoped_query(query: str) -> str:
                             WHEN due_date < CURRENT_DATE THEN 'overdue' ELSE 'open' END
                    END AS status,
                    (coalesce(erp_partner_id = ANY($11::int[]), false)
-                    OR coalesce(erp_commercial_partner_id = ANY($12::int[]), false)) AS excluded_sale
+                    OR coalesce(erp_commercial_partner_id = ANY($11::int[]), false)) AS excluded_sale
             FROM public.unified_invoices
             WHERE tenant_id = $1 AND erp_company_id = ANY($10::int[])
               AND ($2 OR jsonb_exists($3::jsonb -> erp_company_id::text, warehouse_name))
@@ -170,7 +170,7 @@ async def execute_safe_readonly_sql(query: str, tenant_id: str, user: User, *,
     params = (
         tenant_uuid, owner, json.dumps(scoped_warehouses(user, companies)), user.can_view_margins,
         owner or "finanzas" in modules, owner or "ventas" in modules, owner or "inventario" in modules, warehouse, channel,
-        companies, tenant.excluded_partner_ids, tenant.intercompany_partner_ids,
+        companies, tenant.sales_exclusion_ids,
     )
     sql = scoped_query(validated_select(query))
     try:

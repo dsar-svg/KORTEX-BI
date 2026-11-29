@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from app.adapters.base import ERPAdapter, Finance, Invoice, InvoiceLine, Product, Snapshot
 from app.core.sales_channels import SalesChannel, SalesChannelRule, classify_sources, normalize_source
+from app.core.sales_exclusions import excluded_contact_ids
 
 
 class TimeoutHTTP(xmlrpc.client.Transport):
@@ -102,11 +103,13 @@ class Odoo17Adapter(ERPAdapter):
         domain = [("id", "in", ids)] if ids is not None else ["|", ("name", "ilike", query), ("vat", "ilike", query)]
         with self._proxy("object") as models:
             rows = self._call(models, "res.partner", "search_read", [domain], fields=["display_name"],
-                              limit=len(ids) if ids is not None else 20, order="name,id")
+                              limit=len(ids) if ids is not None else 20, order="name,id",
+                              context={**self.context, "active_test": False})
         return [{"id": row["id"], "name": row["display_name"]} for row in rows]
 
     def preview_sales(self, company_ids, employee_ids, group_ids):
-        if not employee_ids and not group_ids:
+        excluded = excluded_contact_ids(employee_ids, group_ids)
+        if not excluded:
             return {"invoices": 0, "sales": Decimal(0)}
         self.test_connection()
         total, count = Decimal(0), 0
@@ -115,7 +118,7 @@ class Odoo17Adapter(ERPAdapter):
                 self.context["allowed_company_ids"] = [company]
                 for invoice in self._rows(models, "account.move", [
                     ("company_id", "=", company), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
-                    "|", ("partner_id", "in", employee_ids), ("commercial_partner_id", "in", group_ids),
+                    "|", ("partner_id", "in", excluded), ("commercial_partner_id", "in", excluded),
                 ], ["amount_untaxed_signed"]):
                     total += number(invoice["amount_untaxed_signed"])
                     count += 1

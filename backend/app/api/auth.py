@@ -78,10 +78,11 @@ async def me(user: User = Depends(authenticated_user), db: AsyncSession = Depend
         response["companies"] = [{"id": item["id"], "name": item["name"],
                                   "warehouses": sorted(name for cid, name in warehouses if cid == item["id"])}
                                  for item in tenant.erp_companies if item["id"] in ids]
-        response["sync"] = await tenant_sync_status(db, tenant.id)
+        response["sync"] = await tenant_sync_status(db, tenant)
     return response
 
 
 @router.get("/sync")
 async def sync_status(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    return await tenant_sync_status(db, user.tenant_id) if user.tenant_id else None
+    tenant = await db.get(Tenant, user.tenant_id) if user.tenant_id else None
+    return await tenant_sync_status(db, tenant) if tenant is not None else None

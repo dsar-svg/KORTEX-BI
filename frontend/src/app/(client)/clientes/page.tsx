@@ -54,15 +54,17 @@ function CustomerSheet({ customer, currency, scope, onClose }: {
   customer: Customer; currency: string; scope: string; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const { sync } = useSession();
   const [result, setResult] = useState<Detail>();
   const [error, setError] = useState("");
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     const controller = new AbortController();
     api<Detail>(`/analytics/clientes/${encodeURIComponent(customer.customer_name)}?${scope}`, { signal: controller.signal })
-      .then(setResult).catch((issue: Error) => { if (!controller.signal.aborted) setError(issue.message); });
+      .then((data) => { if (!controller.signal.aborted) { setError(""); setResult(data); } })
+      .catch((issue: Error) => { if (!controller.signal.aborted) { setResult(undefined); setError(issue.message); } });
     return () => controller.abort();
-  }, [customer.customer_name, scope]);
+  }, [customer.customer_name, scope, sync?.last_sync_at, sync?.sales_rules_revision]);
   const record = result?.customer ?? customer;
   return <dialog ref={dialog} onClose={onClose} aria-labelledby="customer-title"
     className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-[620px] overflow-y-auto border-l border-line bg-canvas p-0 text-ink shadow-2xl backdrop:bg-ink/40 open:animate-[sheet-in_180ms_ease-out] motion-reduce:animate-none">
@@ -74,7 +76,7 @@ function CustomerSheet({ customer, currency, scope, onClose }: {
       <form method="dialog"><Button type="submit" variant="outline" aria-label="Cerrar ficha del cliente" autoFocus><SolarIcon name="close-circle" /></Button></form>
     </header>
     <div className="grid gap-4 p-5 sm:p-6">
-      <div className="grid grid-cols-2 gap-3">
+      {!error && <div className="grid grid-cols-2 gap-3">
         {[
           ["Compras netas", money(record.total_purchased, currency)],
           ["Saldo por cobrar", money(record.open_balance, currency)],
@@ -84,7 +86,7 @@ function CustomerSheet({ customer, currency, scope, onClose }: {
         ].map(([label, value]) => <Card key={label} className="min-w-0 p-3.5">
           <p className="text-xs text-muted">{label}</p><p className="mt-1 font-bold tabular-nums text-primary">{value}</p>
         </Card>)}
-      </div>
+      </div>}
       {error && <p className="notice-error" role="alert">{error}</p>}
       {!result && !error && <KortexSpinner label="Cargando ficha…" />}
       {result && <>
@@ -115,7 +117,7 @@ export default function CustomersPage() {
 }
 
 function CustomerReport({ scope, margins }: { scope: string; margins: boolean }) {
-  const lastSync = useSession().sync?.last_sync_at;
+  const { sync } = useSession();
   const [search, setSearch] = useState("");
   const [state, setState] = useState<keyof typeof states>("all");
   const [sort, setSort] = useState("volume");
@@ -133,7 +135,7 @@ function CustomerReport({ scope, margins }: { scope: string; margins: boolean })
         .catch((issue: Error) => { if (!controller.signal.aborted) { setError(issue.message); setLoaded(query); } });
     }, 160);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [query, lastSync]);
+  }, [query, sync?.last_sync_at, sync?.sales_rules_revision]);
   const metrics = result?.metrics;
   if (loaded === query && !error && result?.has_snapshot === false) {
     return <main className="workspace"><ReportAvailability /></main>;

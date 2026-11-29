@@ -48,7 +48,9 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
             else setSession(profile);
           }
         } else if (!controller.signal.aborted) {
-          setSession((previous) => previous && previous.tenant?.id === tenantId && previous.sync?.status !== sync?.status
+          setSession((previous) => previous && previous.tenant?.id === tenantId && (
+            previous.sync?.status !== sync?.status || previous.sync?.sales_rules_revision !== sync?.sales_rules_revision
+          )
             ? { ...previous, sync } : previous);
         }
       } catch (issue) {
