@@ -1,0 +1,86 @@
+export type Role = "superadmin" | "owner_admin" | "area_manager" | "sales_rep";
+export type Plan = "pulso" | "brujula" | "estratega";
+export type SalesChannel = "wholesale" | "retail";
+export const channelLabels: Record<SalesChannel, string> = { wholesale: "Al Mayor", retail: "Al Detal" };
+export type Cell = string | number | boolean | null;
+export type DataRow = Record<string, Cell>;
+export type Module = "pulso" | "ventas" | "finanzas" | "inventario" | "agente" | "equipo" | "suscripcion";
+
+export interface Session {
+  id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  can_view_margins: boolean;
+  modules: Module[];
+  warehouses: string[];
+  tenant: { id: string; company_name: string; plan_tier: Plan; plan_name: string; base_currency: string; has_dual_sales_channels: boolean } | null;
+  sync: { status: "healthy" | "error" | null; last_sync_at: string | null } | null;
+}
+
+export interface AnalyticsData {
+  currency: string;
+  start: string;
+  end: string;
+  metrics: Record<string, number | null>;
+  trend?: DataRow[];
+  categories?: DataRow[];
+  products?: DataRow[];
+  customers?: DataRow[];
+  salespeople?: DataRow[];
+  warehouses?: DataRow[];
+  aging?: DataRow[];
+  cashflow?: DataRow[];
+  overdue_invoices?: DataRow[];
+  overdue_customers?: DataRow[];
+  stock_alerts?: DataRow[];
+  stock_aging?: DataRow[];
+  reorder?: DataRow[];
+  shortages?: DataRow[];
+  weekly_summary?: { sales: number | string; period_end: string };
+  channel_comparison?: {
+    channels: { channel: SalesChannel; sales: number | string; invoices: number }[];
+    unclassified_invoices: number;
+  };
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, typeof body?.detail === "string" ? body.detail : "Revisa los datos e inténtalo de nuevo.");
+  }
+  return response.status === 204 ? (undefined as T) : response.json() as Promise<T>;
+}
+
+export const labels = {
+  pulso: "Pulso Ejecutivo",
+  ventas: "Ventas y Rentabilidad",
+  finanzas: "Finanzas y Cartera",
+  inventario: "Inventario y Rotación",
+  agente: "Agente Estratega",
+  equipo: "Equipo",
+  suscripcion: "Suscripción y Facturación",
+};
+
+export const routes: Record<Module, string> = {
+  pulso: "/dashboard", ventas: "/ventas", finanzas: "/finanzas", inventario: "/inventario", agente: "/agente", equipo: "/equipo",
+  suscripcion: "/suscripcion",
+};
+
+export function landing(session: Session) {
+  if (session.role === "superadmin") return "/superadmin";
+  const initialModule = (Object.keys(routes) as Module[])
+    .find((module) => session.modules.includes(module));
+  return initialModule ? routes[initialModule] : "/dashboard";
+}

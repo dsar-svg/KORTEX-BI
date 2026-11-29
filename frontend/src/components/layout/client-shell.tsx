@@ -1,0 +1,117 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
+import { Button } from "@/components/ui/button";
+import { useLogout, useSession } from "./session";
+import { channelLabels, labels, routes, type Module, type SalesChannel } from "@/lib/api";
+import { businessDate, cn, localDate } from "@/lib/utils";
+import { KortexLogo } from "./kortex-logo";
+
+type Filters = { start: string; end: string; warehouse: string; channel: SalesChannel | "" };
+const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: "", channel: "" });
+export const useFilters = () => useContext(FilterContext);
+const icons = {
+  pulso: "chart-square", ventas: "graph-up", finanzas: "wallet",
+  inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card",
+} satisfies Record<Module, SolarIconName>;
+
+export function ClientShell({ children }: { children: ReactNode }) {
+  const session = useSession();
+  const logout = useLogout();
+  const pathname = usePathname();
+  const module = (Object.keys(routes) as Module[]).find((item) => routes[item] === pathname) ?? "pulso";
+  const [drawer, setDrawer] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const today = businessDate();
+  const firstOfMonth = `${today.slice(0, 7)}-01`;
+  const [filters, setFilters] = useState<Filters>(() => ({ start: firstOfMonth, end: today, warehouse: "", channel: "" }));
+  const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
+  const status = session.sync?.status;
+  const visibleFilters = module !== "equipo" && module !== "suscripcion";
+  const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
+  const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
+  return <div className="min-h-dvh lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
+    {drawer && <button className="fixed inset-0 z-30 bg-ink/30 lg:hidden" aria-label="Cerrar navegación" onClick={() => setDrawer(false)} />}
+    <aside id="client-sidebar" className={cn("fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col justify-between overflow-y-auto border-r border-sidebar/10 bg-teal-soft text-sidebar lg:sticky lg:top-0 lg:h-dvh", !drawer && "max-lg:hidden")}>
+      <div className="px-3.5 pt-4">
+        <div className="flex items-center justify-between gap-2 px-2">
+          <KortexLogo showDescriptor />
+          <Button variant="ghost" className="px-2 text-sidebar hover:bg-white/70 hover:text-sidebar lg:hidden" aria-label="Cerrar menú" onClick={() => setDrawer(false)}><SolarIcon name="close-circle" /></Button>
+        </div>
+        <nav aria-label="Navegación principal" className="mt-6 grid gap-1">
+          {(Object.keys(routes) as Module[]).filter((item) => session.modules.includes(item)).map((item) => {
+            const active = item === module;
+            return <Link key={item} href={routes[item]} onClick={() => setDrawer(false)} aria-current={active ? "page" : undefined}
+              className={cn("flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold transition-colors duration-120 lg:min-h-10", active ? "bg-white text-primary" : "hover:bg-white/60")}>
+              <SolarIcon name={icons[item]} size={20} className={cn("size-5 shrink-0", active ? "text-primary" : "text-slate-500/85")} /> {labels[item]}
+            </Link>;
+          })}
+        </nav>
+      </div>
+      <div className="grid gap-3 border-t border-sidebar/15 p-4">
+        <div className="flex items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-xs font-bold text-sidebar">{session.full_name.split(" ").slice(0, 2).map((word) => word[0]).join("")}</span>
+          <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-semibold" title={session.full_name}>{session.full_name}</div><div className="truncate text-xs text-sidebar/80">{displayRole}</div></div>
+          <Button variant="ghost" className="px-2 text-sidebar hover:bg-white/70 hover:text-sidebar" aria-label="Cerrar sesión" onClick={() => logout().catch((error: Error) => setLogoutError(error.message))}><SolarIcon name="logout-2" /></Button>
+        </div>
+        {session.tenant && <span className="w-fit rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-sidebar">Plan {session.tenant.plan_name}</span>}
+        {logoutError && <p className="notice-error" role="alert">{logoutError}</p>}
+      </div>
+    </aside>
+    <div className="min-w-0">
+      <header className="sticky top-0 z-20 border-b border-line bg-white">
+        <div className="mx-auto flex min-h-[70px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Button variant="ghost" className="px-2 lg:hidden" aria-label="Abrir menú" aria-controls="client-sidebar" aria-expanded={drawer} onClick={() => setDrawer(true)}><SolarIcon name="hamburger-menu" /></Button>
+            <div><h1 className="max-sm:text-xl">{labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {visibleFilters && <>
+              <details className="relative">
+                <summary className="pill list-none"><SolarIcon name="calendar" />
+                  <span>{filters.start === firstOfMonth && filters.end === today ?
+                    `Este mes · ${new Intl.DateTimeFormat("es-VE", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(today))}` :
+                    `${localDate(filters.start)} – ${localDate(filters.end)}`}</span><SolarIcon name="alt-arrow-down" />
+                </summary>
+                <form className="card absolute top-10 left-0 z-10 grid w-[250px] gap-3 sm:right-0 sm:left-auto"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const fields = new FormData(event.currentTarget);
+                    const dates = { start: String(fields.get("start")), end: String(fields.get("end")) };
+                    setDraft(dates);
+                    setFilters({ ...filters, ...dates });
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                  }}>
+                  <label className="field-label">Desde<input name="start" type="date" className="field" required value={draft.start} max={draft.end} onChange={(event) => setDraft({ ...draft, start: event.target.value })} /></label>
+                  <label className="field-label">Hasta<input name="end" type="date" className="field" required value={draft.end} min={draft.start} max={today} onChange={(event) => setDraft({ ...draft, end: event.target.value })} /></label>
+                  <Button type="submit">Aplicar período</Button>
+                </form>
+              </details>
+              <label className="pill max-w-[230px]"><SolarIcon name="garage" /><select className="max-w-[185px] bg-transparent" aria-label="Filtrar por almacén"
+                value={filters.warehouse} onChange={(event) => setFilters({ ...filters, warehouse: event.target.value })}>
+                <option value="">Todos los almacenes</option>{session.warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
+              </select></label>
+              {hasDualChannels && <label className="pill"><SolarIcon name="graph-up" /><select className="bg-transparent" aria-label="Canal de venta"
+                value={filters.channel} onChange={(event) => setFilters({ ...filters, channel: event.target.value as Filters["channel"] })}>
+                <option value="">Todos</option>
+                <option value="wholesale">{channelLabels.wholesale}</option>
+                <option value="retail">{channelLabels.retail}</option>
+              </select></label>}
+            </>}
+            <span role="status" className={cn("pill", status === "healthy" && "border-transparent bg-teal-soft text-[#005049]", status === "error" && "border-transparent bg-crimson-soft text-[#920028]")}
+              title={session.sync?.last_sync_at ? new Date(session.sync.last_sync_at).toLocaleString("es-VE") : undefined}>
+              <span className={cn("size-2 rounded-full bg-slate-400", status === "healthy" && "bg-teal", status === "error" && "bg-crimson")} />
+              {status === "healthy" ? "Odoo 17 · Sincronizado" : status === "error" ? "Error de sincronización" : "Sin sincronización"}
+            </span>
+          </div>
+        </div>
+      </header>
+      <FilterContext.Provider value={hasDualChannels ? filters : { ...filters, channel: "" }}>
+        {session.modules.includes(module) ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
+      </FilterContext.Provider>
+    </div>
+  </div>;
+}

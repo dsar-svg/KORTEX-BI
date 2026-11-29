@@ -1,0 +1,725 @@
+<!DOCTYPE html><html lang="es"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KÓRTEX — Inventario y Rotación</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'executive-cobalt': '#0F4C81',
+        'executive-navy': '#0F172A',
+        'financial-teal': '#0D9488',
+        'warm-amber': '#D97706',
+        'crimson': '#E11D48',
+        'sky-accent': '#38BDF8',
+        'primary-soft': '#EAF1FF',
+        'teal-soft': '#E6F7F5',
+        'teal-text': '#005049',
+        'amber-soft': '#FFEDE3',
+        'amber-text': '#6E3900',
+        'crimson-soft': '#FFEDEC',
+        'crimson-text': '#920028',
+        'light-primary': '#0F4C81',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#EAF1FF',
+        'light-on-primary-container': '#001C37',
+        'light-secondary': '#006A61',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#E6F7F5',
+        'light-on-secondary-container': '#003732',
+        'light-tertiary': '#904D00',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFEDE3',
+        'light-on-tertiary-container': '#4D2600',
+        'light-error': '#BE0037',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFEDEC',
+        'light-on-error-container': '#68001A',
+        'light-surface': '#F8FAFC',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F5F9',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F8FAFC',
+        'light-on-surface': '#0F172A',
+        'light-on-surface-variant': '#475569',
+        'light-outline': '#94A3B8',
+        'light-outline-variant': '#E2E8F0',
+        'light-inverse-surface': '#0F172A',
+        'light-inverse-on-surface': '#FFFFFF',
+        'dark-primary': '#A0C9FF',
+        'dark-on-primary': '#00325A',
+        'dark-primary-container': '#07497D',
+        'dark-on-primary-container': '#D2E4FF',
+        'dark-secondary': '#4CBCAF',
+        'dark-on-secondary': '#00201D',
+        'dark-secondary-container': '#005049',
+        'dark-on-secondary-container': '#B3FFF3',
+        'dark-tertiary': '#FFB77D',
+        'dark-on-tertiary': '#4D2600',
+        'dark-tertiary-container': '#6E3900',
+        'dark-on-tertiary-container': '#FFDCC3',
+        'dark-error': '#FF8890',
+        'dark-on-error': '#68001A',
+        'dark-error-container': '#920028',
+        'dark-on-error-container': '#FFDADA',
+        'dark-surface': '#0F172A',
+        'dark-surface-container-lowest': '#0B1120',
+        'dark-surface-container-low': '#1E293B',
+        'dark-surface-container': '#1E293B',
+        'dark-surface-container-high': '#334155',
+        'dark-on-surface': '#F8FAFC',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#64748B',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#F8FAFC',
+        'dark-inverse-on-surface': '#0F172A',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'gutter-2xl': '24px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-[1024px] flex bg-light-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Fixed Left Sidebar -->
+    <aside class="hidden lg:flex lg:flex-col w-60 shrink-0 min-h-[1024px] bg-light-surface-container border-r border-light-outline-variant justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="p-gutter-xl flex flex-col gap-gutter-2xl">
+        <!-- Brand Logo -->
+        <div class="flex items-center gap-gutter-md px-gutter-sm">
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="shrink-0">
+            <rect width="32" height="32" rx="8" fill="#EAF1FF"></rect>
+            <path d="M8.5 9.5L15.2 23.5H16.8L23.5 9.5H19.8L16 17.8L12.2 9.5H8.5Z" fill="#0F4C81"></path>
+            <path d="M16 17.8L19.8 9.5H23.5L16.8 23.5H16V17.8Z" fill="#0D9488"></path>
+          </svg>
+          <div class="flex flex-col">
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tracking-tight">KÓRTEX</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Analytics ERP</span>
+          </div>
+        </div>
+
+        <!-- Primary Navigation -->
+        <nav aria-label="Navegación principal">
+          <ul data-component-id="list-interactive" data-component-type="list" data-component-variant="interactive" class="flex flex-col gap-gutter-xs">
+            <li>
+              <a href="../pulso-ejecutivo/PulsoEjecutivo.html" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface font-body transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[20px]">monitoring</span>
+                <span data-design-text-token="body-md" class="text-body-md whitespace-nowrap">Pulso Ejecutivo</span>
+              </a>
+            </li>
+            <li>
+              <a href="../ventas-rentabilidad/VentasRentabilidad.html" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface font-body transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[20px]">trending_up</span>
+                <span data-design-text-token="body-md" class="text-body-md whitespace-nowrap">Ventas y Rentabilidad</span>
+              </a>
+            </li>
+            <li>
+              <a href="../finanzas-cartera/FinanzasCartera.html" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface font-body transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[20px]">account_balance_wallet</span>
+                <span data-design-text-token="body-md" class="text-body-md whitespace-nowrap">Finanzas y Cartera</span>
+              </a>
+            </li>
+            <li>
+              <a href="#inventario-rotacion" aria-current="page" class="flex items-center gap-gutter-md px-gutter-md py-2.5 rounded-md bg-primary-soft text-executive-cobalt font-label transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[20px]">inventory_2</span>
+                <span data-design-text-token="label-lg" class="text-label-lg whitespace-nowrap">Inventario y Rotación</span>
+              </a>
+            </li>
+            <li>
+              <a href="../agente-estratega/AgenteEstratega.html" class="flex items-center gap-gutter-sm px-gutter-md py-2.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface font-body transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[20px]">psychology</span>
+                <span data-design-text-token="body-md" class="text-body-md whitespace-nowrap">Agente Estratega</span>
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+
+      <!-- Sidebar Footer: Account Context -->
+      <div class="p-gutter-xl border-t border-light-outline-variant">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-9 h-9 rounded-full bg-primary-soft text-executive-cobalt flex items-center justify-center font-label text-label-lg shrink-0">
+            CM
+          </div>
+          <div class="min-w-0">
+            <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Carlos Mendoza</p>
+            <p data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant truncate">Director General</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 min-w-0 flex flex-col">
+
+      <!-- Top Header Bar -->
+      <header class="bg-light-surface-container border-b border-light-outline-variant px-gutter-xl py-gutter-md sticky top-0 z-20">
+        <div class="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface whitespace-nowrap">Inventario y Rotación</h1>
+            <span class="inline-flex items-center gap-1.5 px-gutter-md py-1 rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface font-label text-label-md whitespace-nowrap">
+              <span class="material-symbols-outlined text-[15px] text-executive-cobalt">business</span>
+              <span data-design-text-token="label-md">Distribuidora Central C.A.</span>
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <button type="button" class="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded-full bg-light-surface border border-light-outline-variant text-light-on-surface font-label text-label-md hover:border-executive-cobalt transition-colors duration-state-change whitespace-nowrap">
+              <span class="material-symbols-outlined text-[15px] text-executive-cobalt">calendar_today</span>
+              <span data-design-text-token="label-md">Este Mes • Nov 2026</span>
+            </button>
+
+            <div class="relative inline-flex items-center">
+              <select aria-label="Filtrar por almacén" class="appearance-none rounded-full bg-light-surface border border-light-outline-variant pl-gutter-md pr-8 py-1.5 font-label text-label-md text-light-on-surface focus:border-executive-cobalt focus:ring-executive-cobalt cursor-pointer">
+                <option>Todos los Almacenes</option>
+                <option>Bodega Central</option>
+                <option>Sucursal Norte</option>
+                <option>Sucursal Pacífico</option>
+              </select>
+            </div>
+
+            <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-1.5 rounded-full bg-teal-soft text-teal-text whitespace-nowrap">
+              <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="Sincronizado" class="inline-block w-2 h-2 rounded-full bg-financial-teal shrink-0"></span>
+              <span data-design-text-token="label-md" class="font-label text-label-md tabular-nums">Odoo 17 • Sincronizado</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Content Bento Grid -->
+      <main class="flex-1 p-gutter-xl">
+        <div class="max-w-[1440px] mx-auto flex flex-col gap-gutter-xl">
+
+          <!-- Row 1: 4 Inventory KPI Cards -->
+          <section aria-label="Indicadores de inventario y rotación" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-lg items-stretch">
+
+            <!-- KPI Card 1: Rotación Anualizada -->
+            <article data-component-id="card-kpi" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="w-9 h-9 rounded-md bg-primary-soft text-executive-cobalt flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]">autorenew</span>
+                </div>
+                <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center px-gutter-sm py-1 rounded-full bg-teal-soft text-teal-text font-label tabular-nums shrink-0">
+                  <span id="kpi-rotacion-delta" data-design-text-token="label-md" class="text-label-md">+0.4x</span>
+                </span>
+              </header>
+              <div class="flex flex-col gap-gutter-xs min-w-0">
+                <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface-variant">Rotación Anualizada</h2>
+                <p id="kpi-rotacion" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">4.8x</p>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Promedio últimos 12 meses</p>
+              </div>
+            </article>
+
+            <!-- KPI Card 2: Días de Inventario (DIO) -->
+            <article data-component-id="card-kpi" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="w-9 h-9 rounded-md bg-teal-soft text-financial-teal flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]">schedule</span>
+                </div>
+                <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center px-gutter-sm py-1 rounded-full bg-teal-soft text-teal-text font-label tabular-nums shrink-0">
+                  <span id="kpi-dio-delta" data-design-text-token="label-md" class="text-label-md">-3 días</span>
+                </span>
+              </header>
+              <div class="flex flex-col gap-gutter-xs min-w-0">
+                <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface-variant">Días de Inventario (DIO)</h2>
+                <p id="kpi-dio" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">42 días</p>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Meta operativa: 45 días</p>
+              </div>
+            </article>
+
+            <!-- KPI Card 3: SKUs en Riesgo de Quiebre -->
+            <article data-component-id="card-kpi" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="w-9 h-9 rounded-md bg-crimson-soft text-crimson flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-[20px]">production_quantity_limits</span>
+                </div>
+                <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center px-gutter-sm py-1 rounded-full bg-crimson-soft text-crimson-text font-label shrink-0">
+                  <span data-design-text-token="label-md" class="text-label-md">Crítico</span>
+                </span>
+              </header>
+              <div class="flex flex-col gap-gutter-xs min-w-0">
+                <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface-variant">SKUs en Quiebre</h2>
+                <p id="kpi-quiebre" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface tabular-nums">12 SKUs</p>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Cobertura menor a 7 días</p>
+              </div>
+            </article>
+
+            <!-- KPI Card 4: Featured Dark Executive Card -->
+            <article data-component-id="card-filled" data-component-type="card" data-component-variant="filled" class="h-full bg-gradient-to-br from-executive-navy to-executive-cobalt text-light-inverse-on-surface rounded-lg p-gutter-lg shadow-sm flex flex-col justify-between gap-gutter-md">
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <span class="material-symbols-outlined text-[20px] text-primary-soft shrink-0">warehouse</span>
+                <svg width="84" height="28" viewBox="0 0 84 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Tendencia de capital inmovilizado" class="shrink-0">
+                  <defs>
+                    <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="28" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"></stop>
+                      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"></stop>
+                    </linearGradient>
+                  </defs>
+                  <path d="M2 22L16 18L28 20L42 12L56 14L70 7L82 4V28H2V22Z" fill="url(#sparkFill)"></path>
+                  <path d="M2 22L16 18L28 20L42 12L56 14L70 7L82 4" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                  <circle cx="82" cy="4" r="2.5" fill="#FFFFFF"></circle>
+                </svg>
+              </header>
+              <div class="flex flex-col gap-gutter-xs min-w-0">
+                <h2 data-design-text-token="label-lg" class="font-label text-label-lg text-primary-soft">Capital Inmovilizado (&gt;60d)</h2>
+                <p id="kpi-capital" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-inverse-on-surface tabular-nums">$34,120.00</p>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-primary-soft">18 SKUs sin movimiento</p>
+              </div>
+            </article>
+
+          </section>
+
+          <!-- Row 2: Alertas de Existencias de Baja Rotación + Antigüedad de Stock -->
+          <section aria-label="Alertas de baja rotación y antigüedad de stock" class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-stretch">
+
+            <!-- Left (7 of 12 cols): Alertas de Existencias de Baja Rotación -->
+            <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="lg:col-span-7 h-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-lg">
+              <header class="flex items-center justify-between gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Alertas de Existencias de Baja Rotación</h2>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Mercadería estancada &gt;60 días con mayor impacto en flujo de caja</p>
+                </div>
+                <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center px-gutter-sm py-1 rounded-full bg-amber-soft text-amber-text font-label tabular-nums shrink-0">
+                  <span data-design-text-token="label-md" class="text-label-md">18 SKUs</span>
+                </span>
+              </header>
+
+              <ul data-component-id="list-two-line" data-component-type="list" data-component-variant="two-line" class="flex flex-col gap-gutter-md">
+                <li class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-md p-gutter-md rounded-md border border-light-outline-variant bg-light-surface">
+                  <div class="flex items-start gap-gutter-md min-w-0">
+                    <div class="w-9 h-9 rounded-md bg-amber-soft text-warm-amber flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-[20px]">hourglass_bottom</span>
+                    </div>
+                    <div class="flex flex-col gap-gutter-xs min-w-0">
+                      <div class="flex items-center gap-gutter-sm">
+                        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">FER-1104</span>
+                        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Compresor Industrial 50L 3HP</span>
+                      </div>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">112 días sin venta • 14 uds • $9,840.00 inmovilizados</span>
+                    </div>
+                  </div>
+                  <button type="button" class="shrink-0 px-gutter-md py-1.5 rounded bg-amber-soft text-amber-text font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                    Liquidar 15%
+                  </button>
+                </li>
+
+                <li class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-md p-gutter-md rounded-md border border-light-outline-variant bg-light-surface">
+                  <div class="flex items-start gap-gutter-md min-w-0">
+                    <div class="w-9 h-9 rounded-md bg-amber-soft text-warm-amber flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-[20px]">hourglass_bottom</span>
+                    </div>
+                    <div class="flex flex-col gap-gutter-xs min-w-0">
+                      <div class="flex items-center gap-gutter-sm">
+                        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">CAB-902F</span>
+                        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Carrete Fibra Óptica Monomodo 1km</span>
+                      </div>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">88 días sin venta • 8 uds • $7,420.00 inmovilizados</span>
+                    </div>
+                  </div>
+                  <button type="button" class="shrink-0 px-gutter-md py-1.5 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                    Transferir Sede
+                  </button>
+                </li>
+
+                <li class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-gutter-md p-gutter-md rounded-md border border-light-outline-variant bg-light-surface">
+                  <div class="flex items-start gap-gutter-md min-w-0">
+                    <div class="w-9 h-9 rounded-md bg-amber-soft text-warm-amber flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-[20px]">hourglass_bottom</span>
+                    </div>
+                    <div class="flex flex-col gap-gutter-xs min-w-0">
+                      <div class="flex items-center gap-gutter-sm">
+                        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant">ILU-450P</span>
+                        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Reflector Estadio LED 450W IP66</span>
+                      </div>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">74 días sin venta • 22 uds • $5,180.00 inmovilizados</span>
+                    </div>
+                  </div>
+                  <button type="button" class="shrink-0 px-gutter-md py-1.5 rounded bg-amber-soft text-amber-text font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                    Crear Combo
+                  </button>
+                </li>
+              </ul>
+            </article>
+
+            <!-- Right (5 of 12 cols): Antigüedad de Stock -->
+            <article data-component-id="card-aging" data-component-type="card" data-component-variant="elevated" class="lg:col-span-5 h-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col justify-between gap-gutter-lg">
+              <header class="flex items-start justify-between gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Antigüedad del Inventario</h2>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Valorización total en bodegas Odoo</p>
+                </div>
+                <span data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tabular-nums shrink-0">$142.8K</span>
+              </header>
+
+              <div class="flex flex-col gap-gutter-lg">
+                <!-- Bracket 1: 0-30 días -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">0 – 30 días (Saludable)</span>
+                    <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface tabular-nums">$74,256 (52%)</span>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-light-surface-container-low overflow-hidden">
+                    <div class="h-full rounded-full bg-financial-teal w-[52%]"></div>
+                  </div>
+                </div>
+
+                <!-- Bracket 2: 31-60 días -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">31 – 60 días (Normal)</span>
+                    <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface tabular-nums">$34,424 (24%)</span>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-light-surface-container-low overflow-hidden">
+                    <div class="h-full rounded-full bg-executive-cobalt w-[24%]"></div>
+                  </div>
+                </div>
+
+                <!-- Bracket 3: 61-90 días -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">61 – 90 días (Lento)</span>
+                    <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface tabular-nums">$19,992 (14%)</span>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-light-surface-container-low overflow-hidden">
+                    <div class="h-full rounded-full bg-warm-amber w-[14%]"></div>
+                  </div>
+                </div>
+
+                <!-- Bracket 4: +90 días -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">+90 días (Inmovilizado)</span>
+                    <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface tabular-nums">$14,128 (10%)</span>
+                  </div>
+                  <div class="w-full h-2.5 rounded-full bg-light-surface-container-low overflow-hidden">
+                    <div class="h-full rounded-full bg-crimson w-[10%]"></div>
+                  </div>
+                </div>
+              </div>
+
+              <footer class="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Bodega Central + 2 Sucursales</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg text-executive-cobalt">Meta &lt;15% &gt;60d</span>
+              </footer>
+            </article>
+
+          </section>
+
+          <!-- Row 3: Tabla de Sugerencias de Reordenamiento -->
+          <section aria-label="Sugerencias de reordenamiento">
+            <article data-component-id="card-table" data-component-type="card" data-component-variant="elevated" class="w-full bg-light-surface-container border border-light-outline-variant rounded-lg p-gutter-xl shadow-sm flex flex-col gap-gutter-lg">
+              <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">Sugerencias de Reordenamiento</h2>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Órdenes de compra recomendadas según velocidad de venta y tiempo de entrega en Odoo</p>
+                </div>
+                <button type="button" class="inline-flex items-center gap-gutter-sm px-gutter-lg py-2 rounded-md bg-executive-cobalt text-light-on-primary font-label text-label-lg hover:opacity-95 transition-opacity duration-state-change shrink-0">
+                  <span class="material-symbols-outlined text-[18px]">shopping_cart_checkout</span>
+                  <span data-design-text-token="label-lg">Aprobar Órdenes (5)</span>
+                </button>
+              </header>
+
+              <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="w-full overflow-x-auto">
+                <table class="w-full border-collapse text-left">
+                  <thead>
+                    <tr class="border-b border-light-outline-variant">
+                      <th scope="col" class="py-gutter-sm pr-gutter-sm font-label text-label-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="label-md">SKU</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant">
+                        <span data-design-text-token="label-md">Producto</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant text-right whitespace-nowrap">
+                        <span data-design-text-token="label-md">Stock Actual</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant text-right whitespace-nowrap">
+                        <span data-design-text-token="label-md">Cobertura</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant text-right whitespace-nowrap">
+                        <span data-design-text-token="label-md">Sugerido</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="label-md">Proveedor</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm px-gutter-sm font-label text-label-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="label-md">Prioridad</span>
+                      </th>
+                      <th scope="col" class="py-gutter-sm pl-gutter-sm font-label text-label-md text-light-on-surface-variant text-right whitespace-nowrap">
+                        <span data-design-text-token="label-md">Acción</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-light-outline-variant">
+                    <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                      <td class="py-gutter-md pr-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="mono-sm">NET-8810</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface">
+                        <span data-design-text-token="body-md">Switch PoE+ 24 Puertos Gigabit</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">6 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-crimson-text text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">4 días</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-label text-label-lg text-executive-cobalt text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="label-lg">+30 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="body-md">Ingram Tech Latam</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm whitespace-nowrap">
+                        <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-crimson-soft text-crimson-text font-label text-label-md">Urgente</span>
+                      </td>
+                      <td class="py-gutter-md pl-gutter-sm text-right whitespace-nowrap">
+                        <button type="button" class="px-gutter-md py-1 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                          Generar OC
+                        </button>
+                      </td>
+                    </tr>
+
+                    <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                      <td class="py-gutter-md pr-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="mono-sm">ILU-200W</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface">
+                        <span data-design-text-token="body-md">Campana LED Industrial 200W IP65</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">9 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-amber-text text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">6 días</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-label text-label-lg text-executive-cobalt text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="label-lg">+45 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="body-md">Lumileds Mayorista</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm whitespace-nowrap">
+                        <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-amber-soft text-amber-text font-label text-label-md">Alta</span>
+                      </td>
+                      <td class="py-gutter-md pl-gutter-sm text-right whitespace-nowrap">
+                        <button type="button" class="px-gutter-md py-1 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                          Generar OC
+                        </button>
+                      </td>
+                    </tr>
+
+                    <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                      <td class="py-gutter-md pr-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="mono-sm">FER-2218</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface">
+                        <span data-design-text-token="body-md">Amoladora Angular 4-1/2&#34; 900W</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">14 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-amber-text text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">8 días</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-label text-label-lg text-executive-cobalt text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="label-lg">+40 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="body-md">Herramientas del Sur</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm whitespace-nowrap">
+                        <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-amber-soft text-amber-text font-label text-label-md">Alta</span>
+                      </td>
+                      <td class="py-gutter-md pl-gutter-sm text-right whitespace-nowrap">
+                        <button type="button" class="px-gutter-md py-1 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                          Generar OC
+                        </button>
+                      </td>
+                    </tr>
+
+                    <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                      <td class="py-gutter-md pr-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="mono-sm">CAB-305M</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface">
+                        <span data-design-text-token="body-md">Bobina Cable UTP Cat6A 305m</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">32 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-teal-text text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">14 días</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-label text-label-lg text-executive-cobalt text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="label-lg">+25 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="body-md">Conectividad Andina</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm whitespace-nowrap">
+                        <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-primary-soft text-executive-cobalt font-label text-label-md">Planificada</span>
+                      </td>
+                      <td class="py-gutter-md pl-gutter-sm text-right whitespace-nowrap">
+                        <button type="button" class="px-gutter-md py-1 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                          Generar OC
+                        </button>
+                      </td>
+                    </tr>
+
+                    <tr class="hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change">
+                      <td class="py-gutter-md pr-gutter-sm font-mono text-mono-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="mono-sm">FER-4021</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface">
+                        <span data-design-text-token="body-md">Taladro Percutor 20V Brushless</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">48 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-teal-text text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="body-md">18 días</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-label text-label-lg text-executive-cobalt text-right tabular-nums whitespace-nowrap">
+                        <span data-design-text-token="label-lg">+20 uds</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
+                        <span data-design-text-token="body-md">Herramientas del Sur</span>
+                      </td>
+                      <td class="py-gutter-md px-gutter-sm whitespace-nowrap">
+                        <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-teal-soft text-teal-text font-label text-label-md">Preventiva</span>
+                      </td>
+                      <td class="py-gutter-md pl-gutter-sm text-right whitespace-nowrap">
+                        <button type="button" class="px-gutter-md py-1 rounded bg-primary-soft text-executive-cobalt font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+                          Generar OC
+                        </button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    function switchIndustry(mode) {
+      const tabFerreteria = document.getElementById('tab-ferreteria');
+      const tabTech = document.getElementById('tab-tech');
+      const activeCls = ['bg-light-surface-container', 'text-executive-cobalt', 'shadow-sm'];
+      const inactiveCls = ['text-light-on-surface-variant', 'hover:text-light-on-surface'];
+
+      if (mode === 'ferreteria') {
+        tabFerreteria.setAttribute('aria-selected', 'true');
+        tabFerreteria.setAttribute('tabindex', '0');
+        tabFerreteria.classList.add(...activeCls);
+        tabFerreteria.classList.remove(...inactiveCls);
+
+        tabTech.setAttribute('aria-selected', 'false');
+        tabTech.setAttribute('tabindex', '-1');
+        tabTech.classList.remove(...activeCls);
+        tabTech.classList.add(...inactiveCls);
+
+        document.getElementById('kpi-rotacion').textContent = '4.8x';
+        document.getElementById('kpi-rotacion-delta').textContent = '+0.4x';
+        document.getElementById('kpi-dio').textContent = '42 días';
+        document.getElementById('kpi-dio-delta').textContent = '-3 días';
+        document.getElementById('kpi-quiebre').textContent = '12 SKUs';
+        document.getElementById('kpi-capital').textContent = '$34,120.00';
+      } else {
+        tabTech.setAttribute('aria-selected', 'true');
+        tabTech.setAttribute('tabindex', '0');
+        tabTech.classList.add(...activeCls);
+        tabTech.classList.remove(...inactiveCls);
+
+        tabFerreteria.setAttribute('aria-selected', 'false');
+        tabFerreteria.setAttribute('tabindex', '-1');
+        tabFerreteria.classList.remove(...activeCls);
+        tabFerreteria.classList.add(...inactiveCls);
+
+        document.getElementById('kpi-rotacion').textContent = '6.2x';
+        document.getElementById('kpi-rotacion-delta').textContent = '+0.9x';
+        document.getElementById('kpi-dio').textContent = '31 días';
+        document.getElementById('kpi-dio-delta').textContent = '-5 días';
+        document.getElementById('kpi-quiebre').textContent = '8 SKUs';
+        document.getElementById('kpi-capital').textContent = '$22,650.00';
+      }
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,42 @@
+.brandPanel {
+  isolation: isolate;
+}
+
+.formPanel {
+  background: linear-gradient(180deg, var(--color-canvas), white 7rem);
+}
+
+.facets {
+  position: absolute;
+  right: -13%;
+  bottom: -24%;
+  z-index: -1;
+  width: max(53%, 320px);
+  aspect-ratio: 0.88;
+  pointer-events: none;
+}
+
+.facets::before,
+.facets::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.facets::before {
+  background: color-mix(in srgb, var(--color-primary) 66%, var(--color-ink));
+  clip-path: polygon(0 65%, 65% 0, 100% 17%, 100% 100%, 0 100%);
+}
+
+.facets::after {
+  background: color-mix(in srgb, var(--color-teal) 70%, var(--color-ink));
+  clip-path: polygon(28% 76%, 83% 24%, 100% 33%, 100% 100%, 28% 100%);
+}
+
+@media (width < 900px) {
+  .facets {
+    right: -55px;
+    bottom: -146px;
+    width: clamp(200px, 46vw, 340px);
+  }
+}

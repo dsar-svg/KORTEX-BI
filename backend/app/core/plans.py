@@ -1,0 +1,71 @@
+from dataclasses import asdict, dataclass
+
+from app.models import PlanTier
+
+
+@dataclass(frozen=True)
+class Plan:
+    id: PlanTier
+    name: str
+    monthly_usd: int
+    annual_usd: int
+    sync_minutes: int
+    user_limit: int | None
+    warehouse_limit: int | None
+    legal_entity_limit: int
+    features: tuple[str, ...]
+    modules: frozenset[str]
+    badge: str | None = None
+
+
+PULSO_MODULES = frozenset({"pulso", "ventas", "finanzas"})
+BRUJULA_MODULES = PULSO_MODULES | {"inventario"}
+
+PLANS = {
+    PlanTier.PULSO: Plan(
+        id=PlanTier.PULSO, name="Pulso", monthly_usd=69, annual_usd=690,
+        sync_minutes=1440, user_limit=3, warehouse_limit=1, legal_entity_limit=1,
+        features=("Pulso Ejecutivo", "Ventas Top 10", "Cartera Vencida (+30d)"), modules=PULSO_MODULES,
+    ),
+    PlanTier.BRUJULA: Plan(
+        id=PlanTier.BRUJULA, name="Brújula", monthly_usd=139, annual_usd=1390,
+        sync_minutes=240, user_limit=10, warehouse_limit=None, legal_entity_limit=1,
+        features=(
+            "Todo lo incluido en Pulso",
+            "Inventario y Rotación (capital inmovilizado >60d y sugerencias de reposición)",
+            "Flujo de caja a 30 días",
+            "Roles granulares (owner_admin, area_manager y sales_rep)",
+        ), modules=BRUJULA_MODULES, badge="Más Popular",
+    ),
+    PlanTier.ESTRATEGA: Plan(
+        id=PlanTier.ESTRATEGA, name="Estratega", monthly_usd=249, annual_usd=2490,
+        sync_minutes=30, user_limit=None, warehouse_limit=None, legal_entity_limit=3,
+        features=("Todo lo incluido en Brújula", "Agente Estratega (IA conversacional ilimitada)", "Soporte VIP"),
+        modules=BRUJULA_MODULES | {"agente"},
+    ),
+}
+
+
+def plan_catalog():
+    plans = []
+    for plan in PLANS.values():
+        public_plan = asdict(plan)
+        del public_plan["modules"]
+        plans.append(public_plan)
+    return {"currency": "USD", "plans": plans}
+
+
+ERP_SETUP_TIERS = (
+    {
+        "id": "tier_1", "label": "Tier 1 · Nube / API", "examples": "Odoo 17",
+        "prices_usd": {PlanTier.PULSO: 150, PlanTier.BRUJULA: 250, PlanTier.ESTRATEGA: 350}, "range_usd": None,
+    },
+    {
+        "id": "tier_2", "label": "Tier 2 · Servidor local SQL", "examples": "Profit Plus / Galac",
+        "prices_usd": {PlanTier.PULSO: 280, PlanTier.BRUJULA: 380, PlanTier.ESTRATEGA: 480}, "range_usd": None,
+    },
+    {
+        "id": "tier_3", "label": "Tier 3 · Legacy / Multi-base compleja", "examples": "Saint / SAP B1",
+        "prices_usd": None, "range_usd": {"min": 400, "max": 700},
+    },
+)

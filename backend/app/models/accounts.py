@@ -1,0 +1,97 @@
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.sales_channels import SalesChannelRule
+from app.models.base import Base, Identity, TenantScoped, enum_column
+
+
+class PlanTier(StrEnum):
+    PULSO = "pulso"
+    BRUJULA = "brujula"
+    ESTRATEGA = "estratega"
+
+
+class Role(StrEnum):
+    SUPERADMIN = "superadmin"
+    OWNER_ADMIN = "owner_admin"
+    AREA_MANAGER = "area_manager"
+    SALES_REP = "sales_rep"
+
+
+class ERPType(StrEnum):
+    ODOO_17 = "odoo_17"
+    PROFIT_PLUS = "profit_plus"
+
+
+class SyncStatus(StrEnum):
+    HEALTHY = "healthy"
+    ERROR = "error"
+
+
+class Tenant(Identity, Base):
+    __tablename__ = "tenants"
+    __table_args__ = (
+        sa.CheckConstraint("sales_channel_rule IN ('journal_pos', 'sales_team', 'pricelist')", name="sales_channel_rule"),
+    )
+
+    company_name: Mapped[str] = mapped_column(sa.String(240))
+    plan_tier: Mapped[PlanTier] = mapped_column(enum_column(PlanTier, "plan_tier"))
+    base_currency: Mapped[str] = mapped_column(sa.String(3), server_default="USD")
+    is_active: Mapped[bool] = mapped_column(server_default=sa.true())
+    has_dual_sales_channels: Mapped[bool] = mapped_column(default=True, server_default=sa.true())
+    sales_channel_rule: Mapped[str] = mapped_column(sa.String(20), server_default=SalesChannelRule.JOURNAL_POS)
+    wholesale_erp_values: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    retail_erp_values: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+
+class User(Identity, Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        sa.CheckConstraint("(role = 'superadmin') = (tenant_id IS NULL)", name="role_tenant"),
+        sa.CheckConstraint(
+            "role <> 'sales_rep' OR nullif(btrim(erp_salesperson_name), '') IS NOT NULL",
+            name="salesperson_required",
+        ),
+        sa.CheckConstraint("jsonb_typeof(allowed_modules) = 'array'", name="modules_array"),
+        sa.CheckConstraint("jsonb_typeof(allowed_warehouses) = 'array'", name="warehouses_array"),
+    )
+
+    tenant_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(sa.String(320), unique=True)
+    hashed_password: Mapped[str] = mapped_column(sa.Text)
+    full_name: Mapped[str] = mapped_column(sa.String(240))
+    role: Mapped[Role] = mapped_column(enum_column(Role, "user_role"))
+    erp_salesperson_name: Mapped[str | None] = mapped_column(sa.String(240))
+    allowed_modules: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    allowed_warehouses: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
+    can_view_margins: Mapped[bool] = mapped_column(server_default=sa.false())
+
+
+class ERPConnection(Identity, TenantScoped, Base):
+    __tablename__ = "erp_connections"
+    __table_args__ = (sa.UniqueConstraint("tenant_id"),)
+
+    erp_type: Mapped[ERPType] = mapped_column(enum_column(ERPType, "erp_type"))
+    url: Mapped[str] = mapped_column(sa.Text)
+    db_name: Mapped[str] = mapped_column(sa.String(240))
+    username: Mapped[str] = mapped_column(sa.String(320))
+    encrypted_api_key: Mapped[str] = mapped_column(sa.Text)
+    last_sync_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    sync_status: Mapped[SyncStatus | None] = mapped_column(enum_column(SyncStatus, "sync_status"))
+    last_error_message: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class SyncLog(Identity, Base):
+    __tablename__ = "erp_sync_logs"
+
+    connection_id: Mapped[UUID] = mapped_column(sa.ForeignKey("erp_connections.id", ondelete="CASCADE"), index=True)
+    occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+    action: Mapped[str] = mapped_column(sa.String(24))
+    succeeded: Mapped[bool]
+    message: Mapped[str] = mapped_column(sa.Text)
