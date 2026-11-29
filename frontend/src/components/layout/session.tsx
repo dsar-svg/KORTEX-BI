@@ -30,6 +30,41 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
     });
     return () => controller.abort();
   }, [admin, router]);
+  const tenantId = session?.tenant?.id;
+  const lastSync = session?.sync?.last_sync_at ?? null;
+  useEffect(() => {
+    if (!tenantId) return;
+    const controller = new AbortController();
+    let pending = false;
+    async function refreshSync() {
+      if (pending || document.hidden || controller.signal.aborted) return;
+      pending = true;
+      try {
+        const sync = await api<Session["sync"]>("/auth/sync", { signal: controller.signal });
+        if ((sync?.last_sync_at ?? null) !== lastSync) {
+          const profile = await api<Session>("/auth/me", { signal: controller.signal });
+          if (!controller.signal.aborted) {
+            if (profile.must_change_password || (profile.role === "superadmin") !== admin) router.replace(landing(profile));
+            else setSession(profile);
+          }
+        } else if (!controller.signal.aborted) {
+          setSession((previous) => previous && previous.tenant?.id === tenantId && previous.sync?.status !== sync?.status
+            ? { ...previous, sync } : previous);
+        }
+      } catch (issue) {
+        if (!controller.signal.aborted && issue instanceof ApiError && issue.status === 401) router.replace("/login");
+      } finally {
+        pending = false;
+      }
+    }
+    const interval = window.setInterval(refreshSync, 25_000 + Math.random() * 10_000);
+    document.addEventListener("visibilitychange", refreshSync);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshSync);
+      controller.abort();
+    };
+  }, [admin, lastSync, router, tenantId]);
   if (error) return <main className="workspace space-y-4"><p role="alert" className="notice-error">{error}</p><Button onClick={() => router.replace("/login")}>Volver al acceso</Button></main>;
   if (!session) return <main className="grid min-h-dvh place-items-center p-4"><KortexSpinner label="Validando sesión..." /></main>;
   return <Context.Provider value={session}>{children}</Context.Provider>;

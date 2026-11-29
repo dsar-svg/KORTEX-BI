@@ -30,6 +30,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [filters, setFilters] = useState<Filters>(() => ({ start: firstOfMonth, end: today, warehouse: "", channel: "", company: "" }));
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
+  const lastSync = session.sync?.last_sync_at;
+  const syncLabel = status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
+    : status === "healthy" ? "Odoo 17 · Sincronizado"
+      : status === "error" ? "Error de sincronización"
+        : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
   const visibleFilters = !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
@@ -73,23 +78,31 @@ export function ClientShell({ children }: { children: ReactNode }) {
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {visibleFilters && <>
-              <details className="relative">
+              <details key={pathname} className="relative" onKeyDown={(event) => {
+                if (event.key === "Escape" && event.currentTarget.open) {
+                  event.preventDefault();
+                  event.currentTarget.open = false;
+                  event.currentTarget.querySelector("summary")?.focus();
+                }
+              }}>
                 <summary className="pill list-none"><SolarIcon name="calendar" />
                   <span>{filters.start === firstOfMonth && filters.end === today ?
                     `Este mes · ${new Intl.DateTimeFormat("es-VE", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(today))}` :
                     `${localDate(filters.start)} – ${localDate(filters.end)}`}</span><SolarIcon name="alt-arrow-down" />
                 </summary>
-                <form className="card absolute top-10 left-0 z-10 grid w-[250px] gap-3 sm:right-0 sm:left-auto"
+                <form className="card absolute top-full left-0 z-10 mt-2 grid w-72 max-w-[calc(100vw_-_2rem)] gap-3"
                   onSubmit={(event) => {
                     event.preventDefault();
                     const fields = new FormData(event.currentTarget);
                     const dates = { start: String(fields.get("start")), end: String(fields.get("end")) };
                     setDraft(dates);
                     setFilters({ ...filters, ...dates });
-                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    const picker = event.currentTarget.closest("details");
+                    if (picker) picker.open = false;
+                    picker?.querySelector("summary")?.focus();
                   }}>
-                  <label className="field-label">Desde<input name="start" type="date" className="field" required value={draft.start} max={draft.end} onChange={(event) => setDraft({ ...draft, start: event.target.value })} /></label>
-                  <label className="field-label">Hasta<input name="end" type="date" className="field" required value={draft.end} min={draft.start} max={today} onChange={(event) => setDraft({ ...draft, end: event.target.value })} /></label>
+                  <label className="field-label">Desde<input name="start" type="date" className="field min-w-0" required value={draft.start} max={draft.end} onChange={(event) => setDraft({ ...draft, start: event.target.value })} /></label>
+                  <label className="field-label">Hasta<input name="end" type="date" className="field min-w-0" required value={draft.end} min={draft.start} max={today} onChange={(event) => setDraft({ ...draft, end: event.target.value })} /></label>
                   <Button type="submit">Aplicar período</Button>
                 </form>
               </details>
@@ -111,10 +124,10 @@ export function ClientShell({ children }: { children: ReactNode }) {
                 <option value="retail">{channelLabels.retail}</option>
               </select></label>}
             </>}
-            <span role="status" className={cn("pill", status === "healthy" && "border-transparent bg-teal-soft text-[#005049]", status === "error" && "border-transparent bg-crimson-soft text-[#920028]")}
-              title={session.sync?.last_sync_at ? new Date(session.sync.last_sync_at).toLocaleString("es-VE") : undefined}>
-              <span className={cn("size-2 rounded-full bg-slate-400", status === "healthy" && "bg-teal", status === "error" && "bg-crimson")} />
-              {status === "healthy" ? "Odoo 17 · Sincronizado" : status === "error" ? "Error de sincronización" : "Sin sincronización"}
+            <span role="status" className={cn("pill", status === "healthy" && "border-transparent bg-teal-soft text-[#005049]", status === "error" && "border-transparent bg-crimson-soft text-[#920028]", status === "syncing" && "border-transparent bg-brand-soft text-primary")}
+              title={lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
+              <span className={cn("size-2 rounded-full bg-slate-400", status === "healthy" && "bg-teal", status === "error" && "bg-crimson", status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
+              {syncLabel}
             </span>
           </div>
         </div>

@@ -20,7 +20,7 @@ from app.core.security import encrypt_erp_key, passwords
 from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant, UnifiedInvoice, User
 from app.models.accounts import PasswordReset
 from app.schemas.accounts import ConnectorConfig, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
-from app.services.sync_service import connector_adapter, persist_snapshots, sync_time
+from app.services.sync_service import connector_adapter, persist_snapshots, sync_lock_key, sync_time
 from app.services.notification_service import queue_sync_alerts
 
 router = APIRouter(prefix="/superadmin", tags=["superadmin"], dependencies=[Depends(require_superadmin)])
@@ -245,6 +245,8 @@ async def connector_logs(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
 
 
 async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
+    if sync and not await db.scalar(select(func.pg_try_advisory_xact_lock(sync_lock_key(tenant_id)))):
+        raise HTTPException(409, "Ya hay una sincronización en curso. Intenta de nuevo en unos segundos.")
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
     connection = await connection_for(db, tenant_id, lock=True)
     if tenant is None or connection is None:

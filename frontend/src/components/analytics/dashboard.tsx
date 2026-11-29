@@ -10,8 +10,9 @@ import { useSession } from "@/components/layout/session";
 import { Card } from "@/components/ui/card";
 import { DataTable, ExcelButton, type Column } from "@/components/ui/data-table";
 import { DashboardSkeleton } from "@/components/ui/dashboard-skeleton";
+import { ReportAvailability } from "@/components/ui/report-availability";
 import { ReportExport } from "@/components/ui/report-export";
-import { api, labels, channelLabels, type AnalyticsData } from "@/lib/api";
+import { api, ApiError, labels, channelLabels, type AnalyticsData } from "@/lib/api";
 import { localDate, money, number } from "@/lib/utils";
 
 type AnalyticsModule = "pulso" | "ventas" | "finanzas" | "inventario";
@@ -235,9 +236,10 @@ export function AnalyticsDashboard({ module }: { module: AnalyticsModule }) {
 }
 
 function DashboardRequest({ module, path }: { module: AnalyticsModule; path: string }) {
-  const [result, setResult] = useState<{ data: AnalyticsData } | { error: string } | null>(null);
+  const [result, setResult] = useState<{ data?: AnalyticsData; error?: string } | null>(null);
   const report = useRef<HTMLDivElement>(null);
-  const { tenant, companies } = useSession();
+  const { tenant, companies, sync } = useSession();
+  const lastSync = sync?.last_sync_at;
   const filters = useFilters();
   useEffect(() => {
     const controller = new AbortController();
@@ -246,14 +248,18 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
         if (!controller.signal.aborted) setResult({ data });
       })
       .catch((issue: unknown) => {
-        if (!controller.signal.aborted) setResult({ error: issue instanceof Error ? issue.message : "No se pudieron cargar los indicadores." });
+        if (!controller.signal.aborted) setResult((previous) => ({
+          data: issue instanceof ApiError && issue.status < 500 ? undefined : previous?.data,
+          error: issue instanceof Error ? issue.message : "No se pudieron cargar los indicadores.",
+        }));
       });
     return () => controller.abort();
-  }, [path]);
+  }, [path, lastSync]);
   if (!result) return <DashboardSkeleton module={module} />;
   const View = views[module];
   return <main className="workspace grid gap-5">
-    {"error" in result ? <p role="alert" className="notice-error">{result.error}</p> : <>
+    {result.error && <p role="alert" className="notice-error">{result.error}</p>}
+    {result.data?.has_snapshot === false ? <ReportAvailability /> : result.data && <>
       <div className="flex justify-end">
         <ReportExport source={report} title={labels[module]} filename={`kortex-${module}-${filters.end}`}
           context={[tenant?.company_name, companies.find(({ id }) => String(id) === filters.company)?.name,

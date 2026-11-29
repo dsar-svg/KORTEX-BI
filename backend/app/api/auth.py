@@ -3,13 +3,14 @@ from sqlalchemy import select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.access import authenticated_user, company_scope, modules_for, report_predicates
+from app.core.access import authenticated_user, company_scope, current_user, modules_for, report_predicates
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.plans import PLANS
 from app.core.security import DUMMY_PASSWORD_HASH, issue_token, passwords
-from app.models import ERPConnection, Role, Tenant, UnifiedInvoice, User, WarehouseStock
+from app.models import Role, Tenant, UnifiedInvoice, User, WarehouseStock
 from app.schemas.accounts import ChangePassword, Login
+from app.services.sync_service import tenant_sync_status
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -77,8 +78,10 @@ async def me(user: User = Depends(authenticated_user), db: AsyncSession = Depend
         response["companies"] = [{"id": item["id"], "name": item["name"],
                                   "warehouses": sorted(name for cid, name in warehouses if cid == item["id"])}
                                  for item in tenant.erp_companies if item["id"] in ids]
-        sync = (await db.execute(select(ERPConnection.sync_status, ERPConnection.last_sync_at).where(
-            ERPConnection.tenant_id == tenant.id))).first()
-        if sync is not None:
-            response["sync"] = {"status": sync.sync_status, "last_sync_at": sync.last_sync_at}
+        response["sync"] = await tenant_sync_status(db, tenant.id)
     return response
+
+
+@router.get("/sync")
+async def sync_status(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    return await tenant_sync_status(db, user.tenant_id) if user.tenant_id else None

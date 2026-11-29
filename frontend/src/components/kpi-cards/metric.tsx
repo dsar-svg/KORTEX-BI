@@ -46,7 +46,7 @@ export function Metric({ label, value, detail, icon, tone = "blue", change, brea
       className="m-auto max-h-[85dvh] w-[min(52rem,calc(100%_-_2rem))] overflow-y-auto rounded-2xl border border-line bg-white p-5 text-ink shadow-xl backdrop:bg-ink/35 sm:p-6">
       <header className="mb-5 flex items-start justify-between gap-3">
         <div><h2 id={titleId}>{label}</h2><p className="mt-1 text-xl font-bold text-primary">{value}</p><p className="text-sm text-muted">{detail}</p></div>
-        <form method="dialog"><Button variant="outline" autoFocus>Cerrar</Button></form>
+        <form method="dialog"><Button type="submit" variant="outline" autoFocus>Cerrar</Button></form>
       </header>
       {open && breakdown}
     </dialog>}

@@ -17,11 +17,12 @@ export interface Session {
   companies: { id: number; name: string; warehouses: string[] }[];
   must_change_password: boolean;
   tenant: { id: string; company_name: string; plan_tier: Plan; plan_name: string; base_currency: string; has_dual_sales_channels: boolean } | null;
-  sync: { status: "healthy" | "error" | null; last_sync_at: string | null } | null;
+  sync: { status: "healthy" | "error" | "syncing" | null; last_sync_at: string | null } | null;
 }
 
 export interface AnalyticsData {
   currency: string;
+  has_snapshot?: boolean;
   start: string;
   end: string;
   metrics: Record<string, number | null>;

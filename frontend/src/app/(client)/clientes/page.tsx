@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
+import { ReportAvailability } from "@/components/ui/report-availability";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { api, channelLabels, type DataRow, type SalesChannel } from "@/lib/api";
 import { cn, localDate, money, number } from "@/lib/utils";
@@ -19,7 +20,7 @@ type Customer = {
   days_since_last_purchase: number; sales_channel: SalesChannel | null; salesperson_name: string | null;
   invoice_count: number; total_purchased: number; total_margin?: number; margin_pct?: number | null; open_balance: number;
 };
-type Listing = { currency: string; total: number; customers: Customer[]; metrics: {
+type Listing = { currency: string; has_snapshot?: boolean; total: number; customers: Customer[]; metrics: {
   active_customers: number; average_per_customer: number; top10_concentration_pct: number; churn_risk_count: number;
 } };
 type Detail = { currency: string; customer: Customer; trend: DataRow[]; products: DataRow[] };
@@ -70,7 +71,7 @@ function CustomerSheet({ customer, currency, scope, onClose }: {
         <div className="mt-2 flex flex-wrap items-center gap-2"><Status status={record.status} />
           {record.salesperson_name && <span className="text-xs text-muted">{record.salesperson_name}</span>}</div>
       </div>
-      <form method="dialog"><Button variant="outline" aria-label="Cerrar ficha del cliente" autoFocus><SolarIcon name="close-circle" /></Button></form>
+      <form method="dialog"><Button type="submit" variant="outline" aria-label="Cerrar ficha del cliente" autoFocus><SolarIcon name="close-circle" /></Button></form>
     </header>
     <div className="grid gap-4 p-5 sm:p-6">
       <div className="grid grid-cols-2 gap-3">
@@ -114,6 +115,7 @@ export default function CustomersPage() {
 }
 
 function CustomerReport({ scope, margins }: { scope: string; margins: boolean }) {
+  const lastSync = useSession().sync?.last_sync_at;
   const [search, setSearch] = useState("");
   const [state, setState] = useState<keyof typeof states>("all");
   const [sort, setSort] = useState("volume");
@@ -131,8 +133,11 @@ function CustomerReport({ scope, margins }: { scope: string; margins: boolean })
         .catch((issue: Error) => { if (!controller.signal.aborted) { setError(issue.message); setLoaded(query); } });
     }, 160);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [query]);
+  }, [query, lastSync]);
   const metrics = result?.metrics;
+  if (loaded === query && !error && result?.has_snapshot === false) {
+    return <main className="workspace"><ReportAvailability /></main>;
+  }
   return <main className="workspace grid gap-5">
     {metrics && result && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Metric label="Clientes activos" value={number(metrics.active_customers)} detail="Con compras durante el período" icon="users-group-two-rounded" />

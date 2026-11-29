@@ -10,6 +10,7 @@ from app.core.sales_channels import SalesChannel
 from app.models import User
 from app.services.customer_service import Customers
 from app.services.kpi_service import Analytics
+from app.services.sync_service import has_snapshot
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -47,8 +48,12 @@ async def customers(
     offset: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
     service: Customers = Depends(customer_scope),
 ):
+    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
+    listing = await service.listing(search.strip(), status, sort, offset, limit) if snapshot else {
+        "metrics": {}, "customers": [], "total": 0,
+    }
     return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end,
-            **await service.listing(search.strip(), status, sort, offset, limit)}
+            "has_snapshot": snapshot, **listing}
 
 
 @router.get("/clientes/{customer_name:path}")
@@ -80,4 +85,6 @@ async def analytics(
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
     service = Analytics(db, user, tenant, start, end, warehouse, channel, company_id)
     handler = {"pulso": service.pulse, "ventas": service.sales, "finanzas": service.finance, "inventario": service.inventory}
-    return {"currency": tenant.base_currency, "start": start, "end": end, **await handler[module]()}
+    snapshot = await has_snapshot(db, tenant.id, service.company_ids)
+    data = await handler[module]() if snapshot else {"metrics": {}}
+    return {"currency": tenant.base_currency, "start": start, "end": end, "has_snapshot": snapshot, **data}
