@@ -63,9 +63,33 @@ npm run dev
 - Los roles de cliente y el plan se comprueban en cada petición. Una lista de almacenes vacía limita a gerentes y vendedores a cero almacenes. Dirección tiene acceso a todos.
 - La sesión web usa una cookie HttpOnly. La API de FastAPI acepta el JWT en `Authorization: Bearer`.
 
-## Despliegue en un VPS
+## Despliegue en Coolify
 
-Instala Docker Engine con el plugin Compose v2. Apunta dos subdominios al VPS y permite tráfico TCP en los puertos 80 y 443. Caddy sirve HTTPS y dirige cada dominio a su propio servicio web. FastAPI y PostgreSQL comparten la red de Compose, con Alembic ejecutándose antes de iniciar FastAPI. Si el VPS ya usa un proxy en esos puertos, reserva los dominios allí o libera ambos puertos para Caddy.
+En tu proyecto y entorno de producción de Coolify, crea una aplicación desde `dsar-svg/KORTEX-BI` con la rama `main`. Si el repositorio es privado, conecta una GitHub App con acceso al repo o una deploy key de solo lectura. Selecciona **Docker Compose** como estrategia de compilación, `/` como **Base Directory** y `/compose.coolify.yaml` como **Docker Compose Location**. Usa el modo administrado por Coolify para que configure su proxy. [Configuración de Compose en Coolify](https://coolify.io/docs/applications/builds/docker-compose)
+
+Apunta dos subdominios al VPS. En **Domains**, agrega cada dominio con protocolo HTTPS y puerto interno `3000`. Selecciona el servicio `client` para `app.tudominio.com` y el servicio `admin` para `admin.tudominio.com`. Los usuarios entran por HTTPS en el puerto estándar. FastAPI y PostgreSQL quedan accesibles dentro de la red del stack. [Dominios en Coolify](https://coolify.io/docs/core/networking/domains)
+
+En **Environment Variables**, agrega `POSTGRES_PASSWORD`, `JWT_SECRET` y `ERP_FERNET_KEY` como variables de ejecución. Genera los valores con OpenSSL en el mismo orden:
+
+```bash
+openssl rand -hex 32
+openssl rand -hex 48
+openssl rand -base64 32 | tr '+/' '-_'
+```
+
+Conserva estos valores entre despliegues. Si migras una instalación con conectores, recupera su clave Fernet original. Agrega `OPENAI_API_KEY` si vas a usar el Agente Estratega.
+
+Pulsa **Deploy**. El servicio `api` aplica las migraciones antes de iniciar FastAPI. Cuando termine, abre la terminal del contenedor `api` y crea la cuenta inicial:
+
+```bash
+python create_superadmin.py soporte@tudominio.com
+```
+
+La terminal solicita una contraseña. Accede a `https://admin.tudominio.com/login`, registra la empresa y sincroniza el ERP. Después verifica el usuario de dirección en `https://app.tudominio.com/login`. Para comprobar el arranque, abre `/api/health` en ambos dominios. Ambos deben devolver `{"status":"ok"}`.
+
+## Despliegue con Docker Compose y Caddy
+
+Para un VPS donde administras el proxy con este repositorio, usa Docker Compose v2.20.3 o superior. Apunta dos subdominios al VPS y permite tráfico TCP en los puertos 80 y 443. Caddy sirve HTTPS y dirige cada dominio a su propio servicio web. FastAPI y PostgreSQL comparten la red de Compose, con Alembic ejecutándose antes de iniciar FastAPI.
 
 ```bash
 git clone https://github.com/dsar-svg/KORTEX-BI.git
@@ -87,7 +111,7 @@ Edita los dos dominios y agrega `OPENAI_API_KEY` si vas a usar el Agente Estrate
 docker compose config --quiet
 docker compose up -d --build --wait
 docker compose ps -a
-docker compose logs migrate
+docker compose logs api
 docker compose exec api python create_superadmin.py soporte@tudominio.com
 ```
 
@@ -102,7 +126,7 @@ docker compose up -d --build --wait
 docker compose ps -a
 ```
 
-Verifica que `https://app.tudominio.com/api/health` y `https://admin.tudominio.com/api/health` devuelvan `{"status":"ok"}`. Usa `docker compose logs --tail=100 caddy client admin api migrate` si falla el arranque. Conserva el volumen `postgres_data` al actualizar.
+Verifica que `https://app.tudominio.com/api/health` y `https://admin.tudominio.com/api/health` devuelvan `{"status":"ok"}`. Usa `docker compose logs --tail=100 caddy client admin api` si falla el arranque. Conserva el volumen `postgres_data` al actualizar.
 
 ## Cuentas demo
 

@@ -24,6 +24,12 @@ jobs:
           JWT_SECRET=$(openssl rand -hex 48)
           ERP_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
           EOF
+          docker compose -p kortex-coolify-test -f compose.coolify.yaml config --format json |
+            jq -e '.name == "kortex-coolify-test"
+              and (.services | keys == ["admin", "api", "client", "postgres"])
+              and all(.services[]; (has("ports") | not))
+              and .services.admin.image == "kortex-coolify-test-web:local"
+              and .services.client.image == .services.admin.image'
           docker compose config --quiet
           docker compose up -d --build --wait --wait-timeout 180
       - name: Verificar HTTPS, migraciones y roles por portal
