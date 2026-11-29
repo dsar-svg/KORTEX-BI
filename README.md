@@ -31,7 +31,7 @@ stitch-reference/
 Requisitos: Python 3.11+, Node.js 20.9+ y PostgreSQL 17. El contenedor de desarrollo publica PostgreSQL en `127.0.0.1:5433`. También puedes usar una instancia local con un `DATABASE_URL` propio.
 
 ```powershell
-docker compose up -d postgres
+docker compose -f compose.dev.yaml up -d postgres
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -62,6 +62,47 @@ npm run dev
 - Si FastAPI corre en otro puerto, define `BACKEND_URL` en `frontend/.env.local`.
 - Los roles de cliente y el plan se comprueban en cada petición. Una lista de almacenes vacía limita a gerentes y vendedores a cero almacenes. Dirección tiene acceso a todos.
 - La sesión web usa una cookie HttpOnly. La API de FastAPI acepta el JWT en `Authorization: Bearer`.
+
+## Despliegue en un VPS
+
+Instala Docker Engine con el plugin Compose v2. Apunta dos subdominios al VPS y permite tráfico TCP en los puertos 80 y 443. Caddy sirve HTTPS y dirige cada dominio a su propio servicio web. FastAPI y PostgreSQL comparten la red de Compose, con Alembic ejecutándose antes de iniciar FastAPI. Si el VPS ya usa un proxy en esos puertos, reserva los dominios allí o libera ambos puertos para Caddy.
+
+```bash
+git clone https://github.com/dsar-svg/KORTEX-BI.git
+cd KORTEX-BI
+umask 077
+cat > .env <<EOF
+KORTEX_CLIENT_HOST=app.tudominio.com
+KORTEX_ADMIN_HOST=admin.tudominio.com
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+JWT_SECRET=$(openssl rand -hex 48)
+ERP_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
+OPENAI_API_KEY=
+EOF
+```
+
+Edita los dos dominios y agrega `OPENAI_API_KEY` si vas a usar el Agente Estratega. Genera el archivo una sola vez. Guarda una copia cifrada de `.env` junto con tus respaldos, ya que la clave Fernet permite recuperar las credenciales de Odoo. Si ya tienes una base con datos reales, restaura una copia en el nuevo PostgreSQL antes de lanzar las migraciones y conserva la clave Fernet anterior.
+
+```bash
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps -a
+docker compose logs migrate
+docker compose exec api python create_superadmin.py soporte@tudominio.com
+```
+
+El comando solicita la contraseña en la terminal. Entra en el dominio de administración por `/login`, registra la primera empresa y prueba su conexión a Odoo. Usa **Sincronizar ahora** para importar las facturas y prueba el usuario de dirección en el dominio de clientes. La producción arranca con las cuentas demo deshabilitadas. La sincronización ERP disponible desde la consola es manual.
+
+Para actualizar, respalda PostgreSQL antes de aplicar cambios que incluyan migraciones:
+
+```bash
+docker compose exec -T postgres pg_dump -U kortex -Fc kortex > "kortex-$(date +%F-%H%M).dump"
+git pull --ff-only
+docker compose up -d --build --wait
+docker compose ps -a
+```
+
+Verifica que `https://app.tudominio.com/api/health` y `https://admin.tudominio.com/api/health` devuelvan `{"status":"ok"}`. Usa `docker compose logs --tail=100 caddy client admin api migrate` si falla el arranque. Conserva el volumen `postgres_data` al actualizar.
 
 ## Cuentas demo
 

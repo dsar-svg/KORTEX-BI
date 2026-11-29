@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: kortex
+      POSTGRES_USER: kortex
+      POSTGRES_PASSWORD: kortex
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - kortex_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kortex", "-d", "kortex"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  kortex_postgres:

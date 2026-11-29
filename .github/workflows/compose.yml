@@ -1,0 +1,73 @@
+name: Verificar despliegue Compose
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Levantar el stack
+        run: |
+          umask 077
+          cat > .env <<EOF
+          KORTEX_CLIENT_HOST=app.localhost
+          KORTEX_ADMIN_HOST=admin.localhost
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          JWT_SECRET=$(openssl rand -hex 48)
+          ERP_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
+          EOF
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: Verificar HTTPS, migraciones y roles por portal
+        run: |
+          set -euo pipefail
+          request() {
+            curl --silent --show-error --insecure --max-time 10 \
+              --resolve app.localhost:443:127.0.0.1 \
+              --resolve admin.localhost:443:127.0.0.1 "$@"
+          }
+          for portal in app admin; do
+            request --fail "https://$portal.localhost/login" >/dev/null
+            request --fail "https://$portal.localhost/api/health" | jq -e '.status == "ok"'
+            request --fail "https://$portal.localhost/api/auth/demo" | jq -e '.enabled == false'
+          done
+
+          test "$(request -o /dev/null -w '%{http_code}' https://app.localhost/superadmin)" = 404
+          test "$(request -o /dev/null -w '%{http_code}' https://app.localhost/api/superadmin/tenants)" = 404
+          test "$(request -o /dev/null -w '%{http_code}' https://admin.localhost/dashboard)" = 404
+          test "$(request -o /dev/null -w '%{http_code}' https://admin.localhost/api/analytics/ventas)" = 404
+          test "$(request -o /dev/null -w '%{http_code}' https://admin.localhost/api/superadmin/tenants)" = 401
+
+          password=$(openssl rand -hex 24)
+          printf '%s\n%s\n' "$password" "$password" | docker compose exec -T api python create_superadmin.py smoke-admin@example.com
+          payload=$(jq -nc --arg password "$password" '{email:"smoke-admin@example.com",$password}')
+          test "$(request -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$payload" https://app.localhost/api/auth/login)" = 403
+          request --fail -D "$RUNNER_TEMP/kortex-headers" -c "$RUNNER_TEMP/kortex-cookies" \
+            -H 'Origin: https://admin.localhost' -H 'Content-Type: application/json' -d "$payload" \
+            https://admin.localhost/api/auth/login | jq -e '.authenticated'
+          grep -qiE '^set-cookie: kortex_admin_session=.*; secure; httponly; samesite=strict' "$RUNNER_TEMP/kortex-headers"
+          request --fail -b "$RUNNER_TEMP/kortex-cookies" https://admin.localhost/api/auth/me | jq -e '.role == "superadmin"'
+          request --fail -b "$RUNNER_TEMP/kortex-cookies" https://admin.localhost/api/superadmin/tenants | jq -e 'length == 0'
+
+          owner_password=$(openssl rand -hex 24)
+          tenant=$(jq -nc --arg password "$owner_password" '{company_name:"Prueba Compose",plan_tier:"estratega",owner_name:"Dirección",owner_email:"smoke-owner@example.com",owner_password:$password}')
+          request --fail -b "$RUNNER_TEMP/kortex-cookies" -H 'Content-Type: application/json' \
+            -d "$tenant" https://admin.localhost/api/superadmin/tenants | jq -e '.has_dual_sales_channels'
+          payload=$(jq -nc --arg password "$owner_password" '{email:"smoke-owner@example.com",$password}')
+          test "$(request -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$payload" https://admin.localhost/api/auth/login)" = 403
+          request --fail -c "$RUNNER_TEMP/kortex-client-cookies" -H 'Content-Type: application/json' \
+            -d "$payload" https://app.localhost/api/auth/login | jq -e '.authenticated'
+          request --fail -b "$RUNNER_TEMP/kortex-client-cookies" https://app.localhost/api/analytics/ventas | jq -e '.channel_comparison.channels | length == 2'
+      - name: Mostrar diagnóstico si falla
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=100

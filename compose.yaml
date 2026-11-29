@@ -1,18 +1,110 @@
+name: kortex
+
+x-backend: &backend
+  image: kortex-backend:local
+  environment:
+    DATABASE_URL: postgresql+asyncpg://kortex:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}@postgres:5432/kortex
+    JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET}
+    ERP_FERNET_KEY: ${ERP_FERNET_KEY:?Define ERP_FERNET_KEY}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+    DEMO_ENABLED: "false"
+
+x-web: &web
+  image: kortex-web:local
+  restart: unless-stopped
+  depends_on:
+    api:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    interval: 10s
+    timeout: 5s
+    start_period: 15s
+
+x-web-env: &web-env
+  BACKEND_URL: http://api:8000
+  KORTEX_SECURE_COOKIES: "true"
+
 services:
   postgres:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_DB: kortex
       POSTGRES_USER: kortex
-      POSTGRES_PASSWORD: kortex
-    ports:
-      - "127.0.0.1:5433:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}
     volumes:
-      - kortex_postgres:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kortex -d kortex"]
-      interval: 3s
-      timeout: 3s
+      test: ["CMD", "pg_isready", "-U", "kortex", "-d", "kortex"]
+      interval: 5s
+      timeout: 5s
       retries: 15
+      start_period: 10s
+
+  migrate:
+    <<: *backend
+    pull_policy: never
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+
+  client:
+    <<: *web
+    build: ./frontend
+    environment:
+      <<: *web-env
+      KORTEX_SURFACE: client
+
+  admin:
+    <<: *web
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_healthy
+      client:
+        condition: service_started
+    environment:
+      <<: *web-env
+      KORTEX_SURFACE: admin
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      client:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    environment:
+      KORTEX_CLIENT_HOST: ${KORTEX_CLIENT_HOST:?Define KORTEX_CLIENT_HOST}
+      KORTEX_ADMIN_HOST: ${KORTEX_ADMIN_HOST:?Define KORTEX_ADMIN_HOST}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
-  kortex_postgres:
+  postgres_data:
+  caddy_data:
+  caddy_config:

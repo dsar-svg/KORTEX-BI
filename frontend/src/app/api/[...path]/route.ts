@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const cookie = "kortex_session";
+const clientRoutes = new Set(["analytics", "agent", "billing", "team"]);
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: Context) {
-  const path = (await context.params).path.map(encodeURIComponent).join("/");
+  const { path: segments } = await context.params;
+  if (segments.some((segment) => !segment || segment === "." || segment === ".." || /[/\\]/.test(segment))) {
+    return NextResponse.json({ detail: "Ruta inválida." }, { status: 404 });
+  }
+  const path = segments.map(encodeURIComponent).join("/");
+  const surface = process.env.KORTEX_SURFACE;
+  const split = surface === "client" || surface === "admin";
+  if (split && segments[0] !== "auth" && path !== "health" &&
+      !(surface === "admin" ? segments[0] === "superadmin" : clientRoutes.has(segments[0]))) {
+    return NextResponse.json({ detail: "Ruta no disponible." }, { status: 404 });
+  }
+  const cookie = surface === "admin" ? "kortex_admin_session" : "kortex_session";
   const origin = request.headers.get("origin");
   if (request.method !== "GET" && origin) {
     let host: string | undefined;
@@ -32,9 +43,23 @@ async function proxy(request: NextRequest, context: Context) {
     });
     if (path === "auth/login" && request.method === "POST" && upstream.ok) {
       const data = await upstream.json() as { access_token: string };
+      if (split) {
+        const profile = await fetch(`${backend}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${data.access_token}` }, cache: "no-store",
+        });
+        if (!profile.ok) {
+          return NextResponse.json({ detail: "No se pudo validar la sesión." }, { status: 503 });
+        }
+        const { role } = await profile.json() as { role: string };
+        if ((role === "superadmin") !== (surface === "admin")) {
+          return NextResponse.json({ detail: "Esta cuenta no tiene acceso a este portal." }, { status: 403 });
+        }
+      }
       const response = NextResponse.json({ authenticated: true });
       response.cookies.set(cookie, data.access_token, {
-        httpOnly: true, sameSite: "strict", secure: request.nextUrl.protocol === "https:", path: "/", maxAge: 28800,
+        httpOnly: true, sameSite: "strict",
+        secure: process.env.KORTEX_SECURE_COOKIES === "true" || request.nextUrl.protocol === "https:",
+        path: "/", maxAge: 28800,
       });
       return response;
     }

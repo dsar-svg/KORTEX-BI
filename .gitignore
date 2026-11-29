@@ -1,5 +1,7 @@
 .env
-.env.local
+.env.*
+!.env.example
+*.dump
 .venv/
 .runtime/
 __pycache__/

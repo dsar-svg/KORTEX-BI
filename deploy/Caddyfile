@@ -1,0 +1,17 @@
+{$KORTEX_CLIENT_HOST} {
+	encode zstd gzip
+	@admin path /superadmin /superadmin/* /api/superadmin /api/superadmin/*
+	respond @admin 404
+	reverse_proxy client:3000
+}
+
+{$KORTEX_ADMIN_HOST} {
+	encode zstd gzip
+	@admin path / /login /favicon.ico /icon.png /icon.png/* /_next/* /images/* /videos/* /superadmin /superadmin/* /api/*
+	handle @admin {
+		reverse_proxy admin:3000
+	}
+	handle {
+		respond 404
+	}
+}
