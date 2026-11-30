@@ -69,6 +69,8 @@ En tu proyecto y entorno de producción de Coolify, crea una aplicación desde `
 
 Apunta dos subdominios al VPS. En **Domains**, agrega cada dominio con protocolo HTTPS y puerto interno `3000`. Selecciona el servicio `client` para `app.tudominio.com` y el servicio `admin` para `admin.tudominio.com`. Los usuarios entran por HTTPS en el puerto estándar. FastAPI y PostgreSQL quedan accesibles dentro de la red del stack. [Dominios en Coolify](https://coolify.io/docs/core/networking/domains)
 
+Para publicar la landing, crea una aplicación independiente desde la misma rama con **Docker Compose**, directorio base `/` y archivo `/compose.landing.yaml`. Asigna `https://kortexbi.tech` al servicio `landing` con puerto interno `3000` y apunta el registro `A` del dominio raíz a la IP pública de Coolify. La landing arranca sin base de datos ni variables obligatorias. El enlace al portal dirige a `https://app.kortexbi.tech/login` de forma predeterminada. Define `KORTEX_PORTAL_URL` si el portal usa otro dominio.
+
 En **Environment Variables**, agrega `POSTGRES_PASSWORD`, `JWT_SECRET` y `ERP_FERNET_KEY` como variables de ejecución. Genera los valores con OpenSSL en el mismo orden:
 
 ```bash

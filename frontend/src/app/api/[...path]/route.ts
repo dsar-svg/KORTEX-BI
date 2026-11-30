@@ -4,6 +4,10 @@ const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: Context) {
+  const surface = process.env.KORTEX_SURFACE;
+  if (surface === "landing") {
+    return NextResponse.json({ detail: "Ruta no disponible." }, { status: 404 });
+  }
   const { path: segments } = await context.params;
   const customerDetail = segments.length === 3 && segments[0] === "analytics" && segments[1] === "clientes";
   if (segments.some((segment, index) => !segment || segment === "." || segment === ".." ||
@@ -11,7 +15,6 @@ async function proxy(request: NextRequest, context: Context) {
     return NextResponse.json({ detail: "Ruta inválida." }, { status: 404 });
   }
   const path = segments.map(encodeURIComponent).join("/");
-  const surface = process.env.KORTEX_SURFACE;
   const split = surface === "client" || surface === "admin";
   const digest = path === "integrations/n8n/pending-digests" && request.method === "GET" && surface !== "admin";
   if (split && segments[0] !== "auth" && path !== "health" &&

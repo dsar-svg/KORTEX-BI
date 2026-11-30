@@ -1,0 +1,13 @@
+services:
+  landing:
+    build: ./frontend
+    expose: ["3000"]
+    restart: unless-stopped
+    environment:
+      KORTEX_SURFACE: landing
+      KORTEX_PORTAL_URL: ${KORTEX_PORTAL_URL:-https://app.kortexbi.tech}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s

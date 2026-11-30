@@ -59,7 +59,7 @@ function Header({ onDemo }: { onDemo: () => void }) {
           {navigation.map(({ href, label }) => <a key={href} href={href}>{label}</a>)}
         </nav>
         <div className={styles.headerActions}>
-          <Link className={styles.loginLink} href="/login">Iniciar Sesión</Link>
+          <a className={styles.loginLink} href="/login">Iniciar Sesión</a>
           <DemoButton onClick={onDemo} calendar>Agendar Demo</DemoButton>
           <button className={styles.menuToggle} type="button" aria-expanded={menuOpen} aria-controls="mobile-nav"
             aria-label={menuOpen ? "Cerrar menú" : "Abrir menú"} onClick={() => setMenuOpen(!menuOpen)}>
@@ -69,7 +69,7 @@ function Header({ onDemo }: { onDemo: () => void }) {
         {menuOpen && (
           <nav id="mobile-nav" className={styles.mobileNav} aria-label="Navegación móvil">
             {navigation.map(({ href, label }) => <a key={href} href={href} onClick={() => setMenuOpen(false)}>{label}<SolarIcon name="arrow-right" size={16} /></a>)}
-            <Link href="/login" onClick={() => setMenuOpen(false)}>Iniciar Sesión <SolarIcon name="arrow-right" size={16} /></Link>
+            <a href="/login" onClick={() => setMenuOpen(false)}>Iniciar Sesión <SolarIcon name="arrow-right" size={16} /></a>
           </nav>
         )}
       </div>
@@ -308,7 +308,7 @@ export function LandingPage() {
             <div><BrandLink /><p>{slogan}</p></div>
             <nav aria-label="Enlaces legales y acceso">
               <Link href="/legal/privacidad">Privacidad</Link><Link href="/legal/terminos">Términos de uso</Link>
-              <Link href="/login" className={styles.textLink}>Portal de clientes <SolarIcon name="arrow-right-up" size={17} /></Link>
+              <a href="/login" className={styles.textLink}>Portal de clientes <SolarIcon name="arrow-right-up" size={17} /></a>
             </nav>
           </div>
         </footer>
