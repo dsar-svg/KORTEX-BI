@@ -70,9 +70,12 @@ async function proxy(request: NextRequest, context: Context) {
       });
       return response;
     }
+    const responseHeaders = new Headers({ "Content-Type": upstream.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store" });
+    const disposition = upstream.headers.get("Content-Disposition");
+    if (disposition) responseHeaders.set("Content-Disposition", disposition);
     return new NextResponse(upstream.body, {
       status: upstream.status,
-      headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store" },
+      headers: responseHeaders,
     });
   } catch {
     return NextResponse.json({ detail: "La API de KÓRTEX no está disponible." }, { status: 503 });

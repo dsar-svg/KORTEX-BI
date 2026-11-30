@@ -25,20 +25,3 @@ export function localDate(iso: string) {
 export function businessDate() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Caracas" }).format(new Date());
 }
-
-export async function exportExcel(filename: string, columns: string[], rows: (string | number | boolean | null)[][]) {
-  const { default: ExcelJS } = await import("exceljs");
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet("KÓRTEX");
-  sheet.addRow(columns).font = { bold: true, color: { argb: "FFFFFFFF" } };
-  sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F4C81" } };
-  for (const row of rows) sheet.addRow(row);
-  sheet.columns.forEach((column, index) => { column.width = Math.min(52, Math.max(16, columns[index].length + 4)); });
-  const buffer = await workbook.xlsx.writeBuffer();
-  const url = URL.createObjectURL(new Blob([new Uint8Array(buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${filename}.xlsx`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}

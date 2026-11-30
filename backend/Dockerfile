@@ -3,7 +3,7 @@ FROM python:3.13-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-COPY pyproject.toml ./
+COPY pyproject.toml requirements.txt ./
 COPY app ./app
 RUN pip install --no-cache-dir . && useradd --system --uid 10001 kortex
 COPY alembic.ini create_superadmin.py ./

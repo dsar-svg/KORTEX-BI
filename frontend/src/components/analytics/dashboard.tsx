@@ -99,7 +99,7 @@ function Pulse({ data }: { data: AnalyticsData }) {
   </>;
 }
 
-function Sales({ data }: { data: AnalyticsData }) {
+function Sales({ data, excelPath }: { data: AnalyticsData; excelPath: string }) {
   const { metrics: m, currency } = data;
   const { tenant } = useSession();
   const comparison = data.channel_comparison;
@@ -149,14 +149,13 @@ function Sales({ data }: { data: AnalyticsData }) {
       </Panel>
     </div>
     <Panel title="Ranking Top 10 Clientes (Pareto 80/20)" detail="Clientes ordenados por ventas netas" action={customers.length > 0 &&
-      <ExcelButton filename="kortex-ventas-clientes" columns={customerColumns.map((column) => column.label)}
-        rows={customers.map((row) => customerColumns.map((column) => row[column.key]))} />}>
+      <ExcelButton path={`${excelPath}&section=ranking`} />}>
       <DataTable rows={customers} currency={currency} columns={customerColumns} />
     </Panel>
   </>;
 }
 
-function Finance({ data }: { data: AnalyticsData }) {
+function Finance({ data, excelPath }: { data: AnalyticsData; excelPath: string }) {
   const { metrics: m, currency } = data;
   const { role } = useSession();
   const [detail, setDetail] = useState(false);
@@ -189,8 +188,7 @@ function Finance({ data }: { data: AnalyticsData }) {
       <select className="pill" aria-label="Detalle de cartera" value={detail ? "invoices" : "customers"} onChange={(event) => setDetail(event.target.value === "invoices")}>
         <option value="customers">Por cliente</option><option value="invoices">Por factura</option>
       </select>
-      {rows.length > 0 && <ExcelButton filename="kortex-cartera-vencida" columns={columns.map((column) => column.label)}
-        rows={rows.map((row) => columns.map((column) => row[column.key]))} />}
+      {rows.length > 0 && <ExcelButton path={`${excelPath}&section=${detail ? "overdue_invoices" : "overdue_customers"}`} />}
     </div>}>
       <DataTable key={String(detail)} rows={rows} initialRows={8} currency={currency} columns={columns} />
     </Panel>
@@ -258,16 +256,17 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
   }, [path, lastSync, salesRulesRevision]);
   if (!result) return <DashboardSkeleton module={module} />;
   const View = views[module];
+  const excelPath = path.replace("?", "/export.xlsx?");
   return <main className="workspace grid gap-5">
     {result.error && <p role="alert" className="notice-error">{result.error}</p>}
     {result.data?.has_snapshot === false ? <ReportAvailability /> : result.data && <>
       <div className="flex justify-end">
-        <ReportExport source={report} title={labels[module]} filename={`kortex-${module}-${filters.end}`}
+        <ReportExport source={report} title={labels[module]} filename={`kortex-${module}-${filters.end}`} excelPath={excelPath}
           context={[tenant?.company_name, companies.find(({ id }) => String(id) === filters.company)?.name,
             `${localDate(filters.start)} – ${localDate(filters.end)}`, filters.warehouse,
             filters.channel ? channelLabels[filters.channel] : "", result.data.currency].filter(Boolean).join(" · ")} />
       </div>
-      <div ref={report} className="grid gap-5"><View data={result.data} /></div>
+      <div ref={report} className="grid gap-5"><View data={result.data} excelPath={excelPath} /></div>
     </>}
   </main>;
 }

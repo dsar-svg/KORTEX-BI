@@ -64,6 +64,7 @@ async def me(user: User = Depends(authenticated_user), db: AsyncSession = Depend
         tenant = await db.get(Tenant, user.tenant_id)
         response["tenant"] = {"id": tenant.id, "company_name": tenant.company_name, "plan_tier": tenant.plan_tier,
                               "has_dual_sales_channels": tenant.has_dual_sales_channels,
+                              "is_demo": tenant.is_demo,
                               "plan_name": PLANS[tenant.plan_tier].name,
                               "base_currency": tenant.base_currency}
         response["modules"] = sorted(modules_for(user, tenant))

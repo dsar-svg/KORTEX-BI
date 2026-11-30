@@ -3,19 +3,22 @@
 import { useState, type RefObject } from "react";
 import { Button } from "./button";
 import { SolarIcon } from "./solar-icon";
-import { exportReport } from "@/lib/report-export";
+import { exportPdf } from "@/lib/report-export";
+import { downloadExcel } from "@/lib/excel-download";
 
-export function ReportExport({ source, title, context, filename }: {
-  source: RefObject<HTMLElement | null>; title: string; context: string; filename: string;
+export function ReportExport({ source, title, context, filename, excelPath, excelPayload }: {
+  source: RefObject<HTMLElement | null>; title: string; context: string; filename: string; excelPath: string; excelPayload?: unknown;
 }) {
   const [busy, setBusy] = useState<"excel" | "pdf">();
   const [error, setError] = useState("");
   async function download(format: "excel" | "pdf") {
-    if (!source.current) return;
+    if (format === "pdf" && !source.current) return;
     setBusy(format);
     setError("");
-    try { await exportReport(source.current, format, title, context, filename); }
-    catch { setError("No se pudo generar el reporte. Intenta de nuevo."); }
+    try {
+      if (format === "excel") await downloadExcel(excelPath, excelPayload);
+      else if (source.current) await exportPdf(source.current, title, context, filename);
+    } catch (issue) { setError(issue instanceof Error ? issue.message : "No se pudo generar el reporte."); }
     finally { setBusy(undefined); }
   }
   return <div className="flex flex-wrap items-center gap-2">

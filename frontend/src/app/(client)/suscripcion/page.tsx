@@ -25,7 +25,7 @@ function PlanCard({ plan, active }: { plan: CommercialPlan; active: boolean }) {
     <div className="grid gap-4 px-5 pb-5">
       <ul className="grid gap-2.5 text-[13px] text-muted">
         <li className="flex items-center gap-2"><SolarIcon name="garage" size={16} className="text-primary" />{plan.warehouse_limit === 1 ? "1 sede / almacén" : "Multi-almacén / sucursal"}</li>
-        {plan.legal_entity_limit > 1 && <li className="flex items-center gap-2"><SolarIcon name="buildings-2" size={16} className="text-primary" />Multi-empresa · Hasta {plan.legal_entity_limit} razones sociales</li>}
+        <li className="flex items-center gap-2"><SolarIcon name="buildings-2" size={16} className="text-primary" />{plan.legal_entity_limit === 1 ? "1 razón social" : `Multi-empresa · Hasta ${plan.legal_entity_limit} razones sociales`}</li>
         <li className="flex items-center gap-2"><SolarIcon name="clock-circle" size={16} className="text-primary" />Sincronización cada {syncInterval(plan.sync_minutes)}</li>
         <li className="flex items-center gap-2"><SolarIcon name="users-group-rounded" size={16} className="text-primary" />{plan.user_limit === null ? "Usuarios ilimitados" : `Hasta ${plan.user_limit} usuarios`}</li>
       </ul>

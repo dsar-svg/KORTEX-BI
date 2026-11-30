@@ -8,7 +8,7 @@ import { useFilters } from "@/components/layout/client-shell";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DataTable } from "@/components/ui/data-table";
+import { DataTable, ExcelButton } from "@/components/ui/data-table";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { ReportAvailability } from "@/components/ui/report-availability";
 import { SolarIcon } from "@/components/ui/solar-icon";
@@ -126,7 +126,8 @@ function CustomerReport({ scope, margins }: { scope: string; margins: boolean })
   const [selected, setSelected] = useState<Customer>();
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState("");
-  const query = `${scope}&${new URLSearchParams({ search: search.trim(), status: state, sort, limit: String(pageSize), offset: String(page * pageSize) })}`;
+  const criteria = `${scope}&${new URLSearchParams({ search: search.trim(), status: state, sort })}`;
+  const query = `${criteria}&limit=${pageSize}&offset=${page * pageSize}`;
   useEffect(() => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
@@ -150,6 +151,7 @@ function CustomerReport({ scope, margins }: { scope: string; margins: boolean })
     <Card className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>Cartera de clientes</h2>
+        <ExcelButton path={`/analytics/clientes/export.xlsx?${criteria}`} />
         <label className="pill min-w-0 max-sm:w-full"><SolarIcon name="magnifer" size={17} className="shrink-0 text-primary" />
           <input aria-label="Buscar clientes por nombre" className="min-w-0 bg-transparent outline-none" placeholder="Buscar por nombre" maxLength={160}
             value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} />

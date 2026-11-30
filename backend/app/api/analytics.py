@@ -3,16 +3,21 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.access import business_today, current_user, require_module
 from app.core.db import get_db
 from app.core.sales_channels import SalesChannel
 from app.models import User
 from app.services.customer_service import Customers
+from app.services.excel_reports import export_analytics
 from app.services.kpi_service import Analytics
 from app.services.sync_service import has_snapshot
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
+Module = Literal["pulso", "ventas", "finanzas", "inventario"]
+CustomerStatus = Literal["all", "active", "cooling", "at_risk", "pending"]
+CustomerSort = Literal["volume", "margin"]
 
 
 async def customer_scope(
@@ -43,8 +48,7 @@ async def customer_scope(
 @router.get("/clientes")
 async def customers(
     search: str = Query(default="", max_length=160),
-    status: Literal["all", "active", "cooling", "at_risk", "pending"] = "all",
-    sort: Literal["volume", "margin"] = "volume",
+    status: CustomerStatus = "all", sort: CustomerSort = "volume",
     offset: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
     service: Customers = Depends(customer_scope),
 ):
@@ -54,6 +58,17 @@ async def customers(
     }
     return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end,
             "has_snapshot": snapshot, **listing}
+
+
+@router.get("/clientes/export.xlsx")
+async def export_customers(search: str = Query(default="", max_length=160), status: CustomerStatus = "all",
+                           sort: CustomerSort = "volume", service: Customers = Depends(customer_scope)):
+    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
+    data = await service.listing(search.strip(), status, sort, 0, 20001) if snapshot else {"metrics": {}, "customers": [], "total": 0}
+    if data["total"] > 20000:
+        raise HTTPException(413, "Acota la búsqueda a un máximo de 20.000 clientes por archivo.")
+    await service.db.commit()
+    return await run_in_threadpool(export_analytics, "clientes", service, data)
 
 
 @router.get("/clientes/{customer_name:path}")
@@ -66,9 +81,8 @@ async def customer_detail(customer_name: str, service: Customers = Depends(custo
     return {"currency": service.tenant.base_currency, **detail}
 
 
-@router.get("/{module}")
-async def analytics(
-    module: Literal["pulso", "ventas", "finanzas", "inventario"], start: date | None = None, end: date | None = None,
+async def analytics_scope(
+    module: Module, start: date | None = None, end: date | None = None,
     warehouse: str | None = Query(default=None, max_length=240), channel: SalesChannel | None = None,
     company_id: int | None = Query(default=None, gt=0, le=2147483647),
     user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
@@ -83,8 +97,26 @@ async def analytics(
     tenant = await require_module(module, user, db)
     if channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
-    service = Analytics(db, user, tenant, start, end, warehouse, channel, company_id)
+    return Analytics(db, user, tenant, start, end, warehouse, channel, company_id)
+
+
+async def analytics_data(module: Module, service: Analytics):
     handler = {"pulso": service.pulse, "ventas": service.sales, "finanzas": service.finance, "inventario": service.inventory}
-    snapshot = await has_snapshot(db, tenant.id, service.company_ids)
+    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
     data = await handler[module]() if snapshot else {"metrics": {}}
-    return {"currency": tenant.base_currency, "start": start, "end": end, "has_snapshot": snapshot, **data}
+    return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end, "has_snapshot": snapshot, **data}
+
+
+@router.get("/{module}/export.xlsx")
+async def export_module(module: Module, section: Literal["all", "ranking", "overdue_customers", "overdue_invoices"] = "all",
+                        service: Analytics = Depends(analytics_scope)):
+    if section != "all" and section not in {"ventas": {"ranking"}, "finanzas": {"overdue_customers", "overdue_invoices"}}.get(module, set()):
+        raise HTTPException(422, "La sección no corresponde al módulo seleccionado.")
+    data = await analytics_data(module, service)
+    await service.db.commit()
+    return await run_in_threadpool(export_analytics, module, service, data, section)
+
+
+@router.get("/{module}")
+async def analytics(module: Module, service: Analytics = Depends(analytics_scope)):
+    return await analytics_data(module, service)

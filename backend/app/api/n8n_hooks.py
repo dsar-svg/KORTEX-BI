@@ -16,6 +16,7 @@ from app.core.access import business_today, require_owner, require_superadmin
 from app.core.config import settings
 from app.core.db import get_db
 from app.models import PlanTier, Role, Tenant, User
+from app.models.accounts import DEMO_TENANT_ID
 from app.services.kpi_service import Analytics
 from app.services.notification_service import dashboard_url, digest_frequencies, emit_n8n_alert
 
@@ -28,11 +29,11 @@ class Preferences(BaseModel):
 
 
 def describe_preferences(user, tenant):
-    available = digest_frequencies(tenant.plan_tier)
+    available = [] if tenant.is_demo else digest_frequencies(tenant.plan_tier)
     return {
         "allowed_frequencies": available,
         "alerts_available": bool(available),
-        "anomaly_alerts_available": tenant.plan_tier == PlanTier.ESTRATEGA,
+        "anomaly_alerts_available": not tenant.is_demo and tenant.plan_tier == PlanTier.ESTRATEGA,
         "email_digest_frequency": user.email_digest_frequency if user.email_digest_frequency in available else "none",
         "email_alerts_enabled": user.email_alerts_enabled and bool(available),
     }
@@ -46,7 +47,7 @@ async def read_preferences(owner: User = Depends(require_owner), db: AsyncSessio
 @router.put("/settings/notifications")
 async def edit_preferences(payload: Preferences, owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
     tenant = await db.get(Tenant, owner.tenant_id)
-    allowable = digest_frequencies(tenant.plan_tier)
+    allowable = describe_preferences(owner, tenant)["allowed_frequencies"]
     if (payload.email_digest_frequency not in ["none", *allowable]) or (payload.email_alerts_enabled and not allowable):
         raise HTTPException(403, "Notificaciones fuera del alcance de tu plan.")
     owner.email_digest_frequency = payload.email_digest_frequency
@@ -92,7 +93,7 @@ async def pending_digests(response: Response, frequency: Literal["weekly", "dail
     start = end - timedelta(days=6) if frequency == "weekly" else end
     plans = [plan for plan in PlanTier if frequency in digest_frequencies(plan)]
     rows = (await db.execute(select(Tenant, User).join(User, User.tenant_id == Tenant.id).where(
-        Tenant.is_active, Tenant.plan_tier.in_(plans), User.role == Role.OWNER_ADMIN,
+        Tenant.is_active, Tenant.id != DEMO_TENANT_ID, Tenant.plan_tier.in_(plans), User.role == Role.OWNER_ADMIN,
         User.email_digest_frequency == frequency, ~User.must_change_password,
     ).order_by(Tenant.id, User.email))).all()
     groups = {}

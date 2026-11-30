@@ -10,6 +10,8 @@ from app.core.sales_channels import SalesChannelRule
 from app.core.sales_exclusions import excluded_contact_ids
 from app.models.base import Base, Identity, TenantScoped, enum_column
 
+DEMO_TENANT_ID = UUID("8347e2c7-83c8-47c2-b51f-df7412cadf99")
+
 
 class PlanTier(StrEnum):
     PULSO = "pulso"
@@ -52,7 +54,12 @@ class Tenant(Identity, Base):
     excluded_partner_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
     intercompany_partner_ids: Mapped[list[int]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
     exclude_intercompany: Mapped[bool] = mapped_column(server_default=sa.false())
+    demo_data_updated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+    @property
+    def is_demo(self) -> bool:
+        return self.id == DEMO_TENANT_ID
 
     @property
     def sales_exclusion_ids(self) -> list[int]:

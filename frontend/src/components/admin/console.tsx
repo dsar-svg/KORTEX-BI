@@ -7,6 +7,7 @@ import { SolarIcon } from "@/components/ui/solar-icon";
 import { useLogout } from "@/components/layout/session";
 import { ErpSetupQuote } from "@/components/admin/erp-setup-quote";
 import { ErpScope } from "@/components/admin/erp-scope";
+import { DemoCompany, type DemoCompanyData } from "@/components/admin/demo-company";
 import { TenantUsers } from "@/components/admin/tenant-users";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,7 +23,7 @@ const salesChannelRules = {
 };
 
 type Tenant = {
-  id: string; company_name: string; plan_tier: Plan; base_currency: string; is_active: boolean;
+  id: string; company_name: string; plan_tier: Plan; base_currency: string; is_active: boolean; is_demo: boolean;
   has_dual_sales_channels: boolean; sales_channel_rule: keyof typeof salesChannelRules;
   wholesale_erp_values: string[]; retail_erp_values: string[];
 };
@@ -65,11 +66,11 @@ function SalesChannelFields({ tenant }: { tenant?: Tenant }) {
   </fieldset>;
 }
 
-function TenantManager({ tenants, selected, pricing, onChange, onSave }: {
+function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDemo }: {
   tenants: Tenant[]; selected: Tenant | undefined; onChange: (id: string) => void; onSave: (tenant: Tenant) => void;
-  pricing: AdminPricing;
+  pricing: AdminPricing; onSaveDemo: (value: DemoCompanyData) => void;
 }) {
-  const [creating, setCreating] = useState(!selected);
+  const [creating, setCreating] = useState(false);
   const [planSelection, setPlanSelection] = useState<{ key: string; plan: Plan } | null>(null);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,14 +110,15 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave }: {
       <ul className="grid gap-2">{tenants.map((tenant) => <li key={tenant.id}>
         <button type="button" className={cn("flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left hover:bg-canvas", !creating && selected?.id === tenant.id && "border-primary/25 bg-brand-soft")}
           onClick={() => { onChange(tenant.id); setCreating(false); setPlanSelection(null); setNotice(null); }}>
-          <span className="icon-tile"><SolarIcon name="buildings-2" /></span>
-          <span><strong className="block">{tenant.company_name}</strong><small className="text-muted">{planName(tenant.plan_tier)} · {tenant.is_active ? "Activa" : "Suspendida"}</small></span>
+          <span className={cn("icon-tile", tenant.is_demo && "bg-teal-soft text-sidebar")}><SolarIcon name={tenant.is_demo ? "test-tube" : "buildings-2"} /></span>
+          <span><strong className="block">{tenant.company_name}</strong><small className="text-muted">{planName(tenant.plan_tier)} · {tenant.is_active ? "Activa" : tenant.is_demo ? "Desactivada" : "Suspendida"}</small></span>
         </button>
       </li>)}</ul>
     </Card>
     <Card className="grid content-start gap-4">
       <h2>{creating ? "Registrar empresa" : selected?.company_name}</h2>
-      {!creating && !selected ? <p className="empty">Selecciona una empresa.</p> :
+      {!creating && !selected ? <p className="empty">Selecciona una empresa.</p> : !creating && selected?.is_demo ?
+        <DemoCompany plans={pricing.plans} onSave={onSaveDemo} /> :
         <form key={formKey} onSubmit={submit} className="grid gap-4">
           {creating && <label className="field-label">Razón social<input className="field" name="company_name" required maxLength={240} /></label>}
           <div className="grid gap-4 sm:grid-cols-2">
@@ -252,18 +254,37 @@ export function AdminConsole() {
   const [error, setError] = useState("");
   const [webhookPending, setWebhookPending] = useState(false);
   const [webhookTest, setWebhookTest] = useState<{ error: boolean; message: string }>();
+  const [demoError, setDemoError] = useState("");
+  const [demoRetry, setDemoRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
       api<Tenant[]>("/superadmin/tenants", { signal: controller.signal }),
       api<Connector[]>("/superadmin/connectors", { signal: controller.signal }),
       api<AdminPricing>("/superadmin/pricing", { signal: controller.signal }),
-    ]).then(([tenants, connectors, pricing]) => { setData({ tenants, connectors, pricing }); setSelected(tenants[0]?.id ?? ""); })
+    ]).then(([tenants, connectors, pricing]) => {
+      setData({ tenants, connectors, pricing });
+      setSelected(tenants.find((item) => !item.is_demo)?.id ?? tenants[0]?.id ?? "");
+    })
       .catch((issue: Error) => { if (!controller.signal.aborted) setError(issue.message); });
     return () => controller.abort();
   }, []);
-  const tenant = data?.tenants.find((item) => item.id === selected);
-  const connector = data?.connectors.find((item) => item.tenant_id === selected);
+  const needsDemo = !!data && !data.tenants.some((item) => item.is_demo);
+  useEffect(() => {
+    if (!managing || !needsDemo) return;
+    const controller = new AbortController();
+    api<Tenant>("/superadmin/demo", { method: "POST", signal: controller.signal }).then((demo) => {
+      setData((current) => current && { ...current, tenants: [...current.tenants.filter((item) => item.id !== demo.id), demo] });
+      setSelected((current) => current || demo.id);
+    }).catch((issue: Error) => {
+      if (!controller.signal.aborted) setDemoError(issue.message);
+    });
+    return () => controller.abort();
+  }, [demoRetry, managing, needsDemo]);
+  const connectorTenants = data?.tenants.filter((item) => !item.is_demo) ?? [];
+  const tenant = managing ? data?.tenants.find((item) => item.id === selected)
+    : connectorTenants.find((item) => item.id === selected) ?? connectorTenants[0];
+  const connector = data?.connectors.find((item) => item.tenant_id === tenant?.id);
   function saveTenant(value: Tenant) {
     setData((current) => current && ({ ...current, tenants: [...current.tenants.filter((item) => item.id !== value.id), value]
       .sort((first, second) => first.company_name.localeCompare(second.company_name)) }));
@@ -271,6 +292,10 @@ export function AdminConsole() {
   }
   function saveConnector(value: Connector) {
     setData((current) => current && ({ ...current, connectors: [...current.connectors.filter((item) => item.id !== value.id), value] }));
+  }
+  function saveDemo(value: DemoCompanyData) {
+    setData((current) => current && { ...current, tenants: current.tenants.map((item) => item.id === value.id ?
+      { ...item, plan_tier: value.plan_tier, is_active: value.is_active, has_dual_sales_channels: value.has_dual_sales_channels } : item) });
   }
   async function testWebhook() {
     setWebhookPending(true);
@@ -289,9 +314,9 @@ export function AdminConsole() {
     <header className="sticky top-0 z-20 border-b border-line bg-white">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
         <h1>Panel de Soporte y Provisioning</h1>
-        {!managing && !!data?.tenants.length && <label className="flex items-center gap-2 text-xs font-semibold">Empresa
-          <select className="pill max-w-[300px]" value={selected} onChange={(event) => setSelected(event.target.value)}>
-            {data.tenants.map((item) => <option key={item.id} value={item.id}>{item.company_name}</option>)}
+        {!managing && !!connectorTenants.length && <label className="flex items-center gap-2 text-xs font-semibold">Empresa
+          <select className="pill max-w-[300px]" value={tenant?.id ?? ""} onChange={(event) => setSelected(event.target.value)}>
+            {connectorTenants.map((item) => <option key={item.id} value={item.id}>{item.company_name}</option>)}
           </select>
         </label>}
       </div>
@@ -310,8 +335,12 @@ export function AdminConsole() {
         </Button>
       </div>
       {error && <p role="alert" className="notice-error">{error}</p>}
+      {managing && needsDemo && demoError && <div className="flex flex-wrap items-center gap-2">
+        <p className="notice-error" role="alert">No se pudo preparar la empresa demo. {demoError}</p>
+        <Button variant="outline" onClick={() => { setDemoError(""); setDemoRetry((count) => count + 1); }}>Reintentar</Button>
+      </div>}
       {!data && !error && <DashboardSkeleton module="superadmin" embedded />}
-      {data && (managing ? <TenantManager tenants={data.tenants} selected={tenant} pricing={data.pricing} onChange={setSelected} onSave={saveTenant} />
+      {data && (managing ? <TenantManager tenants={data.tenants} selected={tenant} pricing={data.pricing} onChange={setSelected} onSave={saveTenant} onSaveDemo={saveDemo} />
         : tenant ? <ConnectionPanel key={tenant.id} selected={tenant} connector={connector} pricing={data.pricing} onSave={saveConnector} />
           : <p className="empty">Crea una empresa para configurar su conector ERP.</p>)}
     </main>

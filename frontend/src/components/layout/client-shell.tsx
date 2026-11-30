@@ -31,14 +31,18 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
   const lastSync = session.sync?.last_sync_at;
-  const syncLabel = status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
+  const syncLabel = session.tenant?.is_demo ? "Datos de demostración"
+    : status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
     : status === "healthy" ? "Odoo 17 · Sincronizado"
       : status === "error" ? "Error de sincronización"
         : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
   const visibleFilters = !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
-  const warehouses = session.companies.find(({ id }) => String(id) === filters.company)?.warehouses ?? session.warehouses;
+  const company = session.companies.find(({ id }) => String(id) === filters.company);
+  const warehouses = company?.warehouses ?? session.warehouses;
+  const activeFilters = { ...filters, company: company ? filters.company : "",
+    warehouse: warehouses.includes(filters.warehouse) ? filters.warehouse : "", channel: hasDualChannels ? filters.channel : "" as const };
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
   return <div className="min-h-dvh lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
     {drawer && <button className="fixed inset-0 z-30 bg-ink/30 lg:hidden" aria-label="Cerrar navegación" onClick={() => setDrawer(false)} />}
@@ -107,14 +111,14 @@ export function ClientShell({ children }: { children: ReactNode }) {
                 </form>
               </details>
               {session.companies.length > 1 && <label className="pill max-w-[230px]"><SolarIcon name="buildings-2" />
-                <select className="max-w-[185px] bg-transparent" aria-label="Filtrar por razón social" value={filters.company}
+                <select className="max-w-[185px] bg-transparent" aria-label="Filtrar por razón social" value={activeFilters.company}
                   onChange={(event) => setFilters({ ...filters, company: event.target.value, warehouse: "" })}>
                   <option value="">Todas las razones sociales</option>
                   {session.companies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>}
               <label className="pill max-w-[230px]"><SolarIcon name="garage" /><select className="max-w-[185px] bg-transparent" aria-label="Filtrar por almacén"
-                value={filters.warehouse} onChange={(event) => setFilters({ ...filters, warehouse: event.target.value })}>
+                value={activeFilters.warehouse} onChange={(event) => setFilters({ ...filters, warehouse: event.target.value })}>
                 <option value="">Todos los almacenes</option>{warehouses.map((warehouse) => <option key={warehouse}>{warehouse}</option>)}
               </select></label>
               {hasDualChannels && <label className="pill"><SolarIcon name="graph-up" /><select className="bg-transparent" aria-label="Canal de venta"
@@ -132,7 +136,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <FilterContext.Provider value={hasDualChannels ? filters : { ...filters, channel: "" }}>
+      <FilterContext.Provider value={activeFilters}>
         {session.modules.includes(module) || (module === "clientes" && lockedCustomers)
           ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
       </FilterContext.Provider>

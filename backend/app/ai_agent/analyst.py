@@ -6,6 +6,7 @@ import openai
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.ai_agent.tools import execute_safe_readonly_sql, get_schema_context
 from app.core.access import business_today, company_scope, current_user, report_predicates, require_module
@@ -13,6 +14,8 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.sales_channels import SalesChannel
 from app.models import UnifiedInvoice, User
+from app.services.excel_exporter import ExcelColumn, KortexExcelBuilder
+from app.services.excel_reports import CHANNELS
 
 router = APIRouter(prefix="/agent", tags=["agente"])
 
@@ -92,6 +95,57 @@ class ChatRequest(BaseModel):
 
 
 NO_DATA = ChatResponse(markdown="**No hay datos suficientes para respaldar la respuesta.** Prueba con otro período o pregunta.")
+
+
+class AgentExport(BaseModel):
+    answer: ChatResponse
+    start: date | None = None
+    end: date | None = None
+    warehouse: str | None = Field(default=None, max_length=240)
+    channel: SalesChannel | None = None
+    company_id: int | None = Field(default=None, gt=0, le=2147483647)
+
+
+def agent_column(key, label):
+    term = label.casefold()
+    if "%" in term or "porcentaje" in term or "_pct" in term or "_rate" in term:
+        kind = "percent"
+    elif any(token in term for token in ("venta", "sales", "ingreso", "saldo", "monto", "importe", "costo", "usd", "capital", "profit", "revenue")):
+        kind = "money"
+    else:
+        kind = "auto"
+    return ExcelColumn(str(key), label, kind)
+
+
+def build_agent_excel(payload, company, currency):
+    builder = KortexExcelBuilder("Agente Estratega", company, payload.start, payload.end, CHANNELS[payload.channel], currency)
+    answer = payload.answer
+    if table := answer.table_data:
+        columns = [agent_column(i, label) for i, label in enumerate(table.columns)]
+        rows = [{str(i): value for i, value in enumerate(row)} for row in table.rows]
+        builder.add_table(table.title, columns, rows)
+    if chart := answer.chart_data:
+        columns = [ExcelColumn(chart.label, chart.label, "auto"), *(agent_column(key, key) for key in chart.series if key != chart.label)]
+        builder.add_table(chart.title, columns, chart.rows, chart=chart.type if len(columns) > 1 else None)
+    builder.add_table("Análisis", [ExcelColumn("text", "Respuesta")], [{"text": line} for line in answer.markdown.splitlines() if line.strip()])
+    return builder.response()
+
+
+@router.post("/export.xlsx")
+async def export_answer(payload: AgentExport, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    tenant = await require_module("agente", user, db)
+    companies = company_scope(tenant, user, payload.company_id)
+    report_predicates(UnifiedInvoice, user, companies, payload.warehouse)
+    if payload.channel is not None and not tenant.has_dual_sales_channels:
+        raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
+    if payload.start and payload.end and (payload.start > payload.end or payload.end > business_today()):
+        raise HTTPException(422, "El período seleccionado no es válido.")
+    if payload.answer.table_data and any(len(row) != len(payload.answer.table_data.columns) for row in payload.answer.table_data.rows):
+        raise HTTPException(422, "Las filas del análisis no coinciden con sus encabezados.")
+    names = [item["name"] for item in tenant.erp_companies if item["id"] in companies]
+    company = " / ".join(part for part in (tenant.company_name, ", ".join(names), payload.warehouse) if part)
+    await db.commit()
+    return await run_in_threadpool(build_agent_excel, payload, company, tenant.base_currency)
 
 
 @router.post("/chat", response_model=ChatResponse)

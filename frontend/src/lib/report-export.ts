@@ -78,42 +78,8 @@ function download(bytes: Uint8Array<ArrayBuffer>, type: string, filename: string
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function exportReport(root: HTMLElement, format: "excel" | "pdf", title: string, context: string, filename: string) {
+export async function exportPdf(root: HTMLElement, title: string, context: string, filename: string) {
   const sections = await collect(root);
-  if (format === "excel") {
-    const { default: ExcelJS } = await import("exceljs");
-    const workbook = new ExcelJS.Workbook();
-    const summary = workbook.addWorksheet("Reporte");
-    summary.getColumn(1).width = 60;
-    summary.addRow([title]).font = { bold: true, size: 15 };
-    summary.addRow([context]);
-    const plots = sections.some(({ image }) => image) ? workbook.addWorksheet("Gráficas") : null;
-    let chartRow = 1;
-    for (const [index, section] of sections.entries()) {
-      const tab = workbook.addWorksheet(`${index + 1} ${section.title.replace(/[:\\/\[\]?*]/g, "").slice(0, 25)}`);
-      tab.addRow(section.columns).font = { bold: true, color: { argb: "FF0F4C81" } };
-      tab.views = [{ state: "frozen", ySplit: 1 }];
-      for (const row of section.rows) tab.addRow(row);
-      tab.columns.forEach((column, index) => { column.width = Math.max(18, Math.min(46, section.columns[index].length + 8)); });
-      if (section.columns.length === 1) {
-        tab.getColumn(1).width = 95;
-        tab.getColumn(1).alignment = { wrapText: true, vertical: "top" };
-      }
-      if (section.image && plots) {
-        const { png, height, width } = section.image;
-        const scaledWidth = Math.min(width, 720);
-        const scaledHeight = (height * scaledWidth) / width;
-        plots.getCell(chartRow, 1).value = section.title;
-        plots.getCell(chartRow, 1).font = { bold: true };
-        const image = workbook.addImage({ base64: png, extension: "png" });
-        plots.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width: scaledWidth, height: scaledHeight } });
-        chartRow += Math.ceil(scaledHeight / 20) + 3;
-      }
-    }
-    const buffer = await workbook.xlsx.writeBuffer();
-    download(new Uint8Array(buffer), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `${filename}.xlsx`);
-    return;
-  }
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
   const left = 15;

@@ -31,6 +31,7 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
     return () => controller.abort();
   }, [admin, router]);
   const tenantId = session?.tenant?.id;
+  const planTier = session?.tenant?.plan_tier;
   const lastSync = session?.sync?.last_sync_at ?? null;
   useEffect(() => {
     if (!tenantId) return;
@@ -41,7 +42,7 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
       pending = true;
       try {
         const sync = await api<Session["sync"]>("/auth/sync", { signal: controller.signal });
-        if ((sync?.last_sync_at ?? null) !== lastSync) {
+        if ((sync?.last_sync_at ?? null) !== lastSync || (sync?.plan_tier && sync.plan_tier !== planTier)) {
           const profile = await api<Session>("/auth/me", { signal: controller.signal });
           if (!controller.signal.aborted) {
             if (profile.must_change_password || (profile.role === "superadmin") !== admin) router.replace(landing(profile));
@@ -66,7 +67,7 @@ export function SessionGuard({ children, admin = false }: { children: ReactNode;
       document.removeEventListener("visibilitychange", refreshSync);
       controller.abort();
     };
-  }, [admin, lastSync, router, tenantId]);
+  }, [admin, lastSync, planTier, router, tenantId]);
   if (error) return <main className="workspace space-y-4"><p role="alert" className="notice-error">{error}</p><Button onClick={() => router.replace("/login")}>Volver al acceso</Button></main>;
   if (!session) return <main className="grid min-h-dvh place-items-center p-4"><KortexSpinner label="Validando sesión..." /></main>;
   return <Context.Provider value={session}>{children}</Context.Provider>;

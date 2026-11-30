@@ -23,6 +23,8 @@ def sync_lock_key(tenant_id: UUID):
 
 
 async def tenant_sync_status(db: AsyncSession, tenant: Tenant):
+    if tenant.is_demo:
+        return {"status": "healthy", "last_sync_at": tenant.demo_data_updated_at, "plan_tier": tenant.plan_tier}
     row = (await db.execute(select(
         ERPConnection.sync_status, ERPConnection.last_sync_at,
         func.pg_try_advisory_xact_lock_shared(sync_lock_key(tenant.id)).label("idle"),

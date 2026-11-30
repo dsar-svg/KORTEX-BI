@@ -18,8 +18,9 @@ from app.core.plans import ERP_SETUP_TIERS, PLANS, plan_catalog
 from app.core.sales_channels import normalize_source
 from app.core.security import encrypt_erp_key, passwords
 from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant, UnifiedInvoice, User
-from app.models.accounts import PasswordReset
-from app.schemas.accounts import ConnectorConfig, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
+from app.models.accounts import DEMO_TENANT_ID, PasswordReset
+from app.schemas.accounts import ConnectorConfig, DemoTenantUpdate, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
+from app.services.demo_service import DEMO_COMPANIES, demo_scope, provision_demo, publish_demo_data, validate_demo_scope
 from app.services.sync_service import connector_adapter, persist_snapshots, sync_lock_key, sync_time
 from app.services.notification_service import queue_sync_alerts
 
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 def tenant_data(tenant: Tenant):
     return {key: getattr(tenant, key) for key in (
-        "id", "company_name", "plan_tier", "base_currency", "is_active", *SalesChannelConfig.model_fields,
+        "id", "company_name", "plan_tier", "base_currency", "is_active", "is_demo", *SalesChannelConfig.model_fields,
     )}
 
 
@@ -47,6 +48,63 @@ def pricing():
 @router.get("/tenants")
 async def tenants(db: AsyncSession = Depends(get_db)):
     return [tenant_data(row) for row in await db.scalars(select(Tenant).order_by(Tenant.company_name))]
+
+
+def demo_data(tenant: Tenant, scope: dict[int, list[str]]):
+    return {**tenant_data(tenant), "scope": scope, "data_updated_at": tenant.demo_data_updated_at,
+            "companies": [{"id": company, "name": name, "warehouses": warehouses}
+                          for company, (name, warehouses) in DEMO_COMPANIES.items()]}
+
+
+@router.post("/demo")
+async def prepare_demo(db: AsyncSession = Depends(get_db)):
+    tenant = await provision_demo(db)
+    scope = await demo_scope(db)
+    await db.commit()
+    return demo_data(tenant, scope)
+
+
+async def get_demo(db: AsyncSession, lock: bool = False):
+    tenant = await db.get(Tenant, DEMO_TENANT_ID, with_for_update=lock)
+    if tenant is None:
+        raise HTTPException(404, "La empresa demo todavía no está preparada.")
+    return tenant
+
+
+@router.get("/demo")
+async def demo_details(db: AsyncSession = Depends(get_db)):
+    tenant = await get_demo(db)
+    return demo_data(tenant, await demo_scope(db))
+
+
+@router.patch("/demo")
+async def update_demo(payload: DemoTenantUpdate, db: AsyncSession = Depends(get_db)):
+    validate_demo_scope(payload.scope, payload.plan_tier)
+    tenant = await get_demo(db, lock=True)
+    limit = PLANS[payload.plan_tier].user_limit
+    if limit is not None and await db.scalar(select(func.count()).select_from(User).where(User.tenant_id == tenant.id)) > limit:
+        raise HTTPException(409, "La empresa demo excede el límite de usuarios del plan seleccionado.")
+    scope = {company: sorted(warehouses) for company, warehouses in payload.scope.items()}
+    regenerate = scope != await demo_scope(db) or tenant.has_dual_sales_channels != payload.has_dual_sales_channels
+    if tenant.is_active and not payload.is_active:
+        await db.execute(update(User).where(User.tenant_id == tenant.id).values(
+            credential_version=User.credential_version + 1))
+    tenant.plan_tier = payload.plan_tier
+    tenant.is_active = payload.is_active
+    tenant.has_dual_sales_channels = payload.has_dual_sales_channels
+    if regenerate:
+        await publish_demo_data(db, tenant, scope)
+    await db.commit()
+    return demo_data(tenant, scope)
+
+
+@router.post("/demo/refresh")
+async def refresh_demo(db: AsyncSession = Depends(get_db)):
+    tenant = await get_demo(db, lock=True)
+    scope = await demo_scope(db)
+    await publish_demo_data(db, tenant, scope)
+    await db.commit()
+    return demo_data(tenant, scope)
 
 
 @router.post("/tenants", status_code=201)
@@ -69,6 +127,8 @@ async def update_tenant(tenant_id: UUID, payload: TenantUpdate, db: AsyncSession
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
     if tenant is None:
         raise HTTPException(404, "Empresa no encontrada.")
+    if tenant.is_demo:
+        raise HTTPException(409, "Edita la empresa en su panel de demostración.")
     limit = PLANS[payload.plan_tier].user_limit
     if len(tenant.erp_companies) > PLANS[payload.plan_tier].legal_entity_limit:
         raise HTTPException(409, "Reduce las razones sociales del conector antes de cambiar el plan.")
@@ -216,6 +276,8 @@ async def configure(tenant_id: UUID, payload: ConnectorConfig, db: AsyncSession 
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
     if tenant is None:
         raise HTTPException(404, "Empresa no encontrada.")
+    if tenant.is_demo:
+        raise HTTPException(409, "La empresa demo usa datos ficticios y no admite conexiones ERP.")
     if payload.url.username is not None or payload.url.query is not None or payload.url.fragment is not None:
         raise HTTPException(422, "La URL debe contener solo el servidor y su ruta base.")
     connection = await connection_for(db, tenant_id, lock=True)

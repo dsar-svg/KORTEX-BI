@@ -64,6 +64,13 @@ class TenantUpdate(SalesChannelConfig):
     is_active: bool
 
 
+class DemoTenantUpdate(BaseModel):
+    plan_tier: PlanTier
+    is_active: bool
+    has_dual_sales_channels: bool
+    scope: dict[int, Annotated[list[Name], Field(min_length=1, max_length=2)]] = Field(min_length=1, max_length=5)
+
+
 class ConnectorConfig(BaseModel):
     erp_type: ERPType = ERPType.ODOO_17
     url: AnyHttpUrl

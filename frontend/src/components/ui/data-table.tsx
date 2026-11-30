@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
-import type { Cell, DataRow } from "@/lib/api";
-import { cn, exportExcel, localDate, money, number } from "@/lib/utils";
+import type { DataRow } from "@/lib/api";
+import { downloadExcel } from "@/lib/excel-download";
+import { cn, localDate, money, number } from "@/lib/utils";
 
 export type Column = { key: string; label: string; display?: "money" | "number" | "date" | "sku" | "overdue" | "percent" };
 const numeric = new Set<Column["display"]>(["money", "number", "overdue", "percent"]);
@@ -34,14 +35,14 @@ export function DataTable({ columns, rows, currency = "USD", initialRows }: {
   </>;
 }
 
-export function ExcelButton({ filename, columns, rows }: { filename: string; columns: string[]; rows: Cell[][] }) {
+export function ExcelButton({ path }: { path: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function download() {
     setBusy(true);
     setError("");
-    try { await exportExcel(filename, columns, rows); }
-    catch { setError("No se pudo generar el archivo."); }
+    try { await downloadExcel(path); }
+    catch (issue) { setError(issue instanceof Error ? issue.message : "No se pudo descargar el archivo."); }
     finally { setBusy(false); }
   }
   return <div className="flex flex-wrap items-center gap-2">

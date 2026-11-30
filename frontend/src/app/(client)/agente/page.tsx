@@ -24,6 +24,7 @@ const ideas = ["¿Qué productos dejan más margen?", "¿Qué clientes tienen sa
 
 function Response({ answer }: { answer: Answer }) {
   const report = useRef<HTMLDivElement>(null);
+  const filters = useFilters();
   const table = answer.table_data;
   const chart = answer.chart_data;
   const keys = table?.columns.map((label, index) => ({ key: String(index), label }));
@@ -42,7 +43,9 @@ function Response({ answer }: { answer: Answer }) {
       </div>}
     </div>
     <div className="border-t border-line pt-3">
-      <ReportExport source={report} filename="kortex-estratega" title="Agente Estratega" context="" />
+      <ReportExport source={report} filename="kortex-estratega" title="Agente Estratega" context="" excelPath="/agent/export.xlsx"
+        excelPayload={{ answer, start: filters.start, end: filters.end, warehouse: filters.warehouse || undefined,
+          channel: filters.channel || undefined, company_id: filters.company ? Number(filters.company) : undefined }} />
     </div>
   </Card>;
 }
