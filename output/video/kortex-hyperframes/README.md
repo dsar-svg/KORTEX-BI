@@ -13,5 +13,5 @@ El video de la landing se publica desde `frontend/public/videos` junto con la po
 
 - «Resonance» de Scott Buckley, versión alternativa. Extracto recortado y mezclado para la presentación. [Pista original](https://www.scottbuckley.com.au/library/resonance/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Efectos de interacción y transición del [catálogo incluido en Hyperframes](https://github.com/heygen-com/hyperframes/tree/main/skills/media-use/audio/assets/sfx), procedentes de Pixabay e integrados en la mezcla. [Licencia de Pixabay](https://pixabay.com/service/license-summary/)
-- Locución en español generada localmente con Kokoro, voz Dora. El plano de oficina se generó con Higgsfield. El panel y la respuesta del agente se capturaron en la demo de KÓRTEX.
+- Locución en español generada localmente con Kokoro, voz masculina Alex. El plano de oficina se generó con Higgsfield. El panel y la respuesta del agente se capturaron en la demo de KÓRTEX.
 - Inter se distribuye con su [licencia OFL](assets/OFL-Inter.txt). GSAP se incluye con el aviso de licencia de su distribución.
