@@ -10,8 +10,8 @@ import { api, landing, type Session } from "@/lib/api";
 import styles from "./login.module.css";
 
 const demos = [
-  { label: "Dirección · Ferretería", email: "dueno@ferreteria.kortex.com", password: "Demo1234!", color: "bg-primary" },
-  { label: "Dirección · TechCore", email: "dueno@techcore.kortex.com", password: "Demo1234!", color: "bg-teal" },
+  { label: "Dirección · Empresa A", email: "dueno@ferreteria.kortex.com", password: "Demo1234!", color: "bg-primary" },
+  { label: "Dirección · Empresa B", email: "dueno@techcore.kortex.com", password: "Demo1234!", color: "bg-teal" },
   { label: "Ejecutivo comercial", email: "ventas@ferreteria.kortex.com", password: "Demo1234!", color: "bg-amber" },
   { label: "Soporte KÓRTEX", email: "admin@kortex.com", password: "Admin1234!" },
 ];

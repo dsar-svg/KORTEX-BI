@@ -67,7 +67,7 @@ async function collect(root: HTMLElement): Promise<Section[]> {
   ];
 }
 
-function download(bytes: Uint8Array<ArrayBuffer>, type: string, filename: string) {
+export function downloadReport(bytes: Uint8Array<ArrayBuffer>, type: string, filename: string) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const link = document.createElement("a");
   link.href = url;
@@ -126,5 +126,5 @@ export async function exportPdf(root: HTMLElement, title: string, context: strin
     }
     y += 6;
   }
-  download(new Uint8Array(pdf.output("arraybuffer")), "application/pdf", `${filename}.pdf`);
+  downloadReport(new Uint8Array(pdf.output("arraybuffer")), "application/pdf", `${filename}.pdf`);
 }

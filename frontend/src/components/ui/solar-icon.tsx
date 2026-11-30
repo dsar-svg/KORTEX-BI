@@ -32,6 +32,7 @@ import headphonesRound from "@iconify-icons/solar/headphones-round-bold-duotone"
 import letter from "@iconify-icons/solar/letter-bold-duotone";
 import lockKeyhole from "@iconify-icons/solar/lock-keyhole-bold-duotone";
 import logout2 from "@iconify-icons/solar/logout-2-bold-duotone";
+import play from "@iconify-icons/solar/play-bold-duotone";
 import refresh from "@iconify-icons/solar/refresh-bold-duotone";
 import shieldCheck from "@iconify-icons/solar/shield-check-bold-duotone";
 import stars from "@iconify-icons/solar/stars-bold-duotone";
@@ -75,6 +76,7 @@ const icons = {
   "letter": letter,
   "lock-keyhole": lockKeyhole,
   "logout-2": logout2,
+  "play": play,
   "magnifer": magnifer,
   "refresh": refresh,
   "shield-check": shieldCheck,

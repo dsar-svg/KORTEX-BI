@@ -6,6 +6,9 @@ const clientPages = new Set(Object.values(routes));
 export function proxy(request: NextRequest) {
   const root = `/${request.nextUrl.pathname.split("/")[1]}`;
   const surface = process.env.KORTEX_SURFACE;
+  if (surface === "admin" && request.nextUrl.pathname === "/") {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
   const unavailable = (surface === "client" && root === "/superadmin") ||
     (surface === "admin" && clientPages.has(root));
   return unavailable ? new NextResponse(null, { status: 404 }) : NextResponse.next();
