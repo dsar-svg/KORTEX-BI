@@ -28,7 +28,7 @@ class Analytics:
         excluded_ids = tenant.sales_exclusion_ids
         exclusions = [
             or_(column.is_(None), column.not_in(excluded_ids))
-            for column in (Invoice.erp_partner_id, Invoice.erp_commercial_partner_id)
+            for column in (Invoice.erp_partner_id, Invoice.erp_commercial_partner_id, Invoice.erp_salesperson_partner_id)
         ] if excluded_ids else []
         self.base_scope = [*accessible, *exclusions]
         channel_filter = [Invoice.sales_channel == channel] if channel is not None else []

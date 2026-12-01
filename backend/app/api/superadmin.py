@@ -234,6 +234,8 @@ async def validate_erp_scope(tenant, connection, payload):
     if any(item["currency"] != tenant.base_currency for item in selected):
         raise HTTPException(422, "Las razones sociales seleccionadas deben compartir la moneda base configurada en KÓRTEX.")
     group = {item["partner_id"] for item in companies if item["partner_id"]} if payload.exclude_intercompany else set()
+    if group:
+        group = set(await odoo_request(connection, tenant, "group_partner_ids", sorted(group)))
     employees = sorted(set(payload.employee_partner_ids))
     if employees:
         available = await odoo_request(connection, tenant, "find_partners", "", employees)

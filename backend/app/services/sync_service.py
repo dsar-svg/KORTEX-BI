@@ -99,6 +99,7 @@ async def persist_snapshot(db: AsyncSession, tenant: Tenant, snapshot: Snapshot,
     invoice_ids = await upsert(db, UnifiedInvoice, [
         dict(id=uuid4(), tenant_id=tenant_id, erp_company_id=company_id, external_id=prefix + item.external_id, invoice_number=item.invoice_number,
              erp_partner_id=item.erp_partner_id, erp_commercial_partner_id=item.erp_commercial_partner_id,
+             erp_salesperson_partner_id=item.erp_salesperson_partner_id,
              customer_name=item.customer_name, salesperson_name=item.salesperson_name,
              warehouse_name=item.warehouse_name, invoice_date=item.invoice_date, due_date=item.due_date,
              sales_channel=item.sales_channel if tenant.has_dual_sales_channels else None,

@@ -53,6 +53,7 @@ class UnifiedInvoice(Identity, TenantScoped, Base):
     erp_company_id: Mapped[int] = mapped_column(server_default="0")
     erp_partner_id: Mapped[int | None]
     erp_commercial_partner_id: Mapped[int | None]
+    erp_salesperson_partner_id: Mapped[int | None]
     invoice_number: Mapped[str] = mapped_column(sa.String(128))
     customer_name: Mapped[str] = mapped_column(sa.String(320))
     salesperson_name: Mapped[str | None] = mapped_column(sa.String(240))

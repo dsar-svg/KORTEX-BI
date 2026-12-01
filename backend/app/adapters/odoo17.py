@@ -107,6 +107,15 @@ class Odoo17Adapter(ERPAdapter):
                               context={**self.context, "active_test": False})
         return [{"id": row["id"], "name": row["display_name"]} for row in rows]
 
+    def group_partner_ids(self, partner_ids):
+        # Las ventas entre compañías suelen usar contactos duplicados de la empresa; se agrupan por RIF.
+        self.test_connection()
+        with self._proxy("object") as models:
+            vats = {row["vat"].strip() for row in self._call(
+                models, "res.partner", "read", [list(partner_ids)], fields=["vat"]) if row["vat"] and row["vat"].strip()}
+            matches = self._call(models, "res.partner", "search", [[("vat", "in", sorted(vats))]]) if vats else []
+        return sorted(set(partner_ids).union(matches))
+
     def preview_sales(self, company_ids, employee_ids, group_ids):
         excluded = excluded_contact_ids(employee_ids, group_ids)
         if not excluded:
@@ -118,7 +127,8 @@ class Odoo17Adapter(ERPAdapter):
                 self.context["allowed_company_ids"] = [company]
                 for invoice in self._rows(models, "account.move", [
                     ("company_id", "=", company), ("move_type", "=", "out_invoice"), ("state", "=", "posted"),
-                    "|", ("partner_id", "in", excluded), ("commercial_partner_id", "in", excluded),
+                    "|", "|", ("partner_id", "in", excluded), ("commercial_partner_id", "in", excluded),
+                    ("invoice_user_id.partner_id", "in", excluded),
                 ], ["amount_untaxed_signed"]):
                     total += number(invoice["amount_untaxed_signed"])
                     count += 1
@@ -222,6 +232,7 @@ class Odoo17Adapter(ERPAdapter):
         available = self._call(models, "account.move.line", "fields_get", [], attributes=["type"])
         optional = [field for field in ("sale_line_ids", "purchase_price", "margin") if field in available]
         moves = self._rows(models, "account.move", domain, fields)
+        user_partners = {}
         while batch := list(islice(moves, 200)):
             pos_sources = defaultdict(list)
             if can_read_pos:
@@ -229,6 +240,10 @@ class Odoo17Adapter(ERPAdapter):
                     ("account_move", "in", [move["id"] for move in batch]),
                 ], ["account_move", pos_field]):
                     pos_sources[relation_id(order["account_move"])].append(relation_name(order[pos_field]))
+            missing = {relation_id(move["invoice_user_id"]) for move in batch} - user_partners.keys() - {None}
+            if missing:
+                user_partners.update({row["id"]: relation_id(row["partner_id"]) for row in self._call(
+                    models, "res.users", "read", [sorted(missing)], fields=["partner_id"])})
             lines_by_move = defaultdict(list)
             sale_ids = set()
             for line in self._rows(models, "account.move.line",
@@ -280,6 +295,7 @@ class Odoo17Adapter(ERPAdapter):
                     day, date.fromisoformat(move["invoice_date_due"]) if move["invoice_date_due"] else day,
                     number(move["amount_total_signed"]), number(move["amount_residual_signed"]), lines, channel,
                     relation_id(move["partner_id"]), relation_id(move.get("commercial_partner_id") or move["partner_id"]),
+                    user_partners.get(relation_id(move["invoice_user_id"])),
                 ))
         return invoices
 

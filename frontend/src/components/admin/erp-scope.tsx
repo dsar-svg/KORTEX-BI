@@ -94,7 +94,7 @@ export function ErpScope({ base, currency, refresh, onSaved }: {
       </fieldset>
       <section className="grid gap-3 rounded-xl border border-line p-4">
         <h3 className="text-sm font-semibold">Ventas a excluir</h3>
-        <p className="text-xs text-muted">Las exclusiones se aplican a ventas, márgenes y compras de clientes. Los saldos contables y las existencias siguen reflejando las operaciones de Odoo.</p>
+        <p className="text-xs text-muted">Se excluyen las facturas cuyo cliente o vendedor sea un contacto seleccionado, y las ventas a empresas del grupo (incluidos contactos con el mismo RIF). Afectan ventas, márgenes y compras de clientes. Los saldos contables y las existencias siguen reflejando las operaciones de Odoo.</p>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={excludeGroup} disabled={!!pending}
           onChange={(event) => { setExcludeGroup(event.target.checked); setPreview(undefined); }} /> Entre empresas del grupo</label>
         <form onSubmit={search} className="flex flex-wrap items-end gap-2">

@@ -41,6 +41,7 @@ class Invoice:
     sales_channel: SalesChannel | None = None
     erp_partner_id: int | None = None
     erp_commercial_partner_id: int | None = None
+    erp_salesperson_partner_id: int | None = None
 
 
 @dataclass(frozen=True)
