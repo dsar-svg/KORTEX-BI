@@ -3,6 +3,7 @@ import type { SolarIconName } from "@/components/ui/solar-icon";
 export const whatsappBusiness = "584127566587";
 
 export const navigation = [
+  { href: "#ventas-financiadas", label: "Ventas financiadas" },
   { href: "#como-funciona", label: "Cómo Funciona" },
   { href: "#modulos", label: "Módulos" },
   { href: "#agente-ia", label: "Agente IA" },
@@ -17,7 +18,7 @@ export const comparisons = [
 ];
 
 export const modules: { id: string; icon: SolarIconName; name: string; text: string }[] = [
-  { id: "pulso", icon: "chart-square", name: "Pulso Ejecutivo & Flujo de Caja", text: "Consulta ventas netas, margen bruto, cartera vencida y liquidez desde una sola vista." },
+  { id: "pulso", icon: "chart-square", name: "Pulso Ejecutivo y Finanzas", text: "Consulta ventas, margen y cartera. Desde Brújula, sigue los cobros, pagos a proveedores y la proyección de caja; con Estratega, simula atrasos por razón social." },
   { id: "canales", icon: "graph-up", name: "Segmentación Dual Mayor vs. Detal", text: "Compara ventas y márgenes entre el canal mayorista y el mostrador." },
   { id: "inventario", icon: "box", name: "Radar de Inventario y Rotación", text: "Detecta capital inmovilizado por más de 60 días y recibe sugerencias de compra." },
   { id: "clientes", icon: "users-group-rounded", name: "Inteligencia de Clientes", text: "Ubica a tus clientes clave con el Pareto 80/20 y detecta a los recurrentes en riesgo de abandono." },
@@ -36,17 +37,26 @@ export const plans: {
   {
     name: "Pulso", monthly: 69, annual: 690, icon: "chart-square",
     description: "Para pymes y equipos que quieren revisar ventas y cobranza desde una sola sede.",
-    features: ["1 razón social", "Sincronización cada 24 h", "Pulso Ejecutivo", "Ventas Top 10", "Cartera Vencida", "Hasta 3 usuarios"],
+    features: ["1 razón social y 1 almacén", "Sincronización cada 24 h", "Pulso Ejecutivo y Ventas Top 10", "Cartera vencida (+30 días)", "Días promedio hasta liquidar una factura", "Hasta 3 usuarios"],
   },
   {
     name: "Brújula", monthly: 139, annual: 1390, icon: "graph-up", featured: true,
-    description: "Para pymes en crecimiento que necesitan comparar canales y controlar su inventario.",
-    features: ["Hasta 2 razones sociales", "Sincronización cada 4 h", "Canal Mayor vs. Detal", "Inventario y Rotación", "Inteligencia de Clientes", "Resúmenes semanales por correo", "Hasta 10 usuarios"],
+    description: "Para equipos que necesitan controlar inventario, cobranza y pagos a proveedores.",
+    features: [
+      "Todo Pulso, hasta 2 razones sociales y múltiples almacenes", "Sincronización cada 4 h",
+      "Inventario y Rotación · Inteligencia de Clientes", "Proyección de caja a 30 días con datos del ERP",
+      "Capital de trabajo: días entre abonos, cobro ponderado por monto y días de pago a proveedores",
+      "Resumen semanal y alertas operativas", "Hasta 10 usuarios con roles granulares",
+    ],
   },
   {
     name: "Estratega", monthly: 249, annual: 2490, icon: "stars",
-    description: "Para equipos que quieren consultar sus datos con IA y recibir alertas oportunas.",
-    features: ["Hasta 5 razones sociales", "Sincronización cada 30 min", "Agente Estratega (IA ilimitada)", "Alertas en tiempo real", "Usuarios ilimitados", "Soporte VIP"],
+    description: "Para grupos que quieren anticipar faltantes de caja y consultar sus datos con IA.",
+    features: [
+      "Todo Brújula, hasta 5 razones sociales y múltiples almacenes", "Sincronización cada 30 min",
+      "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
+      "Agente Estratega (IA ilimitada)", "Resumen diario con IA y alertas por anomalías", "Usuarios ilimitados y soporte VIP",
+    ],
   },
 ];
 

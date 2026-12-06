@@ -8,6 +8,7 @@ import { useLogout } from "@/components/layout/session";
 import { ErpSetupQuote } from "@/components/admin/erp-setup-quote";
 import { ErpScope } from "@/components/admin/erp-scope";
 import { DemoCompany, type DemoCompanyData } from "@/components/admin/demo-company";
+import { PlanFeatures } from "@/components/admin/plan-features";
 import { TenantUsers } from "@/components/admin/tenant-users";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -127,6 +128,7 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
             {creating ? <label className="field-label">Moneda base<input className="field" name="base_currency" defaultValue="USD" pattern="[A-Za-z]{3}" required /></label> :
               <label className="field-label">Estado<select className="field" name="is_active" defaultValue={selected?.is_active ? "active" : "suspended"}><option value="active">Activa</option><option value="suspended">Suspendida</option></select></label>}
           </div>
+          <PlanFeatures plan={pricing.plans.find((item) => item.id === plan)} />
           <SalesChannelFields tenant={creating ? undefined : selected} />
           {creating && <ErpSetupQuote plan={plan} tiers={pricing.setup_tiers} />}
           {creating && <fieldset className="grid gap-3 rounded-xl border border-line p-4">

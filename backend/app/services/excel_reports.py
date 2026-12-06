@@ -28,8 +28,8 @@ METRICS = {
     "overdue": ("Cartera vencida (+30d)", "money"), "immobilized": ("Capital inmovilizado (>60d)", "money"),
     "average_ticket": ("Ticket promedio", "money"), "profit": ("Utilidad bruta", "money"),
     "available_liquidity": ("Liquidez disponible", "money"), "receivable": ("Total por cobrar", "money"),
-    "average_collection_days": ("Días promedio de cobro", "decimal"), "stock_turnover": ("Rotación anualizada", "decimal"),
-    "inventory_days": ("Días de inventario", "decimal"), "stockouts": ("SKUs en quiebre", "integer"),
+    "average_collection_days": ("Días hasta liquidar factura", "decimal"), "stock_turnover": ("Rotación anualizada", "decimal"),
+    "inventory_days": ("Cobertura estimada de inventario", "decimal"), "stockouts": ("SKUs en quiebre", "integer"),
     "active_customers": ("Clientes activos", "integer"), "average_per_customer": ("Ticket medio por cliente", "money"),
     "top10_concentration_pct": ("Concentración Top 10", "percent"), "churn_risk_count": ("Clientes en riesgo", "integer"),
 }
@@ -91,7 +91,7 @@ def export_analytics(module, service, data, section="all"):
                 add("Mayor y Detal", "channels", (Column("channel", "Canal"), SALES, Column("invoices", "Facturas", "integer", "SUM")))
     elif module == "finanzas":
         add("Antigüedad de cartera", "aging", (PERIOD, Column("amount", "Saldo", "money", "SUM")), "bar")
-        add("Flujo de caja", "cashflow", (PERIOD, Column("amount", "Entradas", "money", "SUM"), Column("outflow", "Salidas", "money", "SUM")), "line")
+        add("Vencimientos a 30 días", "cashflow", (PERIOD, Column("amount", "Entradas", "money", "SUM"), Column("outflow", "Salidas", "money", "SUM")), "line")
         add("Cartera por cliente", "overdue_customers", OVERDUE)
         add("Cartera por factura", "overdue_invoices", INVOICES)
     elif module == "inventario":

@@ -6,9 +6,9 @@ import { Card } from "@/components/ui/card";
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { cn } from "@/lib/utils";
 
-export function Metric({ label, value, detail, icon, tone = "blue", change, breakdown }: {
+export function Metric({ label, value, detail, icon, tone = "blue", change, breakdown, action }: {
   label: string; value: string; detail: string; icon: SolarIconName;
-  tone?: "blue" | "teal" | "amber" | "red" | "dark"; change?: number | null; breakdown?: ReactNode;
+  tone?: "blue" | "teal" | "amber" | "red" | "dark"; change?: number | null; breakdown?: ReactNode; action?: { label: string; run: () => void };
 }) {
   const dark = tone === "dark";
   const dialog = useRef<HTMLDialogElement>(null);
@@ -16,7 +16,7 @@ export function Metric({ label, value, detail, icon, tone = "blue", change, brea
   const [open, setOpen] = useState(false);
   return <><Card data-report-metric={JSON.stringify([label, value])} className={cn(
     "relative flex min-h-[145px] flex-col justify-between gap-3 p-4.5",
-    breakdown && "transition-shadow hover:ring-2 hover:ring-primary/30 focus-within:ring-2 focus-within:ring-primary/40",
+    (action || breakdown) && "transition-shadow hover:ring-2 hover:ring-primary/30 focus-within:ring-2 focus-within:ring-primary/40",
     dark && "border-primary bg-linear-to-br from-ink to-primary text-white",
   )}>
     <div className="flex items-center justify-between gap-2">
@@ -33,7 +33,8 @@ export function Metric({ label, value, detail, icon, tone = "blue", change, brea
       <div className="mt-0.5 text-[25px] leading-8 font-bold tracking-tight">{value}</div>
       <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
         <span className={cn("text-xs", dark ? "text-blue-100" : "text-muted")}>{detail}</span>
-        {breakdown && <span className={cn("text-xs font-semibold", dark ? "text-white" : "text-primary")}>Ver detalle</span>}
+        {action ? <button type="button" onClick={action.run} className="font-semibold text-xs text-primary after:absolute after:inset-0 after:rounded-2xl">{action.label}</button>
+          : breakdown && <span className={cn("text-xs font-semibold", dark ? "text-white" : "text-primary")}>Ver detalle</span>}
       </div>
     </div>
     {breakdown && <button type="button" aria-label={`Ver detalle de ${label}`} aria-haspopup="dialog"

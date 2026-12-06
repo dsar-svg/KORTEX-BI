@@ -25,7 +25,8 @@ PLANS = {
     PlanTier.PULSO: Plan(
         id=PlanTier.PULSO, name="Pulso", monthly_usd=69, annual_usd=690,
         sync_minutes=1440, user_limit=3, warehouse_limit=1, legal_entity_limit=1,
-        features=("Pulso Ejecutivo", "Ventas Top 10", "Cartera Vencida (+30d)"), modules=PULSO_MODULES,
+        features=("Pulso Ejecutivo", "Ventas Top 10", "Cartera vencida (+30 días)",
+                  "Días promedio hasta liquidar una factura"), modules=PULSO_MODULES,
     ),
     PlanTier.BRUJULA: Plan(
         id=PlanTier.BRUJULA, name="Brújula", monthly_usd=139, annual_usd=1390,
@@ -33,15 +34,20 @@ PLANS = {
         features=(
             "Todo lo incluido en Pulso",
             "Inventario y Rotación (capital inmovilizado >60d y sugerencias de reposición)",
-            "Flujo de caja a 30 días",
+            "Proyección de caja a 30 días con datos del ERP",
+            "Capital de trabajo: días entre abonos, cobro ponderado por monto y días de pago a proveedores",
             "Inteligencia comercial de clientes",
+            "Resumen semanal por correo y alertas operativas",
             "Roles granulares (owner_admin, area_manager y sales_rep)",
         ), modules=BRUJULA_MODULES, badge="Más Popular",
     ),
     PlanTier.ESTRATEGA: Plan(
         id=PlanTier.ESTRATEGA, name="Estratega", monthly_usd=249, annual_usd=2490,
         sync_minutes=30, user_limit=None, warehouse_limit=None, legal_entity_limit=5,
-        features=("Todo lo incluido en Brújula", "Agente Estratega (IA conversacional ilimitada)", "Soporte VIP"),
+        features=("Todo lo incluido en Brújula",
+                  "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
+                  "Agente Estratega (IA conversacional ilimitada)",
+                  "Resumen diario con IA y alertas por anomalías", "Soporte VIP"),
         modules=BRUJULA_MODULES | {"agente"},
     ),
 }

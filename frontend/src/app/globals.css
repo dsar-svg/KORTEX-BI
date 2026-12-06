@@ -31,6 +31,7 @@
 @layer components {
   .card { @apply min-w-0 rounded-2xl border border-line bg-white p-5; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
   .workspace { @apply mx-auto w-full max-w-[1440px] px-4 py-5 sm:p-6; }
+  .workspace :where([data-report-panel][id], [data-scroll-target]) { scroll-margin-top: calc(var(--portal-header-height, 80px) + 12px); }
   .field { @apply min-h-10 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink; }
   .field-label { @apply grid gap-1.5 text-[13px] font-semibold; }
   .pill { @apply inline-flex items-center gap-2 rounded-full border border-line bg-canvas px-3 py-1.5 text-xs font-medium whitespace-nowrap; }

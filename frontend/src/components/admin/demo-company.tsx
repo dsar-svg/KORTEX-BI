@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { SolarIcon } from "@/components/ui/solar-icon";
+import { PlanFeatures } from "@/components/admin/plan-features";
 import { api, type Plan } from "@/lib/api";
 import { priceUSD, type CommercialPlan } from "@/lib/pricing";
 
@@ -106,6 +107,7 @@ export function DemoCompany({ plans, onSave }: { plans: CommercialPlan[]; onSave
           </select>
         </label>
       </div>
+      <PlanFeatures plan={plan} />
       <p className="text-xs text-muted">Genera la clave temporal en Usuarios de la empresa. Al desactivar la demo se cierran sus sesiones.</p>
       <fieldset className="grid gap-3 rounded-xl border border-line p-4">
         <legend className="px-2 text-sm font-semibold">Razones sociales y almacenes</legend>

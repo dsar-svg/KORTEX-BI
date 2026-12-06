@@ -13,8 +13,8 @@ from app.core.access import business_today
 from app.core.sales_channels import SalesChannel, SalesChannelRule, normalize_source
 from app.core.security import decrypt_erp_key
 from app.models import (
-    ERPConnection, ERPType, FinancePayable, FinancePosition, InvoiceSettlement, InvoiceStatus, Tenant,
-    UnifiedInvoice, UnifiedInvoiceLine, UnifiedProduct, WarehouseStock,
+    ERPConnection, ERPType, FinancePayable, FinancePosition, InvoiceReceipt, InvoiceSettlement, InvoiceStatus, Tenant,
+    UnifiedInvoice, UnifiedInvoiceLine, UnifiedProduct, VendorSettlement, WarehouseStock,
 )
 
 
@@ -79,7 +79,7 @@ async def persist_snapshots(db: AsyncSession, tenant: Tenant, snapshots: list[tu
     if any(snapshot.currency != tenant.base_currency for _, snapshot in snapshots):
         raise ValueError("La moneda base de Odoo no coincide con la moneda de la empresa.")
     company_ids = [company_id for company_id, _ in snapshots]
-    for model in (UnifiedInvoice, UnifiedProduct, FinancePosition, FinancePayable):
+    for model in (UnifiedInvoice, UnifiedProduct, FinancePosition, FinancePayable, VendorSettlement):
         await db.execute(delete(model).where(model.tenant_id == tenant.id, model.erp_company_id.not_in(company_ids)))
     for company_id, snapshot in snapshots:
         await persist_snapshot(db, tenant, snapshot, company_id)
@@ -135,9 +135,11 @@ async def persist_snapshot(db: AsyncSession, tenant: Tenant, snapshot: Snapshot,
     await db.execute(update(UnifiedProduct).where(
         UnifiedProduct.tenant_id == tenant_id, UnifiedProduct.id == last_sale.c.product_id,
     ).values(last_sale_date=last_sale.c.day))
-    await db.execute(delete(InvoiceSettlement).where(InvoiceSettlement.tenant_id == tenant_id, InvoiceSettlement.invoice_id.in_(
-        select(UnifiedInvoice.id).where(UnifiedInvoice.tenant_id == tenant_id, UnifiedInvoice.erp_company_id == company_id))))
-    await db.execute(delete(FinancePayable).where(FinancePayable.tenant_id == tenant_id, FinancePayable.erp_company_id == company_id))
+    company_invoices = select(UnifiedInvoice.id).where(UnifiedInvoice.tenant_id == tenant_id, UnifiedInvoice.erp_company_id == company_id)
+    for model in (InvoiceSettlement, InvoiceReceipt):
+        await db.execute(delete(model).where(model.tenant_id == tenant_id, model.invoice_id.in_(company_invoices)))
+    for model in (FinancePayable, VendorSettlement):
+        await db.execute(delete(model).where(model.tenant_id == tenant_id, model.erp_company_id == company_id))
     finance = snapshot.finance
     await db.merge(FinancePosition(
         tenant_id=tenant_id, erp_company_id=company_id, cash_balance=finance.cash_balance if finance else None,
@@ -151,6 +153,15 @@ async def persist_snapshot(db: AsyncSession, tenant: Tenant, snapshot: Snapshot,
         await bulk_insert(db, InvoiceSettlement, [
             dict(tenant_id=tenant_id, invoice_id=invoice_ids[prefix + external_id], paid_date=day)
             for external_id, day in finance.settled_invoices.items() if prefix + external_id in invoice_ids
+        ])
+        await bulk_insert(db, InvoiceReceipt, [
+            dict(tenant_id=tenant_id, invoice_id=invoice_ids[prefix + external_id], paid_date=day, amount=amount)
+            for external_id, days in finance.receipts.items() if prefix + external_id in invoice_ids
+            for day, amount in days.items()
+        ])
+        await bulk_insert(db, VendorSettlement, [
+            dict(tenant_id=tenant_id, erp_company_id=company_id, external_id=external_id, invoice_date=issued, paid_date=paid)
+            for external_id, (issued, paid) in finance.vendor_settlements.items()
         ])
 
 

@@ -50,6 +50,7 @@ def build_snapshot(company_id: int, warehouses: list[str], today: date) -> Snaps
 
     invoices = []
     settlements = {}
+    receipts = {}
     for index in range(96):
         issued = today - timedelta(days=index * 119 // 95)
         due = issued + timedelta(days=(15, 30, 45)[index % 3])
@@ -69,6 +70,14 @@ def build_snapshot(company_id: int, warehouses: list[str], today: date) -> Snaps
             continue
         if not balance:
             settlements[external_id] = min(today, issued + timedelta(days=12 + index % 22))
+            last_payment = settlements[external_id]
+            if index % 2 and last_payment > issued + timedelta(days=4):
+                first_payment = issued + timedelta(days=4)
+                receipts[external_id] = {first_payment: total * Decimal(".4"), last_payment: total * Decimal(".6")}
+            else:
+                receipts[external_id] = {last_payment: total}
+        elif balance < total:
+            receipts[external_id] = {issued: total - balance}
         customer = 14 + index % 3 if (today - issued).days > 65 and index % 4 == 0 else 1 + index % 13
         invoices.append(Invoice(
             external_id, f"DEM-{company_id}-{index + 1:04}", f"Cliente Demo {company_id}-{customer:02}",
@@ -79,6 +88,9 @@ def build_snapshot(company_id: int, warehouses: list[str], today: date) -> Snaps
         Decimal(20750 + company_id * 3200),
         {today + timedelta(days=day): Decimal(random.randint(2300, 7800)) for day in (4, 9, 16, 24)},
         settlements,
+        receipts,
+        {f"demo-payable-{day}": (today - timedelta(days=day), today - timedelta(days=max(0, day - 14 - day % 12)))
+         for day in range(2, 121, 3)},
     )
     return Snapshot(products, invoices, "USD", finance)
 

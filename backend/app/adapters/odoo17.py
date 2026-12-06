@@ -191,26 +191,59 @@ class Odoo17Adapter(ERPAdapter):
             payables[date.fromisoformat(line["date_maturity"])] -= number(line["amount_residual"])
 
         settled = {}
-        paid_ids = [int(item.external_id) for item in invoices if item.amount_due == 0]
+        receipts = defaultdict(lambda: defaultdict(Decimal))
+        vendor_settlements = {}
         can_read_reconciliations = self._call(models, "account.partial.reconcile", "check_access_rights", ["read"],
                                              raise_exception=False)
         if can_read_reconciliations:
-            for offset in range(0, len(paid_ids), 500):
-                terms = {row["id"]: str(relation_id(row["move_id"])) for row in self._rows(
-                    models, "account.move.line", posted_lines + [
-                        ("move_id", "in", paid_ids[offset:offset + 500]),
-                        ("move_id.payment_state", "=", "paid"),
-                        ("account_id.account_type", "=", "asset_receivable"),
-                    ], ["move_id"])}
-                if not terms:
-                    continue
-                for row in self._rows(models, "account.partial.reconcile", [
-                    ("debit_move_id", "in", list(terms)), ("credit_move_id.journal_id.type", "in", ["bank", "cash"]),
-                ], ["debit_move_id", "max_date"]):
-                    external_id = terms[relation_id(row["debit_move_id"])]
-                    reconciled = date.fromisoformat(row["max_date"])
-                    settled[external_id] = max(settled.get(external_id, date.min), reconciled)
-        return Finance(cash_balance, dict(payables), settled)
+            invoice_ids = {int(item.external_id): item for item in invoices}
+            paid_ids = set(self._call(models, "account.move", "search", [own_company + [
+                ("move_type", "=", "out_invoice"), ("state", "=", "posted"), ("payment_state", "=", "paid"),
+            ]]))
+            receivable_terms = self._rows(models, "account.move.line", posted_lines + [
+                ("move_id.move_type", "=", "out_invoice"), ("account_id.account_type", "=", "asset_receivable"),
+            ], ["move_id"])
+            eligible_terms = (row for row in receivable_terms if relation_id(row["move_id"]) in invoice_ids)
+            for term, paid, matched, amount in self._bank_matches(models, eligible_terms, "debit_move_id", "credit_move_id"):
+                invoice_id = relation_id(term["move_id"])
+                invoice = invoice_ids[invoice_id]
+                receipts[invoice.external_id][paid] += amount
+                if invoice.amount_due == 0 and invoice_id in paid_ids:
+                    settled[invoice.external_id] = max(settled.get(invoice.external_id, date.min), matched)
+
+            vendor_terms = self._rows(models, "account.move.line", posted_lines + [
+                ("move_id.move_type", "=", "in_invoice"), ("move_id.payment_state", "=", "paid"),
+                ("account_id.account_type", "=", "liability_payable"),
+            ], ["move_id"])
+            vendor_paid = {}
+            for term, paid, _, _ in self._bank_matches(models, vendor_terms, "credit_move_id", "debit_move_id"):
+                invoice_id = relation_id(term["move_id"])
+                vendor_paid[invoice_id] = max(vendor_paid.get(invoice_id, date.min), paid)
+            ids = list(vendor_paid)
+            for offset in range(0, len(ids), 500):
+                for row in self._call(models, "account.move", "read", [ids[offset:offset + 500]], fields=["invoice_date"]):
+                    if row["invoice_date"]:
+                        issued = date.fromisoformat(row["invoice_date"])
+                        vendor_settlements[str(row["id"])] = (issued, max(issued, vendor_paid[row["id"]]))
+        return Finance(cash_balance, dict(payables), settled, dict(receipts), vendor_settlements)
+
+    def _bank_matches(self, models, terms, invoice_side, bank_side):
+        while batch := list(islice(terms, 500)):
+            by_id = {row["id"]: row for row in batch}
+            matches = list(self._rows(models, "account.partial.reconcile", [
+                (invoice_side, "in", list(by_id)), (f"{bank_side}.journal_id.type", "in", ["bank", "cash"]),
+                ("amount", ">", 0),
+            ], [invoice_side, bank_side, "amount", "max_date"]))
+            counter_ids = sorted({relation_id(row[bank_side]) for row in matches})
+            dates = {}
+            for offset in range(0, len(counter_ids), 500):
+                dates.update({row["id"]: date.fromisoformat(row["date"]) for row in self._call(
+                    models, "account.move.line", "read", [counter_ids[offset:offset + 500]], fields=["date"],
+                ) if row["date"]})
+            for row in matches:
+                paid = dates.get(relation_id(row[bank_side]))
+                if paid is not None:
+                    yield by_id[relation_id(row[invoice_side])], paid, date.fromisoformat(row["max_date"]), number(row["amount"])
 
     def _invoices(self, models, own_company, products, warehouses, currency):
         domain = own_company + [("move_type", "=", "out_invoice"), ("state", "=", "posted")]

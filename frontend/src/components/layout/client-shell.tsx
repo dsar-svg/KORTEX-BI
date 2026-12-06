@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
 import { useLogout, useSession } from "./session";
-import { channelLabels, labels, routes, type Module, type SalesChannel } from "@/lib/api";
+import { financedSalesPath, cashPlannerPath, channelLabels, labels, routes, type Module, type SalesChannel } from "@/lib/api";
 import { businessDate, cn, localDate } from "@/lib/utils";
 import { KortexLogo } from "./kortex-logo";
 
@@ -17,12 +17,36 @@ const icons = {
   pulso: "chart-square", ventas: "graph-up", clientes: "users-group-two-rounded", finanzas: "wallet",
   inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card", configuracion: "settings",
 } satisfies Record<Module, SolarIconName>;
+const financedCashPath = `${financedSalesPath}?vista=caja`;
+const financeLinks = [
+  { href: routes.finanzas, label: "Cartera" },
+  { href: financedSalesPath, label: "Ventas y cuotas" },
+  { href: financedCashPath, label: "Flujo de caja" },
+  { href: cashPlannerPath, label: "Proyección del ERP" },
+];
 
 export function ClientShell({ children }: { children: ReactNode }) {
   const session = useSession();
   const logout = useLogout();
   const pathname = usePathname();
-  const module = (Object.keys(routes) as Module[]).find((item) => routes[item] === pathname) ?? "pulso";
+  const search = useSearchParams();
+  const financeHref = pathname === financedSalesPath && search.get("vista") === "caja" ? financedCashPath : pathname;
+  const financeSection = financeLinks.find(link => link.href === financeHref);
+  const financeDetail = !!financeSection && pathname !== routes.finanzas;
+  const module = financeSection ? "finanzas" : (Object.keys(routes) as Module[]).find((item) => routes[item] === pathname) ?? "pulso";
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = header.current;
+    if (!element) return;
+    const resize = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--portal-header-height", `${element.offsetHeight}px`);
+    });
+    resize.observe(element);
+    return () => {
+      resize.disconnect();
+      document.documentElement.style.removeProperty("--portal-header-height");
+    };
+  }, []);
   const [drawer, setDrawer] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const today = businessDate();
@@ -31,19 +55,46 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
   const lastSync = session.sync?.last_sync_at;
-  const syncLabel = session.tenant?.is_demo ? "Datos de demostración"
+  const simulated = session.tenant?.is_demo || pathname === financedSalesPath;
+  const syncLabel = simulated ? "Datos de demostración"
     : status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
     : status === "healthy" ? "Odoo 17 · Sincronizado"
       : status === "error" ? "Error de sincronización"
         : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
-  const visibleFilters = !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
+  const visibleFilters = !financeDetail && !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
   const company = session.companies.find(({ id }) => String(id) === filters.company);
   const warehouses = company?.warehouses ?? session.warehouses;
   const activeFilters = { ...filters, company: company ? filters.company : "",
     warehouse: warehouses.includes(filters.warehouse) ? filters.warehouse : "", channel: hasDualChannels ? filters.channel : "" as const };
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
+  function financeNavigation(sidebar: boolean) {
+    const links = financeLinks.filter(link =>
+      (!sidebar || link.href !== routes.finanzas) &&
+      (link.href !== cashPlannerPath || (session.role === "owner_admin" && session.tenant?.plan_tier === "estratega"))
+    );
+    return <ul aria-label="Vistas de Finanzas" className={sidebar
+      ? "ml-5 grid border-l border-sidebar/20 pl-2"
+      : "grid grid-cols-2 gap-1 px-4 pb-2 sm:flex sm:px-6"}>
+      {links.map(link => <li key={link.href}>
+        <Link href={link.href} aria-current={link.href === financeHref ? "page" : undefined}
+          onNavigate={event => {
+            setDrawer(false);
+            if (pathname === financedSalesPath && link.href.startsWith(financedSalesPath)) {
+              event.preventDefault();
+              if (link.href !== financeHref) window.history.pushState(null, "", link.href);
+              window.scrollTo(0, 0);
+            }
+          }}
+          className={cn("flex min-h-9 items-center rounded-lg px-3 text-[13px] focus-visible:outline-2 focus-visible:outline-primary",
+            sidebar ? "hover:bg-white/70" : "justify-center bg-canvas sm:justify-start",
+            link.href === financeHref && (sidebar ? "bg-white font-bold text-primary" : "bg-brand-soft font-bold text-primary"))}>
+          {link.label}
+        </Link>
+      </li>)}
+    </ul>;
+  }
   return <div className="min-h-dvh lg:grid lg:grid-cols-[260px_minmax(0,1fr)]">
     {drawer && <button className="fixed inset-0 z-30 bg-ink/30 lg:hidden" aria-label="Cerrar navegación" onClick={() => setDrawer(false)} />}
     <aside id="client-sidebar" className={cn("fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col justify-between overflow-y-auto border-r border-sidebar/10 bg-teal-soft text-sidebar lg:sticky lg:top-0 lg:h-dvh", !drawer && "max-lg:hidden")}>
@@ -55,11 +106,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
         <nav aria-label="Navegación principal" className="mt-6 grid gap-1">
           {(Object.keys(routes) as Module[]).filter((item) => session.modules.includes(item) || (item === "clientes" && lockedCustomers)).map((item) => {
             const active = item === module;
-            return <Link key={item} href={routes[item]} onClick={() => setDrawer(false)} aria-current={active ? "page" : undefined}
-              className={cn("flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold transition-colors duration-120 lg:min-h-10", active ? "bg-white text-primary" : "hover:bg-white/60")}>
+            return <div key={item}><Link href={routes[item]} onClick={() => setDrawer(false)} aria-current={pathname === routes[item] ? "page" : undefined}
+              className={cn("flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold transition-colors duration-120 lg:min-h-10", active && !financeDetail ? "bg-white text-primary" : "hover:bg-white/60")}>
               <SolarIcon name={icons[item]} size={20} className={cn("size-5 shrink-0", active ? "text-primary" : "text-slate-500/85")} /> {labels[item]}
               {item === "clientes" && lockedCustomers && <SolarIcon name="lock-keyhole" size={15} className="ml-auto text-slate-500" />}
-            </Link>;
+            </Link>{item === "finanzas" && financeNavigation(true)}</div>;
           })}
         </nav>
       </div>
@@ -74,11 +125,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
       </div>
     </aside>
     <div className="min-w-0">
-      <header className="sticky top-0 z-20 border-b border-line bg-white">
+      <header ref={header} className="sticky top-0 z-20 border-b border-line bg-white">
         <div className="mx-auto flex min-h-[70px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <Button variant="ghost" className="px-2 lg:hidden" aria-label="Abrir menú" aria-controls="client-sidebar" aria-expanded={drawer} onClick={() => setDrawer(true)}><SolarIcon name="hamburger-menu" /></Button>
-            <div><h1 className="max-sm:text-xl">{labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
+            <div><h1 className="max-sm:text-xl">{financeDetail ? financeSection?.label : labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {visibleFilters && <>
@@ -128,13 +179,14 @@ export function ClientShell({ children }: { children: ReactNode }) {
                 <option value="retail">{channelLabels.retail}</option>
               </select></label>}
             </>}
-            <span role="status" className={cn("pill", status === "healthy" && "border-transparent bg-teal-soft text-[#005049]", status === "error" && "border-transparent bg-crimson-soft text-[#920028]", status === "syncing" && "border-transparent bg-brand-soft text-primary")}
-              title={lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
-              <span className={cn("size-2 rounded-full bg-slate-400", status === "healthy" && "bg-teal", status === "error" && "bg-crimson", status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
+            <span role="status" className={cn("pill", (simulated || status === "healthy") && "border-transparent bg-teal-soft text-[#005049]", !simulated && status === "error" && "border-transparent bg-crimson-soft text-[#920028]", !simulated && status === "syncing" && "border-transparent bg-brand-soft text-primary")}
+              title={!simulated && lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
+              <span className={cn("size-2 rounded-full bg-slate-400", (simulated || status === "healthy") && "bg-teal", !simulated && status === "error" && "bg-crimson", !simulated && status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
               {syncLabel}
             </span>
           </div>
         </div>
+        {module === "finanzas" && session.modules.includes(module) && <nav aria-label="Secciones de Finanzas" className="lg:hidden">{financeNavigation(false)}</nav>}
       </header>
       <FilterContext.Provider value={activeFilters}>
         {session.modules.includes(module) || (module === "clientes" && lockedCustomers)

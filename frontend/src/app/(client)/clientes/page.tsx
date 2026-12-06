@@ -118,6 +118,7 @@ export default function CustomersPage() {
 
 function CustomerReport({ scope, margins }: { scope: string; margins: boolean }) {
   const { sync } = useSession();
+  const listTitle = useRef<HTMLHeadingElement>(null);
   const [search, setSearch] = useState("");
   const [state, setState] = useState<keyof typeof states>("all");
   const [sort, setSort] = useState("volume");
@@ -146,11 +147,16 @@ function CustomerReport({ scope, margins }: { scope: string; margins: boolean })
       <Metric label="Clientes activos" value={number(metrics.active_customers)} detail="Con compras durante el período" icon="users-group-two-rounded" />
       <Metric label="Ticket medio por cliente" value={money(metrics.average_per_customer, result.currency)} detail="Compras netas por cliente activo" icon="wallet-money" tone="teal" />
       <Metric label="Concentración Top 10" value={`${number(metrics.top10_concentration_pct, 1)}%`} detail="Participación en las ventas netas" icon="chart-square" />
-      <Metric label="Clientes en riesgo" value={number(metrics.churn_risk_count)} detail="Recurrentes con más de 60 días sin compra" icon="alarm" tone="red" />
+      <Metric label="Clientes en riesgo" value={number(metrics.churn_risk_count)} detail="Recurrentes con más de 60 días sin compra" icon="alarm" tone="red"
+        action={{ label: "Ver clientes en riesgo", run: () => {
+          setSearch(""); setState("at_risk"); setPage(0);
+          listTitle.current?.focus({ preventScroll: true });
+          listTitle.current?.scrollIntoView();
+        } }} />
     </div>}
     <Card className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2>Cartera de clientes</h2>
+        <h2 data-scroll-target ref={listTitle} tabIndex={-1}>Cartera de clientes</h2>
         <ExcelButton path={`/analytics/clientes/export.xlsx?${criteria}`} />
         <label className="pill min-w-0 max-sm:w-full"><SolarIcon name="magnifer" size={17} className="shrink-0 text-primary" />
           <input aria-label="Buscar clientes por nombre" className="min-w-0 bg-transparent outline-none" placeholder="Buscar por nombre" maxLength={160}

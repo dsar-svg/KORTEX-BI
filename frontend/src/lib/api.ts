@@ -84,6 +84,9 @@ export const routes: Record<Module, string> = {
   agente: "/agente", equipo: "/equipo", suscripcion: "/suscripcion", configuracion: "/configuracion",
 };
 
+export const cashPlannerPath = `${routes.finanzas}/planificador`;
+export const financedSalesPath = `${routes.finanzas}/ventas-financiadas`;
+
 export function landing(session: Session) {
   if (session.must_change_password) return "/cambiar-clave";
   if (session.role === "superadmin") return "/superadmin";

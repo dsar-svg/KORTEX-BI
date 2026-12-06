@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -49,6 +49,8 @@ class Finance:
     cash_balance: Decimal | None
     payables: dict[date, Decimal] | None
     settled_invoices: dict[str, date]
+    receipts: dict[str, dict[date, Decimal]] = field(default_factory=dict)
+    vendor_settlements: dict[str, tuple[date, date]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

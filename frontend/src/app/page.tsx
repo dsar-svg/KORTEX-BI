@@ -3,7 +3,7 @@ import { LandingPage } from "@/components/landing/landing-page";
 
 export const metadata: Metadata = {
   title: "KÓRTEX · Claridad en tus datos.",
-  description: "Analítica ERP para pymes y empresas con varias sedes. Consulta ventas, márgenes, inventario y cartera desde un panel conectado en modo de solo lectura.",
+  description: "Analítica ERP de ventas, márgenes, inventario y cartera. Prueba el simulador de caja para ventas financiadas con datos ficticios.",
 };
 
 export default function Home() {

@@ -188,11 +188,24 @@ Las alertas se detectan sobre cada sincronización exitosa. El stock crítico id
 
 Dirección consulta el plan activo y las tarifas en **Suscripción y Facturación** (`/suscripcion`). La consola SuperAdmin muestra los mismos planes al crear o editar una empresa y calcula el pago único del ERP según el plan y la complejidad elegida. Tier 3 muestra el rango de cotización en USD.
 
-| Plan | Mensual | Anual |
-|---|---:|---:|
-| Pulso | $69 | $690 |
-| Brújula · Más Popular | $139 | $1,390 |
-| Estratega | $249 | $2,490 |
+| Plan | Mensual | Anual | Finanzas |
+|---|---:|---:|---|
+| Pulso | $69 | $690 | Cartera vencida y días promedio hasta liquidar una factura |
+| Brújula · Más Popular | $139 | $1,390 | Proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores |
+| Estratega | $249 | $2,490 | Todo Brújula y Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso |
+
+## Capital de trabajo y planificación de caja
+
+En **Finanzas y Cartera**, los días hasta liquidar una factura se calculan sobre facturas liquidadas. Los días entre abonos comparan fechas consecutivas de una misma factura y agrupan los abonos del mismo día. El cobro ponderado mide cuántos días tarda cada monto conciliado en entrar desde la emisión. Los días de pago a proveedores se muestran a Dirección por razón social. Los indicadores nuevos requieren la migración `0009` y una sincronización que tenga acceso de lectura a las conciliaciones de Odoo.
+
+En **Estratega**, el **Planificador de Caja** parte del saldo contabilizado de una razón social. Proyecta las facturas pendientes por vencimiento, incorpora los pagos a proveedores ya vencidos en la primera semana y permite simular atrasos de cobro. Muestra la cartera ya vencida aparte y deja el saldo proyectado vacío cuando faltan el saldo inicial o los vencimientos de proveedores.
+
+El simulador de ventas financiadas está en la web pública (`/#demo-caja`) y en el portal (**Finanzas y Cartera → Demo de ventas financiadas**). El portal exige iniciar sesión y tener acceso a Finanzas. Usa datos ficticios y funciona sin conectar un ERP ni cargar archivos. Compara el adelanto semanal con el cobro directo de cuotas. Selecciona un atraso de siete días para ver un faltante en la primera semana y marca el primer depósito como conciliado para ver cómo reemplaza el cobro previsto.
+
+### Siguiente etapa
+
+1. **Ventas financiadas en Estratega.** Validar los CSV de transacciones y liquidaciones del Portal de Aliados de Cashea con un comercio piloto. Configurar por RIF y sucursal la modalidad de cobro, sea por cuotas directas o adelanto semanal. Vincular las operaciones con su factura en el ERP y registrar inicial, cuotas, comisiones, liquidación neta y fecha de depósito en su moneda original. Cada depósito conciliado debe sustituir su previsión en el flujo, incluso si el archivo se importa de nuevo. Las operaciones que todavía no tengan correspondencia quedan visibles para revisión. [Portal de Aliados de Cashea](https://www.cashea.app/preguntas-frecuentes/c/portal-web-de-aliados)
+2. **Ciclo de conversión de efectivo desde Brújula.** Obtener inventario histórico al costo, saldos históricos de cartera y proveedores y registros de ventas y compras a crédito. Calcular días de inventario, cobro y pago con el mismo período, moneda y razón social. El ciclo suma los días de inventario y cobro y resta los días de pago. Si faltan datos, mostrar el dato faltante y mantener la cobertura estimada y los tiempos observados como indicadores separados.
 
 ## Operación
 

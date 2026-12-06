@@ -113,11 +113,13 @@ El sistema separa completamente la administración técnica interna (realizada e
 ## 7. Lógica de Planes y Feature Flags
 | Plan | Mensual | Anual | Alcance comercial |
 |---|---:|---:|---|
-| Pulso | $69 | $690 | 1 sede/almacén, sincronización cada 24 h, Pulso Ejecutivo, Ventas Top 10, Cartera Vencida (+30d), hasta 3 usuarios |
-| Brújula · Más Popular | $139 | $1,390 | Hasta 2 razones sociales y múltiples almacenes, sincronización cada 4 h, Inventario y Rotación con Capital Inmovilizado >60d y Sugerencias de Reposición, Flujo de Caja 30d, roles granulares (`owner_admin`, `area_manager`, `sales_rep`), hasta 10 usuarios |
-| Estratega | $249 | $2,490 | Hasta 5 razones sociales y múltiples almacenes, sincronización cada 30 min, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
+| Pulso | $69 | $690 | 1 razón social y 1 almacén, sincronización cada 24 h, Pulso Ejecutivo, Ventas Top 10, cartera vencida (+30 días), días hasta liquidar una factura, hasta 3 usuarios |
+| Brújula · Más Popular | $139 | $1,390 | Todo Pulso, hasta 2 razones sociales y múltiples almacenes, sincronización cada 4 h, Inventario y Rotación, Clientes, proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores, hasta 10 usuarios con roles granulares |
+| Estratega | $249 | $2,490 | Todo Brújula, hasta 5 razones sociales y múltiples almacenes, sincronización cada 30 min, Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
 
 El catálogo en `backend/app/core/plans.py` reúne las tarifas en USD, los límites de usuarios, los módulos habilitados y las condiciones comerciales. La vista `/suscripcion` usa `GET /api/billing/subscription` con acceso de `owner_admin`. La consola consulta `GET /api/superadmin/pricing` para el selector y el setup único.
+
+La migración `0009` agrega `invoice_receipts` y `vendor_settlements`. Odoo aporta conciliaciones bancarias y de caja en cada sincronización. Los abonos de una factura se agrupan por fecha. Los indicadores de pago a proveedores y el planificador de caja se limitan a Dirección. `GET /api/analytics/finanzas/planificador` requiere Estratega y calcula un escenario para una razón social a partir de saldos y vencimientos del ERP.
 
 | Complejidad del ERP | Pulso | Brújula | Estratega |
 |---|---:|---:|---:|

@@ -24,7 +24,7 @@ function ChartTooltip({ title, entries }: { title?: string; entries: { name: str
 }
 
 type Series = { key: string; name: string };
-type Props = { rows: DataRow[]; label: string; series: Series[]; currency?: string; kind?: "area" | "bar" | "line" | "horizontal" | "donut" | "scatter"; };
+type Props = { rows: DataRow[]; label: string; series: Series[]; currency?: string; kind?: "area" | "bar" | "line" | "horizontal" | "donut" | "scatter"; zeroLine?: boolean };
 
 export function BusinessChart(props: Props) {
   const { rows, label, series } = props;
@@ -35,7 +35,7 @@ export function BusinessChart(props: Props) {
   </div>;
 }
 
-function ChartGraphic({ rows, label, series, currency, kind = "bar" }: Props) {
+function ChartGraphic({ rows, label, series, currency, kind = "bar", zeroLine = false }: Props) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [slice, setSlice] = useState<number | null>(null);
   const format = (value: unknown) => currency ? money(value, currency) : number(value, 1);
@@ -121,7 +121,9 @@ function ChartGraphic({ rows, label, series, currency, kind = "bar" }: Props) {
         {series.map((item, index) => <Area key={item.key} type="monotone" dataKey={item.key} name={item.name}
           stroke={chartColors[index]} strokeWidth={2.5} fill={`url(#${id}${index})`} isAnimationActive={false} />)}
       </AreaChart> : kind === "line" ? <LineChart data={data} margin={{ top: 14, right: 14, left: -10 }}>
-        {grid}{x}{y}{tooltipElement}{legend}{series.map((item, index) => <Line key={item.key} dataKey={item.key} name={item.name}
+        {grid}{x}{y}{tooltipElement}{legend}
+        {zeroLine && <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 4" ifOverflow="extendDomain" />}
+        {series.map((item, index) => <Line key={item.key} dataKey={item.key} name={item.name}
           type="monotone" strokeWidth={2.5} stroke={chartColors[index]} isAnimationActive={false} />)}
       </LineChart> : <BarChart data={data} layout={horizontal ? "vertical" : "horizontal"} margin={{ top: 14, right: 10, left: horizontal ? 0 : -10 }}>
         {grid}

@@ -9,6 +9,7 @@ import { slogan } from "@/components/layout/kortex-logo";
 import { priceUSD } from "@/lib/pricing";
 import { comparisons, modules, navigation, plans, setup, whatsappBusiness } from "./landing-data";
 import { AgentPreview, AnimatedNumber, DashboardPreview, ModulePreview, Segmented, reveal, stagger } from "./landing-previews";
+import { CashDemo } from "./cash-demo";
 import { PresentationVideo } from "./presentation-video";
 import styles from "./landing.module.css";
 
@@ -177,7 +178,7 @@ export function LandingPage() {
                 <motion.div className={styles.heroActions} variants={reveal}>
                   <DemoButton onClick={() => openDemo()}>Solicitar Demo en Vivo</DemoButton>
                   <PresentationVideo />
-                  <a className={styles.textLink} href="#panel-demo">Explorar el Panel <SolarIcon name="alt-arrow-down" size={18} /></a>
+                  <a className={styles.textLink} href="#ventas-financiadas">Ver cuándo cobras <SolarIcon name="alt-arrow-down" size={18} /></a>
                 </motion.div>
               </motion.div>
               <motion.div className={styles.heroPreview} variants={reveal} initial="initial" animate="shown">
@@ -201,6 +202,8 @@ export function LandingPage() {
               <div className={styles.trustSecurity}><SolarIcon name="shield-check" size={19} /> <span>Conexión 100% de solo lectura</span><span>Cifrado AES-256</span><span>Sin alterar tu operación actual</span></div>
             </div>
           </section>
+
+          <CashDemo onDemo={() => openDemo("Estratega · Piloto de ventas financiadas")} />
 
           <section id="como-funciona" className={styles.section} aria-labelledby="compare-title">
             <div className={styles.container}>
@@ -263,7 +266,7 @@ export function LandingPage() {
                       className={styles.plan} data-featured={featured || undefined} variants={reveal} whileHover={{ y: -4 }}>
                       <div className={styles.planTop}>
                         <span className={styles.moduleIcon}><SolarIcon name={icon} size={23} /></span>
-                        {featured && <span className={styles.planBadge}>Más Elegido</span>}
+                        {featured && <span className={styles.planBadge}>Más Popular</span>}
                       </div>
                       <h3>Plan {name}</h3><p>{description}</p>
                       <div className={styles.planPrice} aria-live="polite">
@@ -277,6 +280,9 @@ export function LandingPage() {
                           {feature === "Agente Estratega (IA ilimitada)" ? <strong>{feature}</strong> : <span>{feature}</span>}
                         </li>
                       ))}</ul>
+                      {name === "Estratega" && <a className={styles.textLink} href="#ventas-financiadas">
+                        Ver la proyección de ventas financiadas <SolarIcon name="arrow-right" size={16} />
+                      </a>}
                     </motion.article>
                   );
                 })}

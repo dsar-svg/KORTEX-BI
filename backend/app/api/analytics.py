@@ -5,12 +5,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.access import business_today, current_user, require_module
+from app.core.access import business_today, company_scope, current_user, require_module, require_owner
 from app.core.db import get_db
 from app.core.sales_channels import SalesChannel
-from app.models import User
+from app.models import PlanTier, User
 from app.services.customer_service import Customers
 from app.services.excel_reports import export_analytics
+from app.services.finance_planning import cash_plan
 from app.services.kpi_service import Analytics
 from app.services.sync_service import has_snapshot
 
@@ -105,6 +106,24 @@ async def analytics_data(module: Module, service: Analytics):
     snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
     data = await handler[module]() if snapshot else {"metrics": {}}
     return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end, "has_snapshot": snapshot, **data}
+
+
+@router.get("/finanzas/planificador")
+async def cash_planner(
+    days: int = Query(default=30, ge=30, le=90),
+    delay: int = Query(default=0, ge=0, le=30),
+    company_id: int | None = Query(default=None, gt=0, le=2147483647),
+    owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db),
+):
+    await db.commit()
+    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    tenant = await require_module("finanzas", owner, db)
+    if tenant.plan_tier != PlanTier.ESTRATEGA:
+        raise HTTPException(403, "El planificador de caja está disponible en Estratega.")
+    companies = company_scope(tenant, owner, company_id)
+    if len(companies) != 1:
+        raise HTTPException(422, "Selecciona una razón social para proyectar la caja.")
+    return await cash_plan(db, tenant, companies[0], business_today(), days, delay)
 
 
 @router.get("/{module}/export.xlsx")

@@ -53,17 +53,17 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
   * Conexión a 1 base de datos ERP (sincronización diaria cada 24h).
   * **Pulso Ejecutivo:** 4 KPIs críticos (Ventas Netas, Margen Bruto, Cartera Vencida +30d y Capital Inmovilizado) + evolución de ingresos vs. costos.
   * **Ventas:** Ranking Top 10 productos y clientes más rentables (vista consolidada).
-  * **Cartera:** Resumen de cuentas por cobrar vencidas.
+  * **Cartera:** Saldos vencidos y días promedio desde la emisión hasta que se liquida la factura.
   * Hasta **3 usuarios** incluidos y exportación limpia en Excel/PDF.
 
-#### 2. Plan Brújula — \$139 / mes *(o \$1,390 / año — Plan Más Vendido)*
+#### 2. Plan Brújula — \$139 / mes *(o \$1,390 / año — Más Popular)*
 * **Ideal para:** Empresas en expansión con varios almacenes, sucursales y fuerza de ventas activa que necesitan control operativo y separación por canal.
 * **Alcance:**
   * Todo lo incluido en el **Plan Pulso**.
   * Hasta 2 razones sociales y múltiples almacenes o sucursales (sincronización cada 4 horas).
   * **Segmentación Dual Al Mayor vs. Al Detal:** Filtro global y comparativa de ventas y márgenes por canal comercial (activable según la operación de cada empresa).
   * **Inventario y Rotación:** Radar de capital inmovilizado (>60 días sin venta), alertas de quiebre de stock y sugerencias automáticas de reposición.
-  * **Finanzas Completo:** Antigüedad de saldos (0-30, 31-60, +60 días) y proyección de flujo de caja a 30 días.
+  * **Finanzas y Capital de Trabajo.** Antigüedad de saldos y proyección de caja a 30 días con datos del ERP. Incluye días entre abonos, tiempo de cobro ponderado por monto y días promedio de pago a proveedores con conciliaciones disponibles.
   * **Control de Roles Granular:** Permisos personalizados para Gerentes de Área y Vendedores (cada vendedor ve únicamente su propia cartera y ventas).
   * Hasta **10 usuarios** incluidos.
 
@@ -72,6 +72,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
 * **Alcance:**
   * Todo lo incluido en el **Plan Brújula**.
   * Soporte multiempresa (hasta 5 razones sociales) y sincronización de alta frecuencia (cada 30 minutos).
+  * **Planificador de Caja.** Proyección semanal por razón social a 30, 60 y 90 días, con posibles atrasos de cobro y señal de saldo negativo proyectado.
   * **Agente Estratega (IA Analítica):** Interfaz conversacional privada conectada en modo de solo lectura a los datos de la empresa. Permite hacer preguntas en español natural (*"¿Qué productos de redes tienen mejor margen este trimestre al mayor?"*, *"¿Qué clientes recurrentes dejaron de comprar este mes?"*) obteniendo respuestas ejecutivas, tablas y gráficas exportables al instante.
   * **Usuarios ilimitados** y soporte prioritario VIP por WhatsApp.
 
@@ -85,7 +86,7 @@ El costo de implementación inicial se cobra una sola vez al activar la cuenta y
 | :--- | :--- | :---: | :---: | :---: |
 | **Nivel 1 — Nube / API Moderna** *(Conexión remota directa)* | **Odoo 17 / 18**, Alegra, Siigo, QuickBooks | **\$150** | **\$250** | **\$350** |
 | **Nivel 2 — Servidor Local SQL** *(Requiere agente conector en Windows)* | **Profit Plus**, Galac, Valery | **\$280** | **\$380** | **\$480** |
-| **Nivel 3 — Legacy / Multi-Base Compleja** *(Múltiples RIFs o bases antiguas)* | **Saint**, SAP Business One | **Desde \$400** | **Desde \$550** | **Desde \$700** |
+| **Nivel 3 — Legacy / Multi-Base Compleja** *(Múltiples RIFs o bases antiguas)* | **Saint**, SAP Business One | **\$400–\$700** | **\$400–\$700** | **\$400–\$700** |
 
 * **Nota sobre clasificación Mayor vs. Detal:** Incluida sin costo adicional dentro del Setup cuando el ERP del cliente ya diferencia los canales por diario, equipo de ventas o lista de precios. Si requiere ingeniería de reglas personalizadas para clasificar facturas históricamente mezcladas, aplica un ajuste único de **+\$100 USD** en la implementación.
 

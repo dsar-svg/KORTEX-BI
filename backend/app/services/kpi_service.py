@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, company_scope, modules_for, report_predicates
 from app.core.sales_channels import SalesChannel
-from app.models import FinancePayable, FinancePosition, InvoiceSettlement, PlanTier, Role, Tenant
+from app.models import FinancePayable, FinancePosition, InvoiceSettlement, PlanTier, Role, Tenant, VendorSettlement
 from app.models import UnifiedInvoice as Invoice, UnifiedInvoiceLine as Line
 from app.models import UnifiedProduct as Product, User, WarehouseStock as Stock
+from app.services.finance_planning import collection_timing
 
 
 async def records(db, query):
@@ -149,6 +150,15 @@ class Analytics:
                 .join(InvoiceSettlement, (InvoiceSettlement.invoice_id == Invoice.id)
                       & (InvoiceSettlement.tenant_id == Invoice.tenant_id))
                 .where(*self.period, InvoiceSettlement.paid_date <= self.today))
+            if self.advanced:
+                metrics.update(await collection_timing(self.db, self.period, self.today))
+                if company_position:
+                    metrics["average_vendor_payment_days"] = await self.db.scalar(select(
+                        func.avg(VendorSettlement.paid_date - VendorSettlement.invoice_date),
+                    ).where(VendorSettlement.tenant_id == self.tenant.id,
+                            VendorSettlement.erp_company_id.in_(self.company_ids),
+                            VendorSettlement.invoice_date.between(self.start, self.end),
+                            VendorSettlement.paid_date <= self.today))
         outflows = None
         if positions and len(positions) == len(self.company_ids) and all(position.payables_available for position in positions):
             outflows = {}
