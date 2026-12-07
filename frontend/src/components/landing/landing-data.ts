@@ -3,9 +3,9 @@ import type { SolarIconName } from "@/components/ui/solar-icon";
 export const whatsappBusiness = "584127566587";
 
 export const navigation = [
-  { href: "#ventas-financiadas", label: "Ventas financiadas" },
   { href: "#como-funciona", label: "Cómo Funciona" },
   { href: "#modulos", label: "Módulos" },
+  { href: "#ventas-financiadas", label: "Ventas financiadas" },
   { href: "#agente-ia", label: "Agente IA" },
   { href: "#planes", label: "Planes y Tarifas" },
 ];

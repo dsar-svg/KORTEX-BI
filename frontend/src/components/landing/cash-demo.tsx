@@ -4,7 +4,7 @@ import { useState } from "react";
 import { BusinessChart } from "@/components/charts/business-chart";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { money } from "@/lib/utils";
-import { cashDate, cashDemo, openingCash, sources, type Source, type CollectionMode, type Delay } from "./cash-demo-data";
+import { cashDate, cashDemo, cashRange, openingCash, sources, type Source, type CollectionMode, type Delay } from "./cash-demo-data";
 import styles from "./landing.module.css";
 import sheet from "./cash-demo.module.css";
 
@@ -14,7 +14,7 @@ export function CashDemo({ onDemo }: { onDemo: () => void }) {
   return <section id="ventas-financiadas" className={sheet.section} aria-labelledby="cash-title">
     <div className={styles.container}>
       <header className={sheet.heading}>
-        <div><p className={sheet.kicker}>Plan Estratega · Ventas financiadas</p>
+        <div><p className={sheet.kicker}>Piloto · Ventas financiadas</p>
           <h2 id="cash-title">Saber cuándo cobras cambia cuándo puedes pagar.</h2></div>
         <div><p>Mira qué día entran tus cuotas y cuánto queda en caja después de pagar mercancía, nómina y servicios.</p>
           <button type="button" className={styles.textLink} onClick={onDemo}>Consultar el piloto de Cashea <SolarIcon name="arrow-right" size={17} /></button></div>
@@ -24,9 +24,8 @@ export function CashDemo({ onDemo }: { onDemo: () => void }) {
   </section>;
 }
 
-export function CashSimulator({ portalView }: { portalView?: "sales" | "cash" }) {
-  const [publicView, setView] = useState<"cash" | "sales">("cash");
-  const view = portalView ?? publicView;
+export function CashSimulator() {
+  const [view, setView] = useState<"cash" | "sales">("cash");
   const [mode, setMode] = useState<CollectionMode>("installments");
   const [delay, setDelay] = useState<Delay>("history");
   const [confirmed, setConfirmed] = useState(false);
@@ -34,13 +33,13 @@ export function CashSimulator({ portalView }: { portalView?: "sales" | "cash" })
   const automatic = delay === "history";
   return <section className={sheet.console} aria-label="Proyección de ventas financiadas">
     <header className={sheet.context}>
-      <span>Distribuidora Horizonte{!portalView && " · Datos ficticios"}</span>
-      <span>7 dic 2026 – 3 ene 2027 · USD</span>
+      <span>Distribuidora Horizonte · Datos ficticios</span>
+      <span>{cashRange} · USD</span>
     </header>
-    {!portalView && <nav aria-label="Vista financiera" className={sheet.nav}>
+    <nav aria-label="Vista financiera" className={sheet.nav}>
       <button type="button" aria-pressed={view === "sales"} onClick={() => setView("sales")}>Ventas y cuotas</button>
       <button type="button" aria-pressed={view === "cash"} onClick={() => setView("cash")}>Flujo de caja</button>
-    </nav>}
+    </nav>
     {view === "sales" ? <SalesLedger sales={sales} /> : <>
     <div className={sheet.answers} aria-live="polite">
       <div className={sheet.deposit}>
@@ -63,8 +62,6 @@ export function CashSimulator({ portalView }: { portalView?: "sales" | "cash" })
       </div>
         <BusinessChart kind="line" currency="USD" zeroLine label="date" series={[{ key: "balance", name: "Saldo al final del día" }]}
           rows={days.map(day => ({ date: cashDate(day.day), balance: day.balance / 100 }))} />
-      <h3 className={sheet.sectionTitle}>Cobros y gastos por semana</h3>
-      <p className={sheet.note}>Incluye los cobros de todas las fuentes, otros ingresos y los pagos previstos de mercancía, proveedores, nómina, alquiler y servicios.</p>
       <div className={sheet.timing}>
         {timing.medianDays != null ? <p>De {timing.count} cuotas cobradas por Cashea, {timing.onTime} llegaron a tiempo. El retraso habitual fue de <b>{timing.medianDays} días</b> (mediana). Para las otras fuentes se usa el vencimiento.</p>
           : <p>Aún falta historial de adelantos para estimar el retraso. La proyección automática usa las fechas programadas.</p>}
@@ -76,6 +73,8 @@ export function CashSimulator({ portalView }: { portalView?: "sales" | "cash" })
             <option value="history">Automático</option><option value="0">Al vencimiento</option><option value="7">7 días después</option><option value="14">14 días después</option></select></label>
         </div></details>
       </div>
+      <details className={sheet.detail}><summary>Ver cobros y gastos por semana</summary>
+      <p className={sheet.note}>Incluye los cobros de todas las fuentes, otros ingresos y los pagos previstos de mercancía, proveedores, nómina, alquiler y servicios.</p>
       <div className={sheet.tableWrap} tabIndex={0} role="region" aria-label="Flujo de caja semanal">
         <table className={sheet.table}>
           <thead><tr>{["Semana", "Ventas financiadas", "Otros cobros", "Gastos", "Saldo final"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
@@ -84,6 +83,7 @@ export function CashSimulator({ portalView }: { portalView?: "sales" | "cash" })
             <td data-label="Saldo final" className={sheet.balance} data-risk={week.balance < 0}>{dollars(week.balance)}</td></tr>)}</tbody>
         </table>
       </div>
+      </details>
       <details className={sheet.detail}><summary>Ver fechas de cobro y pago</summary>
         <ul>{days.filter(day => day.financed || day.other || day.expense).map(day =>
           <li key={day.day}><b>{cashDate(day.day)}</b><div>

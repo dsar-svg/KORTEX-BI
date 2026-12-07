@@ -152,6 +152,8 @@ class Analytics:
                 .where(*self.period, InvoiceSettlement.paid_date <= self.today))
             if self.advanced:
                 metrics.update(await collection_timing(self.db, self.period, self.today))
+                if self.margins and "inventario" in modules_for(self.user, self.tenant):
+                    metrics["inventory_days"] = (await self.inventory())["metrics"]["inventory_days"]
                 if company_position:
                     metrics["average_vendor_payment_days"] = await self.db.scalar(select(
                         func.avg(VendorSettlement.paid_date - VendorSettlement.invoice_date),

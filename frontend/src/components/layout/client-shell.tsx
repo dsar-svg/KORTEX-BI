@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
@@ -17,20 +17,17 @@ const icons = {
   pulso: "chart-square", ventas: "graph-up", clientes: "users-group-two-rounded", finanzas: "wallet",
   inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card", configuracion: "settings",
 } satisfies Record<Module, SolarIconName>;
-const financedCashPath = `${financedSalesPath}?vista=caja`;
 const financeLinks = [
   { href: routes.finanzas, label: "Cartera" },
-  { href: financedSalesPath, label: "Ventas y cuotas" },
-  { href: financedCashPath, label: "Flujo de caja" },
-  { href: cashPlannerPath, label: "Proyección del ERP" },
+  { href: cashPlannerPath, label: "Proyección de caja" },
+  { href: financedSalesPath, label: "Ventas financiadas" },
 ];
 
 export function ClientShell({ children }: { children: ReactNode }) {
   const session = useSession();
   const logout = useLogout();
   const pathname = usePathname();
-  const search = useSearchParams();
-  const financeHref = pathname === financedSalesPath && search.get("vista") === "caja" ? financedCashPath : pathname;
+  const financeHref = pathname;
   const financeSection = financeLinks.find(link => link.href === financeHref);
   const financeDetail = !!financeSection && pathname !== routes.finanzas;
   const module = financeSection ? "finanzas" : (Object.keys(routes) as Module[]).find((item) => routes[item] === pathname) ?? "pulso";
@@ -48,6 +45,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
     };
   }, []);
   const [drawer, setDrawer] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const today = businessDate();
   const firstOfMonth = `${today.slice(0, 7)}-01`;
@@ -55,10 +53,10 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState({ start: filters.start, end: filters.end });
   const status = session.sync?.status;
   const lastSync = session.sync?.last_sync_at;
-  const simulated = session.tenant?.is_demo || pathname === financedSalesPath;
+  const simulated = !!session.tenant?.is_demo;
   const syncLabel = simulated ? "Datos de demostración"
     : status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
-    : status === "healthy" ? "Odoo 17 · Sincronizado"
+    : status === "healthy" ? `${{ odoo_17: "Odoo 17", profit_plus: "Profit Plus" }[session.sync?.erp_type ?? "odoo_17"]} · Sincronizado`
       : status === "error" ? "Error de sincronización"
         : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
@@ -69,26 +67,21 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const activeFilters = { ...filters, company: company ? filters.company : "",
     warehouse: warehouses.includes(filters.warehouse) ? filters.warehouse : "", channel: hasDualChannels ? filters.channel : "" as const };
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
+  const financeTabs = financeLinks.filter(link =>
+    (link.href !== cashPlannerPath || (session.role === "owner_admin" && session.tenant?.plan_tier !== "pulso")) &&
+    // Las ventas financiadas aún no tienen datos reales: solo la empresa demo muestra la simulación.
+    (link.href !== financedSalesPath || !!session.tenant?.is_demo));
   function financeNavigation(sidebar: boolean) {
-    const links = financeLinks.filter(link =>
-      (!sidebar || link.href !== routes.finanzas) &&
-      (link.href !== cashPlannerPath || (session.role === "owner_admin" && session.tenant?.plan_tier === "estratega"))
-    );
+    const links = financeTabs.filter(link => !sidebar || link.href !== routes.finanzas);
+    if (financeTabs.length < 2) return null;
     return <ul aria-label="Vistas de Finanzas" className={sidebar
       ? "ml-5 grid border-l border-sidebar/20 pl-2"
-      : "grid grid-cols-2 gap-1 px-4 pb-2 sm:flex sm:px-6"}>
-      {links.map(link => <li key={link.href}>
+      : "flex gap-1 overflow-x-auto px-4 pb-2 sm:px-6"}>
+      {links.map(link => <li key={link.href} className="shrink-0">
         <Link href={link.href} aria-current={link.href === financeHref ? "page" : undefined}
-          onNavigate={event => {
-            setDrawer(false);
-            if (pathname === financedSalesPath && link.href.startsWith(financedSalesPath)) {
-              event.preventDefault();
-              if (link.href !== financeHref) window.history.pushState(null, "", link.href);
-              window.scrollTo(0, 0);
-            }
-          }}
-          className={cn("flex min-h-9 items-center rounded-lg px-3 text-[13px] focus-visible:outline-2 focus-visible:outline-primary",
-            sidebar ? "hover:bg-white/70" : "justify-center bg-canvas sm:justify-start",
+          onNavigate={() => setDrawer(false)}
+          className={cn("flex min-h-9 items-center rounded-lg px-3 text-[13px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-primary",
+            sidebar ? "hover:bg-white/70" : "bg-canvas",
             link.href === financeHref && (sidebar ? "bg-white font-bold text-primary" : "bg-brand-soft font-bold text-primary"))}>
           {link.label}
         </Link>
@@ -132,7 +125,9 @@ export function ClientShell({ children }: { children: ReactNode }) {
             <div><h1 className="max-sm:text-xl">{financeDetail ? financeSection?.label : labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            {visibleFilters && <>
+            {visibleFilters && <Button variant="outline" className="sm:hidden" aria-expanded={filtersOpen} aria-controls="portal-filters"
+              onClick={() => setFiltersOpen(!filtersOpen)}>Filtros<SolarIcon name="alt-arrow-down" size={16} /></Button>}
+            {visibleFilters && <div id="portal-filters" className={cn("flex flex-wrap items-center gap-2.5", !filtersOpen && "max-sm:hidden")}>
               <details key={pathname} className="relative" onKeyDown={(event) => {
                 if (event.key === "Escape" && event.currentTarget.open) {
                   event.preventDefault();
@@ -178,7 +173,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
                 <option value="wholesale">{channelLabels.wholesale}</option>
                 <option value="retail">{channelLabels.retail}</option>
               </select></label>}
-            </>}
+            </div>}
             <span role="status" className={cn("pill", (simulated || status === "healthy") && "border-transparent bg-teal-soft text-[#005049]", !simulated && status === "error" && "border-transparent bg-crimson-soft text-[#920028]", !simulated && status === "syncing" && "border-transparent bg-brand-soft text-primary")}
               title={!simulated && lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
               <span className={cn("size-2 rounded-full bg-slate-400", (simulated || status === "healthy") && "bg-teal", !simulated && status === "error" && "bg-crimson", !simulated && status === "syncing" && "bg-primary motion-safe:animate-pulse")} />

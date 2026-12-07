@@ -203,8 +203,6 @@ export function LandingPage() {
             </div>
           </section>
 
-          <CashDemo onDemo={() => openDemo("Estratega · Piloto de ventas financiadas")} />
-
           <section id="como-funciona" className={styles.section} aria-labelledby="compare-title">
             <div className={styles.container}>
               <div className={styles.sectionHeading}>
@@ -239,6 +237,8 @@ export function LandingPage() {
               </motion.div>
             </div>
           </section>
+
+          <CashDemo onDemo={() => openDemo("Piloto de ventas financiadas")} />
 
           <section id="agente-ia" className={`${styles.section} ${styles.agentSection}`} aria-labelledby="agent-title">
             <div className={`${styles.container} ${styles.agentLayout}`}>
@@ -281,7 +281,7 @@ export function LandingPage() {
                         </li>
                       ))}</ul>
                       {name === "Estratega" && <a className={styles.textLink} href="#ventas-financiadas">
-                        Ver la proyección de ventas financiadas <SolarIcon name="arrow-right" size={16} />
+                        Ver el piloto de ventas financiadas <SolarIcon name="arrow-right" size={16} />
                       </a>}
                     </motion.article>
                   );

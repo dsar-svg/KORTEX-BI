@@ -23,10 +23,10 @@ export function ReportExport({ source, title, context, filename, excelPath, exce
   }
   return <div className="flex flex-wrap items-center gap-2">
     <Button variant="outline" disabled={!!busy} onClick={() => void download("excel")}>
-      <SolarIcon name="download" />{busy === "excel" ? "Exportando…" : "Exportar a Excel"}
+      <SolarIcon name="download" />{busy === "excel" ? "Exportando…" : <><span className="max-sm:hidden">Exportar a </span>Excel</>}
     </Button>
     <Button variant="outline" disabled={!!busy} onClick={() => void download("pdf")}>
-      <SolarIcon name="download" />{busy === "pdf" ? "Exportando…" : "Exportar a PDF"}
+      <SolarIcon name="download" />{busy === "pdf" ? "Exportando…" : <><span className="max-sm:hidden">Exportar a </span>PDF</>}
     </Button>
     {error && <span className="text-xs text-crimson" role="alert">{error}</span>}
   </div>;

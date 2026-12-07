@@ -13,7 +13,7 @@ import { DashboardSkeleton } from "@/components/ui/dashboard-skeleton";
 import { ReportAvailability } from "@/components/ui/report-availability";
 import { ReportExport } from "@/components/ui/report-export";
 import { WorkingCapital } from "@/components/analytics/working-capital";
-import { api, ApiError, labels, channelLabels, type AnalyticsData } from "@/lib/api";
+import { api, ApiError, cashPlannerPath, labels, channelLabels, type AnalyticsData } from "@/lib/api";
 import { localDate, money, number } from "@/lib/utils";
 
 type AnalyticsModule = "pulso" | "ventas" | "finanzas" | "inventario";
@@ -158,7 +158,7 @@ function Sales({ data, excelPath }: { data: AnalyticsData; excelPath: string }) 
 
 function Finance({ data, excelPath }: { data: AnalyticsData; excelPath: string }) {
   const { metrics: m, currency } = data;
-  const { role } = useSession();
+  const { role, tenant } = useSession();
   const [detail, setDetail] = useState(false);
   const rows = (detail ? data.overdue_invoices : data.overdue_customers) ?? [];
   const columns = detail ? invoiceColumns : overdueCustomerColumns;
@@ -181,7 +181,9 @@ function Finance({ data, excelPath }: { data: AnalyticsData; excelPath: string }
         <BusinessChart kind="bar" rows={data.aging ?? []} label="period" currency={currency} series={[amount]} />
       </Panel>
       {role !== "sales_rep" && <Panel title="Vencimientos en los próximos 30 días"
-        detail={hasOutflows ? "Facturas por cobrar y por pagar, agrupadas por vencimiento" : "Importes de facturas por cobrar según su fecha de vencimiento"}>
+        detail={hasOutflows ? "Facturas por cobrar y por pagar, agrupadas por vencimiento" : "Importes de facturas por cobrar según su fecha de vencimiento"}
+        action={role === "owner_admin" && tenant?.plan_tier !== "pulso" && <Link href={cashPlannerPath} className="flex items-center gap-1 text-xs font-semibold text-primary">
+          Ver proyección de caja <SolarIcon name="arrow-right" size={14} /></Link>}>
         <BusinessChart kind="bar" rows={cashflow} label="period" currency={currency}
           series={hasOutflows ? [{ key: "outflow", name: "Salidas" }, { key: "amount", name: "Entradas" }] : [{ key: "amount", name: "Entradas previstas" }]} />
       </Panel>}

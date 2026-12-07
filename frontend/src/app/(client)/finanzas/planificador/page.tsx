@@ -26,7 +26,8 @@ export default function CashPlannerPage() {
   const [days, setDays] = useState("30");
   const [delay, setDelay] = useState("0");
   const company = companies.find(({ id }) => id === requestedCompany) ?? companies[0];
-  const ready = role === "owner_admin" && tenant?.plan_tier === "estratega";
+  const ready = role === "owner_admin" && tenant?.plan_tier !== "pulso";
+  const scenarios = tenant?.plan_tier === "estratega";
   const query = new URLSearchParams({ days, delay, ...(company ? { company_id: String(company.id) } : {}) }).toString();
   const lastSync = sync?.last_sync_at;
   const [result, setResult] = useState<{ key: string; data?: CashPlan; error?: string }>();
@@ -45,8 +46,8 @@ export default function CashPlannerPage() {
   if (!ready) return <main className="workspace">
     <Card className="grid max-w-xl gap-3 p-6">
       <span className="icon-tile"><SolarIcon name="lock-keyhole" /></span>
-      <h2>{role === "owner_admin" ? "Disponible en el Plan Estratega" : "Disponible para Dirección"}</h2>
-      <p className="text-sm text-muted">Proyecta tus cobros y pagos a 30, 60 y 90 días por razón social.</p>
+      <h2>{role === "owner_admin" ? "Disponible desde el Plan Brújula" : "Disponible para Dirección"}</h2>
+      <p className="text-sm text-muted">Proyecta tus cobros y pagos semana a semana por razón social. Estratega agrega horizontes de 60 y 90 días y escenarios de atraso.</p>
       <Link className="pill w-fit text-primary" href={role === "owner_admin" ? "/suscripcion" : "/finanzas"}>
         {role === "owner_admin" ? "Ver planes" : "Volver a Finanzas"}
       </Link>
@@ -62,23 +63,24 @@ export default function CashPlannerPage() {
         <div><h2 className="text-xl">Proyección de caja por semana</h2>
           <p className="mt-1 text-sm text-slate-300">Parte del saldo de bancos y caja. Suma las facturas por cobrar al vencimiento y descuenta las facturas pendientes de proveedores con vencimiento en el ERP.</p></div>
       </div>
-      <div className="grid gap-3 text-ink sm:grid-cols-3">
+      <div className={`grid gap-3 text-ink ${scenarios ? "sm:grid-cols-3" : "sm:grid-cols-[2fr_1fr]"}`}>
         <label className="field-label text-slate-200">Razón social
           {companies.length ? <select className="field bg-white text-ink" value={company?.id ?? ""} onChange={(event) => setRequestedCompany(Number(event.target.value))}>
             {companies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select> : <span className="field block bg-white text-ink">{tenant?.company_name}</span>}
         </label>
         <label className="field-label text-slate-200">Horizonte
-          <select className="field bg-white text-ink" value={days} onChange={(event) => setDays(event.target.value)}>
+          {scenarios ? <select className="field bg-white text-ink" value={days} onChange={(event) => setDays(event.target.value)}>
             {["30", "60", "90"].map((value) => <option key={value} value={value}>{value} días</option>)}
-          </select>
+          </select> : <span className="field block bg-white text-ink">30 días</span>}
         </label>
-        <label className="field-label text-slate-200">Escenario de cobro
+        {scenarios && <label className="field-label text-slate-200">Escenario de cobro
           <select className="field bg-white text-ink" value={delay} onChange={(event) => setDelay(event.target.value)}>
             <option value="0">Al vencimiento</option><option value="7">Atraso de 7 días</option><option value="14">Atraso de 14 días</option>
           </select>
-        </label>
+        </label>}
       </div>
+      {!scenarios && <p className="text-xs text-slate-300">Los horizontes de 60 y 90 días y los escenarios de atraso están en el <Link href="/suscripcion" className="font-semibold text-[#5eead4] hover:underline">Plan Estratega</Link>.</p>}
     </section>
     {!current && <DashboardSkeleton module="finanzas" embedded />}
     {current?.error && <p role="alert" className="notice-error">{current.error}</p>}
@@ -91,18 +93,29 @@ function CashResults({ data }: { data: Extract<CashPlan, { has_snapshot: true }>
   const { currency, weeks, payables_available: payables } = data;
   const closing = weeks.at(-1)?.balance;
   const firstDeficit = weeks.find(({ balance }) => balance != null && Number(balance) < 0);
+  const nextReceipt = weeks.find(({ receipts }) => Number(receipts) > 0);
   const chartRows = weeks.map((week) => ({ ...week, period: localDate(week.start) }));
   return <>
-    <div className="grid gap-3 sm:grid-cols-3">
-      {[
-        ["Saldo inicial contabilizado", data.opening_balance], ["Saldo al cierre del escenario", closing],
-        ["Cartera ya vencida fuera del escenario", data.overdue_receivables],
-      ].map(([label, amount]) => <Card key={label} className="grid gap-2">
-        <p className="text-sm text-muted">{label}</p><strong className="text-2xl tabular-nums text-navy">{money(amount, currency)}</strong>
-      </Card>)}
+    <div className="grid gap-4 md:grid-cols-2" aria-live="polite">
+      <Card className="grid content-start gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-muted"><SolarIcon name="calendar" size={18} /> Próximos cobros esperados</h2>
+        <strong className="text-3xl tabular-nums text-navy">{nextReceipt ? money(nextReceipt.receipts, currency) : "Sin cobros por vencer"}</strong>
+        <p className="text-sm text-muted">{nextReceipt ? `Facturas que vencen entre el ${localDate(nextReceipt.start)} y el ${localDate(nextReceipt.end)}` : "No hay facturas por cobrar con vencimiento en este horizonte."}</p>
+      </Card>
+      <Card className={`grid content-start gap-2 ${firstDeficit ? "bg-crimson-soft" : closing != null ? "bg-teal-soft" : ""}`}>
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-muted">
+          <SolarIcon name={firstDeficit ? "danger-triangle" : "check-circle"} size={18} /> ¿Alcanza la caja?</h2>
+        <strong className={`text-3xl tabular-nums ${firstDeficit ? "text-crimson" : "text-navy"}`}>
+          {firstDeficit ? `Faltan ${money(-Number(firstDeficit.balance), currency)}` : closing != null ? "Sí, en todo el horizonte" : "Sin datos suficientes"}</strong>
+        <p className="text-sm text-muted">{firstDeficit ? `Saldo negativo al cierre de la semana del ${localDate(firstDeficit.start)}.`
+          : closing != null ? `Saldo proyectado al cierre: ${money(closing, currency)}.`
+          : "Se necesita el saldo de bancos y caja y los vencimientos de proveedores del ERP."}</p>
+      </Card>
     </div>
-    {firstDeficit && <p className="notice-error" role="status">El escenario proyecta un saldo negativo al cierre de la semana del {localDate(firstDeficit.start)}.</p>}
-    {closing == null && <p role="status" className="empty">El saldo proyectado requiere una posición de caja y vencimientos de proveedores completos.</p>}
+    <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+      <div className="flex gap-1.5"><dt className="text-muted">Saldo inicial contabilizado:</dt><dd className="font-semibold tabular-nums">{money(data.opening_balance, currency)}</dd></div>
+      <div className="flex gap-1.5"><dt className="text-muted">Cartera vencida fuera del escenario:</dt><dd className="font-semibold tabular-nums">{money(data.overdue_receivables, currency)}</dd></div>
+    </dl>
     {weeks.some(week => week.balance != null) && <Card className="grid gap-4">
       <h2>Evolución del saldo proyectado</h2>
       <BusinessChart kind="line" zeroLine rows={chartRows} label="period" currency={currency}

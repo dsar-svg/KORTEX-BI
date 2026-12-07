@@ -118,8 +118,10 @@ async def cash_planner(
     await db.commit()
     await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
     tenant = await require_module("finanzas", owner, db)
-    if tenant.plan_tier != PlanTier.ESTRATEGA:
-        raise HTTPException(403, "El planificador de caja está disponible en Estratega.")
+    if tenant.plan_tier == PlanTier.PULSO:
+        raise HTTPException(403, "La proyección de caja está disponible desde el Plan Brújula.")
+    if tenant.plan_tier == PlanTier.BRUJULA and (days != 30 or delay):
+        raise HTTPException(403, "Los horizontes de 60 y 90 días y los escenarios de atraso están disponibles en Estratega.")
     companies = company_scope(tenant, owner, company_id)
     if len(companies) != 1:
         raise HTTPException(422, "Selecciona una razón social para proyectar la caja.")

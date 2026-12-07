@@ -1,3 +1,5 @@
+import { businessDate } from "@/lib/utils";
+
 export type CollectionMode = "weekly" | "installments";
 export type Delay = "history" | "0" | "7" | "14";
 
@@ -47,7 +49,13 @@ const operations = [
 ];
 
 const dateFormat = new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", timeZone: "UTC" });
-export const cashDate = (day: number) => dateFormat.format(new Date(Date.UTC(2026, 11, 7 + day)));
+const rangeFormat = new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const [year, month, date] = businessDate().split("-").map(Number);
+// La simulación arranca el lunes de la semana actual para que sus fechas nunca queden en el pasado.
+const monday = date - (new Date(Date.UTC(year, month - 1, date)).getUTCDay() + 6) % 7;
+const at = (day: number) => new Date(Date.UTC(year, month - 1, monday + day));
+export const cashDate = (day: number) => dateFormat.format(at(day));
+export const cashRange = `${rangeFormat.format(at(0))} – ${rangeFormat.format(at(operations.length * 7 - 1))}`;
 
 export function cashDemo(mode: CollectionMode, delay: Delay, confirmed: boolean) {
   const sales = agreements.map(sale => {

@@ -17,7 +17,7 @@ export interface Session {
   companies: { id: number; name: string; warehouses: string[] }[];
   must_change_password: boolean;
   tenant: { id: string; company_name: string; plan_tier: Plan; plan_name: string; base_currency: string; has_dual_sales_channels: boolean; is_demo: boolean } | null;
-  sync: { status: "healthy" | "error" | "syncing" | null; last_sync_at: string | null; sales_rules_revision?: string; plan_tier?: Plan } | null;
+  sync: { status: "healthy" | "error" | "syncing" | null; last_sync_at: string | null; sales_rules_revision?: string; plan_tier?: Plan; erp_type?: "odoo_17" | "profit_plus" } | null;
 }
 
 export interface AnalyticsData {

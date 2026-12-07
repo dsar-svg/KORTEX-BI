@@ -26,14 +26,14 @@ async def tenant_sync_status(db: AsyncSession, tenant: Tenant):
     if tenant.is_demo:
         return {"status": "healthy", "last_sync_at": tenant.demo_data_updated_at, "plan_tier": tenant.plan_tier}
     row = (await db.execute(select(
-        ERPConnection.sync_status, ERPConnection.last_sync_at,
+        ERPConnection.sync_status, ERPConnection.last_sync_at, ERPConnection.erp_type,
         func.pg_try_advisory_xact_lock_shared(sync_lock_key(tenant.id)).label("idle"),
     ).where(ERPConnection.tenant_id == tenant.id))).one_or_none()
     if row is None:
         return None
     revision = blake2s(str(tenant.sales_exclusion_ids).encode(), digest_size=12).hexdigest()
     return {"status": row.sync_status if row.idle else "syncing", "last_sync_at": row.last_sync_at,
-            "sales_rules_revision": revision}
+            "sales_rules_revision": revision, "erp_type": row.erp_type}
 
 
 async def has_snapshot(db: AsyncSession, tenant_id: UUID, company_ids: list[int]) -> bool:

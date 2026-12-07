@@ -1,11 +1,19 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { CashSimulator } from "@/components/landing/cash-demo";
+import { useSession } from "@/components/layout/session";
+import { Card } from "@/components/ui/card";
+import { SolarIcon } from "@/components/ui/solar-icon";
 
 export default function FinancedSalesPage() {
-  const search = useSearchParams();
+  const { tenant } = useSession();
+  // shortcut: solo la empresa demo ve la simulación; conectar datos reales de Cashea cuando exista la fuente.
+  if (tenant?.is_demo) return <main className="workspace"><CashSimulator /></main>;
   return <main className="workspace">
-    <CashSimulator portalView={search.get("vista") === "caja" ? "cash" : "sales"} />
+    <Card className="grid max-w-xl gap-3 p-6">
+      <span className="icon-tile"><SolarIcon name="calendar" /></span>
+      <h2>Ventas financiadas</h2>
+      <p className="text-sm text-muted">Verás aquí las ventas con Cashea y otras financiadoras, sus cuotas y cuándo entra cada cobro, cuando tu empresa tenga esa fuente conectada.</p>
+    </Card>
   </main>;
 }
