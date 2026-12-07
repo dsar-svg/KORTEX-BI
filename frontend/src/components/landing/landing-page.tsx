@@ -288,7 +288,7 @@ export function LandingPage() {
                 })}
               </motion.div>
               <div className={styles.setup}>
-                <div className={styles.setupTitle}><SolarIcon name="settings" size={26} /><div><h3>Implementación Llave en Mano</h3><p>Pago único según la complejidad de tu ERP</p></div></div>
+                <div className={styles.setupTitle}><SolarIcon name="settings" size={26} /><div><h3>Implementación Llave en Mano</h3><p>Pago único según tu ERP o el estado de tus datos</p></div></div>
                 <dl>{setup.map(([erp, price]) => <div key={erp}><dt>{erp}</dt><dd>Desde {price}</dd></div>)}</dl>
               </div>
             </div>

@@ -327,7 +327,7 @@
 .setupTitle svg { color: var(--teal-text); flex: none; }
 .setup h3 { font-size: 15px; font-weight: 750; line-height: 1.25; }
 .setup p { margin-top: 3px; color: var(--muted); font-size: 12px; }
-.setup dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.setup dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .setup dl > div { padding-left: 12px; border-left: 1px solid var(--line); }
 .setup dt { font-size: 11px; font-weight: 650; color: var(--muted); }
 .setup dd { font-size: 14px; font-weight: 760; color: var(--teal-text); }
@@ -467,7 +467,7 @@
   .moduleFact strong { font-size: 23px; }
   .trustSecurity { gap: 3px 6px; }
   .trustSecurity span + span::before { margin-right: 6px; }
-  .setup dl { gap: 5px; }
+  .setup dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
   .setup dl > div { padding-left: 7px; }
 }
 

@@ -23,13 +23,13 @@ BRUJULA_MODULES = PULSO_MODULES | {"inventario", "clientes"}
 
 PLANS = {
     PlanTier.PULSO: Plan(
-        id=PlanTier.PULSO, name="Pulso", monthly_usd=69, annual_usd=690,
+        id=PlanTier.PULSO, name="Pulso", monthly_usd=105, annual_usd=1050,
         sync_minutes=1440, user_limit=3, warehouse_limit=1, legal_entity_limit=1,
         features=("Pulso Ejecutivo", "Ventas Top 10", "Cartera vencida (+30 días)",
                   "Días promedio hasta liquidar una factura"), modules=PULSO_MODULES,
     ),
     PlanTier.BRUJULA: Plan(
-        id=PlanTier.BRUJULA, name="Brújula", monthly_usd=139, annual_usd=1390,
+        id=PlanTier.BRUJULA, name="Brújula", monthly_usd=210, annual_usd=2100,
         sync_minutes=240, user_limit=10, warehouse_limit=None, legal_entity_limit=2,
         features=(
             "Todo lo incluido en Pulso",
@@ -42,7 +42,7 @@ PLANS = {
         ), modules=BRUJULA_MODULES, badge="Más Popular",
     ),
     PlanTier.ESTRATEGA: Plan(
-        id=PlanTier.ESTRATEGA, name="Estratega", monthly_usd=249, annual_usd=2490,
+        id=PlanTier.ESTRATEGA, name="Estratega", monthly_usd=375, annual_usd=3750,
         sync_minutes=30, user_limit=None, warehouse_limit=None, legal_entity_limit=5,
         features=("Todo lo incluido en Brújula",
                   "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
@@ -65,14 +65,19 @@ def plan_catalog():
 ERP_SETUP_TIERS = (
     {
         "id": "tier_1", "label": "Tier 1 · Nube / API", "examples": "Odoo 17",
-        "prices_usd": {PlanTier.PULSO: 150, PlanTier.BRUJULA: 250, PlanTier.ESTRATEGA: 350}, "range_usd": None,
+        "prices_usd": {PlanTier.PULSO: 225, PlanTier.BRUJULA: 375, PlanTier.ESTRATEGA: 525}, "range_usd": None,
     },
     {
         "id": "tier_2", "label": "Tier 2 · Servidor local SQL", "examples": "Profit Plus / Galac",
-        "prices_usd": {PlanTier.PULSO: 280, PlanTier.BRUJULA: 380, PlanTier.ESTRATEGA: 480}, "range_usd": None,
+        "prices_usd": {PlanTier.PULSO: 420, PlanTier.BRUJULA: 570, PlanTier.ESTRATEGA: 720}, "range_usd": None,
     },
     {
         "id": "tier_3", "label": "Tier 3 · Legacy / Multi-base compleja", "examples": "Saint / SAP B1",
-        "prices_usd": None, "range_usd": {"min": 400, "max": 700},
+        "prices_usd": None, "range_usd": {"min": 600, "max": 1050},
+    },
+    {
+        # Sin ERP: el equipo estandariza hojas de cálculo, POS y registros manuales.
+        "id": "no_erp", "label": "Sin sistema administrativo", "examples": "Excel / POS / cuadernos",
+        "prices_usd": None, "range_usd": {"min": 600, "max": 1050},
     },
 )

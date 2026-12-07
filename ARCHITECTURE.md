@@ -113,9 +113,9 @@ El sistema separa completamente la administración técnica interna (realizada e
 ## 7. Lógica de Planes y Feature Flags
 | Plan | Mensual | Anual | Alcance comercial |
 |---|---:|---:|---|
-| Pulso | $69 | $690 | 1 razón social y 1 almacén, sincronización cada 24 h, Pulso Ejecutivo, Ventas Top 10, cartera vencida (+30 días), días hasta liquidar una factura, hasta 3 usuarios |
-| Brújula · Más Popular | $139 | $1,390 | Todo Pulso, hasta 2 razones sociales y múltiples almacenes, sincronización cada 4 h, Inventario y Rotación, Clientes, proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores, hasta 10 usuarios con roles granulares |
-| Estratega | $249 | $2,490 | Todo Brújula, hasta 5 razones sociales y múltiples almacenes, sincronización cada 30 min, Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
+| Pulso | $105 | $1,050 | 1 razón social y 1 almacén, sincronización cada 24 h, Pulso Ejecutivo, Ventas Top 10, cartera vencida (+30 días), días hasta liquidar una factura, hasta 3 usuarios |
+| Brújula · Más Popular | $210 | $2,100 | Todo Pulso, hasta 2 razones sociales y múltiples almacenes, sincronización cada 4 h, Inventario y Rotación, Clientes, proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores, hasta 10 usuarios con roles granulares |
+| Estratega | $375 | $3,750 | Todo Brújula, hasta 5 razones sociales y múltiples almacenes, sincronización cada 30 min, Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso, Agente Estratega con IA conversacional ilimitada, usuarios ilimitados y soporte VIP |
 
 El catálogo en `backend/app/core/plans.py` reúne las tarifas en USD, los límites de usuarios, los módulos habilitados y las condiciones comerciales. La vista `/suscripcion` usa `GET /api/billing/subscription` con acceso de `owner_admin`. La consola consulta `GET /api/superadmin/pricing` para el selector y el setup único.
 
@@ -123,6 +123,7 @@ La migración `0009` agrega `invoice_receipts` y `vendor_settlements`. Odoo apor
 
 | Complejidad del ERP | Pulso | Brújula | Estratega |
 |---|---:|---:|---:|
-| Tier 1 · Nube / API (Odoo 17) | $150 | $250 | $350 |
-| Tier 2 · Servidor local SQL (Profit Plus / Galac) | $280 | $380 | $480 |
-| Tier 3 · Legacy / Multi-base compleja (Saint / SAP B1) | $400–$700 | $400–$700 | $400–$700 |
+| Tier 1 · Nube / API (Odoo 17) | $225 | $375 | $525 |
+| Tier 2 · Servidor local SQL (Profit Plus / Galac) | $420 | $570 | $720 |
+| Tier 3 · Legacy / Multi-base compleja (Saint / SAP B1) | $600–$1,050 | $600–$1,050 | $600–$1,050 |
+| Sin sistema administrativo (Excel / POS / cuadernos) | $600–$1,050 | $600–$1,050 | $600–$1,050 |

@@ -190,9 +190,9 @@ Dirección consulta el plan activo y las tarifas en **Suscripción y Facturació
 
 | Plan | Mensual | Anual | Finanzas |
 |---|---:|---:|---|
-| Pulso | $69 | $690 | Cartera vencida y días promedio hasta liquidar una factura |
-| Brújula · Más Popular | $139 | $1,390 | Proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores |
-| Estratega | $249 | $2,490 | Todo Brújula y Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso |
+| Pulso | $105 | $1,050 | Cartera vencida y días promedio hasta liquidar una factura |
+| Brújula · Más Popular | $210 | $2,100 | Proyección de caja a 30 días, días entre abonos, cobro ponderado por monto y días de pago a proveedores |
+| Estratega | $375 | $3,750 | Todo Brújula y Planificador de Caja a 30, 60 y 90 días por razón social con escenarios de atraso |
 
 ## Capital de trabajo y planificación de caja
 

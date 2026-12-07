@@ -35,12 +35,12 @@ export const plans: {
   featured?: boolean;
 }[] = [
   {
-    name: "Pulso", monthly: 69, annual: 690, icon: "chart-square",
+    name: "Pulso", monthly: 105, annual: 1050, icon: "chart-square",
     description: "Para pymes y equipos que quieren revisar ventas y cobranza desde una sola sede.",
     features: ["1 razón social y 1 almacén", "Sincronización cada 24 h", "Pulso Ejecutivo y Ventas Top 10", "Cartera vencida (+30 días)", "Días promedio hasta liquidar una factura", "Hasta 3 usuarios"],
   },
   {
-    name: "Brújula", monthly: 139, annual: 1390, icon: "graph-up", featured: true,
+    name: "Brújula", monthly: 210, annual: 2100, icon: "graph-up", featured: true,
     description: "Para equipos que necesitan controlar inventario, cobranza y pagos a proveedores.",
     features: [
       "Todo Pulso, hasta 2 razones sociales y múltiples almacenes", "Sincronización cada 4 h",
@@ -50,7 +50,7 @@ export const plans: {
     ],
   },
   {
-    name: "Estratega", monthly: 249, annual: 2490, icon: "stars",
+    name: "Estratega", monthly: 375, annual: 3750, icon: "stars",
     description: "Para grupos que quieren anticipar faltantes de caja y consultar sus datos con IA.",
     features: [
       "Todo Brújula, hasta 5 razones sociales y múltiples almacenes", "Sincronización cada 30 min",
@@ -61,9 +61,10 @@ export const plans: {
 ];
 
 export const setup = [
-  ["Odoo / Nube", "$150"],
-  ["Profit Plus / SQL Local", "$280"],
-  ["Legacy / Saint", "$400"],
+  ["Odoo / Nube", "$225"],
+  ["Profit Plus / SQL Local", "$420"],
+  ["Legacy / Saint", "$600"],
+  ["Sin sistema / Excel", "$600"],
 ];
 
 export const demoQuestions = [

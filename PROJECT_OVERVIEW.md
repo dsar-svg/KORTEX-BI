@@ -47,7 +47,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
 
 ### Suscripción Mensual (Recurrente)
 
-#### 1. Plan Pulso — \$69 / mes *(o \$690 / año — 2 meses gratis)*
+#### 1. Plan Pulso — $105 / mes *(o $1,050 / año — 2 meses gratis)*
 * **Ideal para:** Empresas de una sola sede o dueños que buscan dejar de pedir reportes manuales y monitorear el pulso diario del negocio.
 * **Alcance:**
   * Conexión a 1 base de datos ERP (sincronización diaria cada 24h).
@@ -56,7 +56,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
   * **Cartera:** Saldos vencidos y días promedio desde la emisión hasta que se liquida la factura.
   * Hasta **3 usuarios** incluidos y exportación limpia en Excel/PDF.
 
-#### 2. Plan Brújula — \$139 / mes *(o \$1,390 / año — Más Popular)*
+#### 2. Plan Brújula — $210 / mes *(o $2,100 / año — Más Popular)*
 * **Ideal para:** Empresas en expansión con varios almacenes, sucursales y fuerza de ventas activa que necesitan control operativo y separación por canal.
 * **Alcance:**
   * Todo lo incluido en el **Plan Pulso**.
@@ -67,7 +67,7 @@ Las empresas comerciales en crecimiento —especialmente **ferreterías, distrib
   * **Control de Roles Granular:** Permisos personalizados para Gerentes de Área y Vendedores (cada vendedor ve únicamente su propia cartera y ventas).
   * Hasta **10 usuarios** incluidos.
 
-#### 3. Plan Estratega — \$249 / mes *(o \$2,490 / año — Inteligencia Artificial)*
+#### 3. Plan Estratega — $375 / mes *(o $3,750 / año — Inteligencia Artificial)*
 * **Ideal para:** Empresas consolidadas, distribuidoras y grupos comerciales que desean velocidad máxima de análisis y toma de decisiones asistida por IA.
 * **Alcance:**
   * Todo lo incluido en el **Plan Brújula**.
@@ -84,9 +84,10 @@ El costo de implementación inicial se cobra una sola vez al activar la cuenta y
 
 | Nivel de Complejidad del ERP | Ejemplos de ERPs | Plan Pulso | Plan Brújula | Plan Estratega |
 | :--- | :--- | :---: | :---: | :---: |
-| **Nivel 1 — Nube / API Moderna** *(Conexión remota directa)* | **Odoo 17 / 18**, Alegra, Siigo, QuickBooks | **\$150** | **\$250** | **\$350** |
-| **Nivel 2 — Servidor Local SQL** *(Requiere agente conector en Windows)* | **Profit Plus**, Galac, Valery | **\$280** | **\$380** | **\$480** |
-| **Nivel 3 — Legacy / Multi-Base Compleja** *(Múltiples RIFs o bases antiguas)* | **Saint**, SAP Business One | **\$400–\$700** | **\$400–\$700** | **\$400–\$700** |
+| **Nivel 1 — Nube / API Moderna** *(Conexión remota directa)* | **Odoo 17 / 18**, Alegra, Siigo, QuickBooks | **\$225** | **\$375** | **\$525** |
+| **Nivel 2 — Servidor Local SQL** *(Requiere agente conector en Windows)* | **Profit Plus**, Galac, Valery | **\$420** | **\$570** | **\$720** |
+| **Nivel 3 — Legacy / Multi-Base Compleja** *(Múltiples RIFs o bases antiguas)* | **Saint**, SAP Business One | **\$600–\$1,050** | **\$600–\$1,050** | **\$600–\$1,050** |
+| **Sin sistema administrativo** *(Estandarizamos Excel, POS y registros manuales)* | Excel, punto de venta, cuadernos | **\$600–\$1,050** | **\$600–\$1,050** | **\$600–\$1,050** |
 
 * **Nota sobre clasificación Mayor vs. Detal:** Incluida sin costo adicional dentro del Setup cuando el ERP del cliente ya diferencia los canales por diario, equipo de ventas o lista de precios. Si requiere ingeniería de reglas personalizadas para clasificar facturas históricamente mezcladas, aplica un ajuste único de **+\$100 USD** en la implementación.
 
