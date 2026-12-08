@@ -29,7 +29,7 @@ type Tenant = {
   wholesale_erp_values: string[]; retail_erp_values: string[];
 };
 type Connector = {
-  id: string; tenant_id: string; erp_type: "odoo_17" | "profit_plus"; url: string; db_name: string; username: string;
+  id: string; tenant_id: string; erp_type: "odoo_17" | "profit_plus" | "excel"; url: string; db_name: string; username: string;
   last_sync_at: string | null; sync_status: "healthy" | "error" | null; last_error_message: string | null;
 };
 type SyncLog = { id: string; occurred_at: string; action: string; succeeded: boolean; message: string };
@@ -177,11 +177,12 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
     } catch (error) { setNotice({ error: true, text: error instanceof Error ? error.message : "No se pudieron guardar las credenciales." }); }
     finally { setPending(""); }
   }
-  async function run(action: "test-connection" | "sync-now") {
+  async function run(action: "test-connection" | "sync-now" | "import-excel", file?: File) {
     setPending(action);
     setNotice(null);
     try {
-      const value = await api<Connector & { message: string }>(`${base}/${action}`, { method: "POST" });
+      const value = await api<Connector & { message: string }>(`${base}/${action}`, file ?
+        { method: "POST", body: file, headers: { "Content-Type": file.type || "application/octet-stream" } } : { method: "POST" });
       onSave(value);
       if (action === "test-connection") setScopeRefresh((value) => value + 1);
       setNotice({ error: false, text: value.message });
@@ -197,6 +198,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
       setPending("");
     }
   }
+  const excel = connector?.erp_type === "excel";
   const date = (value: string) => new Intl.DateTimeFormat("es-VE", { dateStyle: "short", timeStyle: "short", timeZone: "America/Caracas" }).format(new Date(value));
   return <>
     <Card className="flex flex-wrap items-center justify-between gap-4 bg-brand-soft/60">
@@ -210,7 +212,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
           {connector?.last_sync_at && <span className="ml-2 font-mono text-xs text-muted">{date(connector.last_sync_at)}</span>}
         </div>
       </div>
-      <Button disabled={!!pending || !connector || !selected.is_active} onClick={() => void run("sync-now")}><SolarIcon name="refresh" />{pending === "sync-now" ? "Sincronizando…" : "Sincronizar ahora"}</Button>
+      <Button disabled={!!pending || !connector || excel || !selected.is_active} onClick={() => void run("sync-now")}><SolarIcon name="refresh" />{pending === "sync-now" ? "Sincronizando…" : "Sincronizar ahora"}</Button>
     </Card>
     <div className="grid gap-5 xl:grid-cols-[7fr_5fr]">
       <Card className="grid content-start gap-4">
@@ -242,7 +244,23 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
         </li>)}</ol>
       </Card>
     </div>
-    {connector && <ErpScope base={base} currency={selected.base_currency} refresh={scopeRefresh}
+    {(!connector || excel) && <Card className="grid content-start gap-4">
+      <div><h2>Carga por Excel (sin sistema administrativo)</h2><p className="mt-1 text-xs text-muted">
+        Normaliza los registros del cliente en la plantilla (hojas Inventario y Ventas) y súbela. Cada carga reemplaza los datos anteriores.</p></div>
+      {excel && notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+      <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
+        <a className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2 text-sm font-semibold" href="/api/superadmin/excel-template" download>
+          <SolarIcon name="download" />Descargar plantilla</a>
+        <label className={cn("inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white",
+          (!!pending || !selected.is_active) && "pointer-events-none opacity-50")}>
+          <SolarIcon name="archive" />{pending === "import-excel" ? "Cargando…" : "Subir Excel"}
+          <input type="file" className="sr-only" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            disabled={!!pending || !selected.is_active}
+            onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void run("import-excel", file); }} />
+        </label>
+      </div>
+    </Card>}
+    {connector && !excel && <ErpScope base={base} currency={selected.base_currency} refresh={scopeRefresh}
       onSaved={(requiresSync) => { if (requiresSync) onSave({ ...connector, sync_status: null }); }} />}
   </>;
 }

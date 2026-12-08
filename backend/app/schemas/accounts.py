@@ -72,7 +72,7 @@ class DemoTenantUpdate(BaseModel):
 
 
 class ConnectorConfig(BaseModel):
-    erp_type: ERPType = ERPType.ODOO_17
+    erp_type: Literal[ERPType.ODOO_17, ERPType.PROFIT_PLUS] = ERPType.ODOO_17  # Excel se crea con la carga del archivo
     url: AnyHttpUrl
     db_name: Name
     username: Name

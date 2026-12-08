@@ -5,7 +5,7 @@ from xmlrpc.client import Error as XMLRPCError
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import InvalidToken
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -21,6 +21,7 @@ from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant
 from app.models.accounts import DEMO_TENANT_ID, PasswordReset
 from app.schemas.accounts import ConnectorConfig, DemoTenantUpdate, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
 from app.services.demo_service import DEMO_COMPANIES, demo_scope, provision_demo, publish_demo_data, validate_demo_scope
+from app.services.excel_import import parse_workbook, template
 from app.services.sync_service import connector_adapter, persist_snapshots, sync_lock_key, sync_time
 from app.services.notification_service import queue_sync_alerts
 
@@ -320,6 +321,8 @@ async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
         raise HTTPException(404, "Configura primero la conexión ERP.")
     if not tenant.is_active:
         raise HTTPException(409, "Empresa suspendida.")
+    if connection.erp_type == ERPType.EXCEL:
+        raise HTTPException(409, "Esta empresa carga sus datos por Excel. Sube el archivo actualizado.")
     if connection.erp_type != ERPType.ODOO_17:
         raise HTTPException(501, "El conector Profit Plus aún no está disponible.")
     code, message = 200, "Autenticación y acceso a facturas verificados."
@@ -365,3 +368,53 @@ async def test_connection(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
 @router.post("/connectors/{tenant_id}/sync-now")
 async def sync_now(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
     return await run_connector(tenant_id, db, sync=True)
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_EXCEL_BYTES = 20 * 1024 * 1024
+
+
+@router.get("/excel-template")
+def excel_template():
+    return Response(template(), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="plantilla-kortex.xlsx"'})
+
+
+@router.post("/connectors/{tenant_id}/import-excel")
+async def import_excel(tenant_id: UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    if int(request.headers.get("content-length") or 0) > MAX_EXCEL_BYTES:
+        raise HTTPException(413, "El archivo supera 20 MB.")
+    content = await request.body()
+    if not content or len(content) > MAX_EXCEL_BYTES:
+        raise HTTPException(422, "Adjunta un archivo .xlsx de hasta 20 MB.")
+    if not await db.scalar(select(func.pg_try_advisory_xact_lock(sync_lock_key(tenant_id)))):
+        raise HTTPException(409, "Ya hay una sincronización en curso. Intenta de nuevo en unos segundos.")
+    tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    if tenant is None:
+        raise HTTPException(404, "Empresa no encontrada.")
+    if tenant.is_demo or not tenant.is_active:
+        raise HTTPException(409, "La empresa demo o suspendida no admite cargas.")
+    connection = await connection_for(db, tenant_id, lock=True)
+    if connection is not None and connection.erp_type != ERPType.EXCEL:
+        raise HTTPException(409, "Esta empresa ya sincroniza desde su ERP.")
+    try:
+        snapshot = await run_in_threadpool(parse_workbook, content, tenant.base_currency)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    if connection is None:
+        connection = ERPConnection(tenant_id=tenant_id, erp_type=ERPType.EXCEL, url="", db_name="", username="", encrypted_api_key="")
+        db.add(connection)
+        await db.flush()
+    if not tenant.erp_companies:
+        tenant.erp_companies = [{"id": 1, "name": tenant.company_name}]
+    async with db.begin_nested():
+        await persist_snapshots(db, tenant, [(tenant.erp_companies[0]["id"], snapshot)])
+    try:
+        async with db.begin_nested():
+            await queue_sync_alerts(db, tenant, connection.last_sync_at)
+    except SQLAlchemyError:
+        logger.exception("No se pudieron preparar las alertas para %s", tenant.id)
+    connection.last_sync_at, connection.sync_status, connection.last_error_message = sync_time(), SyncStatus.HEALTHY, None
+    message = f"Excel cargado. {len(snapshot.products)} productos y {len(snapshot.invoices)} facturas."
+    db.add(SyncLog(connection_id=connection.id, action="sync", succeeded=True, message=message))
+    await db.commit()
+    return {"message": message, **connector_data(connection)}

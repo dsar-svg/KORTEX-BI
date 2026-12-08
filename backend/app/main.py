@@ -9,16 +9,19 @@ from app.core.config import settings
 from app.core.db import engine
 from app.core.security import jwt_key
 from app.services.notification_service import alert_worker
+from app.services.sync_scheduler import sync_worker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     jwt_key()
-    worker = asyncio.create_task(alert_worker()) if settings().n8n_webhook_alerts_url else None
+    workers = [asyncio.create_task(sync_worker())]
+    if settings().n8n_webhook_alerts_url:
+        workers.append(asyncio.create_task(alert_worker()))
     try:
         yield
     finally:
-        if worker:
+        for worker in workers:
             worker.cancel()
             with suppress(asyncio.CancelledError):
                 await worker

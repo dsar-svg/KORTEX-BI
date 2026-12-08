@@ -56,7 +56,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const simulated = !!session.tenant?.is_demo;
   const syncLabel = simulated ? "Datos de demostración"
     : status === "syncing" ? (lastSync ? "Sincronizando datos" : "Sincronizando por primera vez")
-    : status === "healthy" ? `${{ odoo_17: "Odoo 17", profit_plus: "Profit Plus" }[session.sync?.erp_type ?? "odoo_17"]} · Sincronizado`
+    : status === "healthy" ? `${{ odoo_17: "Odoo 17", profit_plus: "Profit Plus", excel: "Excel" }[session.sync?.erp_type ?? "odoo_17"]} · Sincronizado`
       : status === "error" ? "Error de sincronización"
         : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";

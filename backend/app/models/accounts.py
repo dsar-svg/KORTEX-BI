@@ -29,6 +29,7 @@ class Role(StrEnum):
 class ERPType(StrEnum):
     ODOO_17 = "odoo_17"
     PROFIT_PLUS = "profit_plus"
+    EXCEL = "excel"
 
 
 class SyncStatus(StrEnum):
