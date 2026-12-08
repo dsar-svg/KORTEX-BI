@@ -1,0 +1,69 @@
+{
+  "duration": 66.3,
+  "scenes": [
+    {
+      "id": "inicio",
+      "file": "1-inicio.wav",
+      "start": 0.0,
+      "voiceStart": 0.35,
+      "voice": 6.398,
+      "duration": 7.3
+    },
+    {
+      "id": "conexion",
+      "file": "2-conexion.wav",
+      "start": 7.3,
+      "voiceStart": 7.65,
+      "voice": 10.4,
+      "duration": 11.3
+    },
+    {
+      "id": "pulso",
+      "file": "3-pulso.wav",
+      "start": 18.6,
+      "voiceStart": 18.95,
+      "voice": 8.16,
+      "duration": 9.067
+    },
+    {
+      "id": "canales",
+      "file": "4-canales.wav",
+      "start": 27.667,
+      "voiceStart": 28.017,
+      "voice": 5.625,
+      "duration": 6.533
+    },
+    {
+      "id": "capital",
+      "file": "5-capital.wav",
+      "start": 34.2,
+      "voiceStart": 34.55,
+      "voice": 5.6,
+      "duration": 6.5
+    },
+    {
+      "id": "financiadas",
+      "file": "6-financiadas.wav",
+      "start": 40.7,
+      "voiceStart": 41.05,
+      "voice": 8.059,
+      "duration": 8.967
+    },
+    {
+      "id": "agente",
+      "file": "7-agente.wav",
+      "start": 49.667,
+      "voiceStart": 50.017,
+      "voice": 6.627,
+      "duration": 7.533
+    },
+    {
+      "id": "cierre",
+      "file": "8-cierre.wav",
+      "start": 57.2,
+      "voiceStart": 57.55,
+      "voice": 7.159,
+      "duration": 9.1
+    }
+  ]
+}

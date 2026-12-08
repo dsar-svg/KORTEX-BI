@@ -1,2 +1,19 @@
 /.hyperframes/
 /renders/
+# v2: intermedios pesados y sesiones locales del portal demo
+/v2/render.mp4
+/v2/voces/
+/v2/voz/*.mp3
+/v2/voz/*.wav
+/v2/voz/job-*.json
+/v2/tomas/*.mp4
+/v2/tomas/job-*.json
+/v2/captura/*.webm
+/v2/captura/*.mp4
+/v2/captura/*.png
+/v2/captura/*.log
+/v2/captura/sesion*.json
+/v2/captura/marcas.json
+/v2/render-aprobado.mp4
+/v2/.render.hf-transaction-*/
+/v2/render.log
