@@ -8,7 +8,7 @@ import { SolarIcon } from "@/components/ui/solar-icon";
 export default function FinancedSalesPage() {
   const { tenant } = useSession();
   // shortcut: solo la empresa demo ve la simulación; conectar datos reales de Cashea cuando exista la fuente.
-  if (tenant?.is_demo) return <main className="workspace"><CashSimulator /></main>;
+  if (tenant?.is_demo) return <main className="workspace"><CashSimulator company={tenant.company_name} /></main>;
   return <main className="workspace">
     <Card className="grid max-w-xl gap-3 p-6">
       <span className="icon-tile"><SolarIcon name="calendar" /></span>

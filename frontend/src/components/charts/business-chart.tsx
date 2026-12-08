@@ -85,7 +85,7 @@ function ChartGraphic({ rows, label, series, currency, kind = "bar", zeroLine = 
             onFocus={() => setSlice(i)} onBlur={() => setSlice(null)} onClick={() => setSlice(i)}
             className="flex w-full cursor-pointer justify-between gap-2 rounded-sm text-left text-xs focus-visible:outline-2 focus-visible:outline-primary">
             <span className="flex min-w-0 items-center gap-2"><span className="size-2 shrink-0 rounded-full" style={{ background: chartColors[i % chartColors.length] }} />
-              <span className="truncate">{row[label]}</span></span><span className="font-semibold">{(100 * Number(row[key]) / total).toFixed(1)}%</span>
+              <span className="truncate">{row[label]}</span></span><span className="font-semibold">{number(100 * Number(row[key]) / total, 1)}%</span>
           </button>
         </li>)}
       </ul>

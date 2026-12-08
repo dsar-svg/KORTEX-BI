@@ -32,7 +32,7 @@ export interface PlanCatalog {
 export type Subscription = PlanCatalog & { active_plan: Plan };
 export type AdminPricing = PlanCatalog & { setup_tiers: SetupTier[] };
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const usd = new Intl.NumberFormat("es-VE", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 });
 export const priceUSD = (amount: number) => usd.format(amount);
 
 export function syncInterval(minutes: number) {

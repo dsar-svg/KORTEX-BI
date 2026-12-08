@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
-import { cn } from "@/lib/utils";
+import { cn, number } from "@/lib/utils";
 
 export function Metric({ label, value, detail, icon, tone = "blue", change, breakdown, action }: {
   label: string; value: string; detail: string; icon: SolarIconName;
@@ -26,7 +26,7 @@ export function Metric({ label, value, detail, icon, tone = "blue", change, brea
       </span>
       {change !== undefined && change !== null && <span title="Variación frente al período anterior"
         className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", change >= 0 ? "bg-teal-soft text-[#005049]" : "bg-crimson-soft text-[#920028]")}>
-        <SolarIcon name={change >= 0 ? "arrow-right-up" : "arrow-right-down"} size={13} />{change >= 0 ? "+" : ""}{change.toFixed(1)}%
+        <SolarIcon name={change >= 0 ? "arrow-right-up" : "arrow-right-down"} size={13} />{change >= 0 ? "+" : ""}{number(change, 1)}%
       </span>}
     </div>
     <div><h2 className={cn("text-[13px] leading-5 font-semibold", dark ? "text-blue-100" : "text-muted")}>{label}</h2>

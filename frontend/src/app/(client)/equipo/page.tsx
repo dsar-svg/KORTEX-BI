@@ -21,13 +21,15 @@ export default function Team() {
   const [role, setRole] = useState<"area_manager" | "sales_rep">("area_manager");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     api<Member[]>("/team", { signal: controller.signal }).then(setUsers).catch((error: Error) => {
-      if (!controller.signal.aborted) setNotice({ text: error.message, error: true });
+      if (!controller.signal.aborted) setLoadError(error.message);
     });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -60,7 +62,9 @@ export default function Team() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Usuarios de la empresa</h2><Button variant="outline" disabled={pending} onClick={() => { setSelected(null); setRole("area_manager"); setNotice(null); }}><SolarIcon name="add-circle" /> Nuevo usuario</Button>
       </div>
-      {!users && <p className="empty">Cargando usuarios…</p>}
+      {!users && (loadError ? <div className="empty grid justify-items-center gap-3" role="alert"><span>{loadError}</span>
+        <Button variant="outline" onClick={() => { setLoadError(null); setAttempt((value) => value + 1); }}>Reintentar</Button></div>
+        : <p className="empty" aria-busy="true">Cargando usuarios…</p>)}
       <ul className="grid gap-2">{(users ?? []).map((member) => <li key={member.id}>
         <button type="button" title={member.role === "owner_admin" ? "Cuenta de dirección inicial" : undefined}
           disabled={member.role === "owner_admin" || pending} className={cn("flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left enabled:hover:bg-canvas", selected?.id === member.id && "bg-brand-soft")}

@@ -24,7 +24,7 @@ export function CashDemo({ onDemo }: { onDemo: () => void }) {
   </section>;
 }
 
-export function CashSimulator() {
+export function CashSimulator({ company = "Distribuidora Horizonte" }: { company?: string }) {
   const [view, setView] = useState<"cash" | "sales">("cash");
   const [mode, setMode] = useState<CollectionMode>("installments");
   const [delay, setDelay] = useState<Delay>("history");
@@ -33,7 +33,7 @@ export function CashSimulator() {
   const automatic = delay === "history";
   return <section className={sheet.console} aria-label="Proyección de ventas financiadas">
     <header className={sheet.context}>
-      <span>Distribuidora Horizonte · Datos ficticios</span>
+      <span>{company} · Datos ficticios</span>
       <span>{cashRange} · USD</span>
     </header>
     <nav aria-label="Vista financiera" className={sheet.nav}>

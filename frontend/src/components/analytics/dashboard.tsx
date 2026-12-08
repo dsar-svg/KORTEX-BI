@@ -172,8 +172,8 @@ function Finance({ data, excelPath }: { data: AnalyticsData; excelPath: string }
         breakdown={<BusinessChart kind="bar" rows={data.aging ?? []} label="period" currency={currency} series={[amount]} />} />
       {role === "sales_rep" ? <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Facturas con más de 30 días vencidas" icon="alarm" tone="red"
         breakdown={<DataTable columns={invoiceColumns} rows={data.overdue_30_invoices ?? []} currency={currency} initialRows={8} />} />
-        : <Metric label="Días hasta liquidar factura" value={number(m.average_collection_days, 1)}
-          detail={m.average_collection_days == null ? "Sin fechas de pago conciliadas" : "Promedio desde la emisión hasta el último pago de facturas liquidadas"} icon="clock-circle" tone="amber" />}
+        : <Metric label="Días de cobro (facturas pagadas)" value={number(m.average_collection_days, 1)}
+          detail={`${m.average_collection_days == null ? "Sin fechas de pago conciliadas." : "Promedio desde la emisión hasta el pago."}${m.average_overdue_days == null ? "" : ` Mora promedio de la cartera vencida: ${number(m.average_overdue_days)} días.`}`} icon="clock-circle" tone="amber" />}
     </div>
     <WorkingCapital metrics={m} />
     <div className="grid gap-5 lg:grid-cols-2">

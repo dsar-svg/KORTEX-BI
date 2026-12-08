@@ -52,8 +52,8 @@ export default function SettingsPage() {
       {!preferences && !notice && <KortexSpinner label="Cargando preferencias…" />}
       {preferences && <>
         {!preferences.alerts_available && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-brand-soft p-3">
-          <span className="inline-flex items-center gap-2 text-xs font-semibold text-primary"><SolarIcon name="lock-keyhole" size={17} />Disponible desde Plan Brújula</span>
-          <Link href="/suscripcion" className="text-sm font-semibold text-primary underline">Ver planes</Link>
+          <span className="inline-flex items-center gap-2 text-xs font-semibold text-primary"><SolarIcon name="lock-keyhole" size={17} />{session.tenant?.is_demo ? "No disponible en la cuenta de demostración" : "Disponible desde Plan Brújula"}</span>
+          {!session.tenant?.is_demo && <Link href="/suscripcion" className="text-sm font-semibold text-primary underline">Ver planes</Link>}
         </div>}
         <form className="grid gap-4" onSubmit={save}>
           <fieldset className="grid gap-2 rounded-xl border border-line p-4" disabled={!preferences.alerts_available || pending}>

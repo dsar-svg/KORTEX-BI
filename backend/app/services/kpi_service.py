@@ -54,7 +54,7 @@ class Analytics:
         trend = []
         if daily:
             frame = pd.DataFrame(daily)
-            frame["period"] = pd.to_datetime(frame.pop("day")).dt.to_period("W-SUN" if (self.end - self.start).days <= 90 else "M").dt.start_time.dt.strftime("%d/%m")
+            frame["period"] = pd.to_datetime(frame.pop("day")).dt.to_period("D" if (self.end - self.start).days < 31 else "W-SUN" if (self.end - self.start).days <= 90 else "M").dt.start_time.dt.strftime("%d/%m")
             trend = frame.groupby("period", sort=False, as_index=False).sum().to_dict("records")
         invoice_columns = [func.count().label("count")]
         if self.margins:
@@ -134,7 +134,9 @@ class Analytics:
                 week = -days // 7
                 projection[week] = projection.get(week, 0) + row["amount_due"]
         overdue = sum(value for key, value in buckets.items() if key not in {"Por vencer", "1–30 días"})
-        metrics = {"overdue": overdue, "receivable": sum(buckets.values())}
+        late = [(self.today - row["due_date"]).days for row in unpaid if row["due_date"] < self.today]
+        metrics = {"overdue": overdue, "receivable": sum(buckets.values()),
+                   "average_overdue_days": sum(late) / len(late) if late else None}
         company_position = self.user.role == Role.OWNER_ADMIN and self.warehouse is None and self.channel is None
         positions = list(await self.db.scalars(select(FinancePosition).where(
             FinancePosition.tenant_id == self.tenant.id,

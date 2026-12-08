@@ -28,9 +28,9 @@ METRICS = {
     "overdue": ("Cartera vencida (+30d)", "money"), "immobilized": ("Capital inmovilizado (>60d)", "money"),
     "average_ticket": ("Ticket promedio", "money"), "profit": ("Utilidad bruta", "money"),
     "available_liquidity": ("Liquidez disponible", "money"), "receivable": ("Total por cobrar", "money"),
-    "average_collection_days": ("Días hasta liquidar factura", "decimal"), "stock_turnover": ("Rotación anualizada", "decimal"),
+    "average_collection_days": ("Días de cobro (facturas pagadas)", "decimal"), "stock_turnover": ("Rotación anualizada", "decimal"),
     "inventory_days": ("Cobertura estimada de inventario", "decimal"), "stockouts": ("SKUs en quiebre", "integer"),
-    "active_customers": ("Clientes activos", "integer"), "average_per_customer": ("Ticket medio por cliente", "money"),
+    "active_customers": ("Clientes con compras", "integer"), "average_per_customer": ("Ticket medio por cliente", "money"),
     "top10_concentration_pct": ("Concentración Top 10", "percent"), "churn_risk_count": ("Clientes en riesgo", "integer"),
 }
 KPI_ORDER = {
