@@ -77,7 +77,7 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric label="Ventas financiadas" value={usd(listing.totals.price)} detail={`${listing.sales.length} ventas en los últimos 90 días`} icon="card" />
           <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
-          <Metric label="Pérdida cambiaria (BCV)" value={usd(listing.totals.exchange_loss_bcv)} detail="Cuotas en Bs cobradas con un dólar más caro que el del día de la venta" icon="arrow-right-down" tone="red" />
+          <Metric label="Pérdida cambiaria (BCV)" value={usd(listing.totals.exchange_loss_bcv)} detail="Cuotas en Bs cobradas con un dólar más caro que el del día de la venta" icon="arrow-right-down" tone={listing.totals.exchange_loss_bcv > 0 ? "red" : "dark"} />
           <Metric label="Bs por cobrar" value={bs(listing.totals.pending_bs)} detail={`Tasa de hoy: BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
         </div>
         {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}

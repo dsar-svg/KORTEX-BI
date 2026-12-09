@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { Metric } from "@/components/kpi-cards/metric";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DocumentActions } from "@/components/ui/document-actions";
+import { useSession } from "@/components/layout/session";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, receivablesPath } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
@@ -23,13 +25,13 @@ type Statement = { customer: { id: string; name: string; tax_id: string | null }
 type Customer = { id: string; name: string };
 type Read = { amount?: number; currency?: "USD" | "VES"; paid_date?: string; reference?: string; method?: string; bank?: string; payer?: string };
 
-const methods = ["Efectivo USD", "Zelle", "Pago móvil", "Transferencia Bs", "Punto de venta", "Efectivo Bs", "Otro"];
+export const methods = ["Efectivo USD", "Zelle", "Pago móvil", "Transferencia Bs", "Punto de venta", "Efectivo Bs", "Otro"];
 // Métodos donde el dinero entra a una cuenta: hay que decir a qué banco.
-const bankMethods = new Set(["Pago móvil", "Transferencia Bs", "Punto de venta", "Zelle"]);
-const banksVe = ["Banesco", "Mercantil", "Banco de Venezuela", "BBVA Provincial", "BNC", "Bancamiga", "Banco del Tesoro", "Bicentenario",
+export const bankMethods = new Set(["Pago móvil", "Transferencia Bs", "Punto de venta", "Zelle"]);
+export const banksVe = ["Banesco", "Mercantil", "Banco de Venezuela", "BBVA Provincial", "BNC", "Bancamiga", "Banco del Tesoro", "Bicentenario",
   "Banco Exterior", "Venezolano de Crédito", "Banplus", "Bancaribe", "Sofitasa", "100% Banco", "Banco Plaza", "Banco Activo", "Banco Caroní",
   "Banco Fondo Común", "Mi Banco", "Bancrecer", "DelSur"];
-const banksUs = ["Bank of America", "Chase", "Wells Fargo", "Citibank", "Truist", "Capital One"];
+export const banksUs = ["Bank of America", "Chase", "Wells Fargo", "Citibank", "Truist", "Capital One"];
 const methodText = (item: { method: string; bank: string | null; reference: string | null }) =>
   [item.method, item.bank, item.reference && `Ref. ${item.reference}`].filter(Boolean).join(" · ");
 const fileTypes = "image/jpeg,image/png,image/webp,application/pdf";
@@ -42,7 +44,18 @@ export function ReceivablesPage({ view }: { view: View }) {
   const [data, setData] = useState<Summary>();
   const [receipts, setReceipts] = useState<Receipt[]>();
   const [form, setForm] = useState<{ customer?: string; invoice?: Open; edit?: Detail } | null>(null);
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetailState] = useState<string | null>(null);
+  // El recibo abierto vive en la URL (?recibo=): se puede compartir y «Atrás» lo cierra.
+  const setDetail = (value: string | null) => {
+    setDetailState(value);
+    const url = value ? `${window.location.pathname}?recibo=${value}` : window.location.pathname;
+    if (view === "cobros" && url !== window.location.pathname + window.location.search) window.history.pushState(null, "", url);
+  };
+  useEffect(() => {
+    const sync = () => setDetailState(new URLSearchParams(window.location.search).get("recibo"));
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -62,7 +75,7 @@ export function ReceivablesPage({ view }: { view: View }) {
     const params = new URLSearchParams(window.location.search);
     const invoice = data.invoices.find((row) => row.id === params.get("nota"));
     if (invoice) setForm({ customer: invoice.customer_id, invoice });
-    else if (params.get("recibo")) setDetail(params.get("recibo"));
+    else if (params.get("recibo")) setDetailState(params.get("recibo"));
   }, [view, data]);
   async function cancel(id: string, number: string) {
     if (!confirm(`¿Anular el cobro ${number}? Las notas que pagaba vuelven a quedar pendientes. Esto no se puede deshacer.`)) return;
@@ -99,7 +112,7 @@ function Overview({ data, receipts, onCustomer }: { data: Summary; receipts: Rec
   const collected = receipts.filter((item) => !item.is_cancelled && item.paid_date.startsWith(month));
   return <>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Metric label="Por cobrar" value={money(data.totals.balance)} detail={`${data.invoices.length} notas de ${data.customers.length} clientes`} icon="wallet-money" />
+      <Metric label="Por cobrar" value={money(data.totals.balance)} detail={`${data.invoices.length} ${data.invoices.length === 1 ? "nota" : "notas"} de ${data.customers.length} ${data.customers.length === 1 ? "cliente" : "clientes"}`} icon="wallet-money" />
       <Metric label="Vencido" value={money(overdue)} detail={data.totals.balance ? `${number(100 * overdue / data.totals.balance, 1)}% del total` : "Nada pendiente"} icon="alarm" tone={overdue > 0 ? "red" : "teal"} />
       <Metric label="Por vencer" value={money(data.totals[data.buckets[0]] ?? 0)} detail="Aún dentro del plazo" icon="clock-circle" tone="teal" />
       <Metric label="Cobrado este mes" value={money(collected.reduce((sum, item) => sum + item.amount_usd, 0))} detail={`${collected.length} cobros`} icon="check-circle" tone="amber" />
@@ -127,21 +140,21 @@ function OpenInvoices({ data, receipts, onCustomer, onNew, onApplied, onError }:
   const [overdueOnly, setOverdueOnly] = useState(false);
   const rows = data.invoices.filter((row) => (!overdueOnly || row.days_overdue > 0) && `${row.number} ${row.customer}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <Card className="grid gap-3">
-    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">{rows.length} notas · saldo {money(rows.reduce((sum, row) => sum + row.balance, 0))}</p>
+    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">{rows.length} {rows.length === 1 ? "nota" : "notas"} · saldo {money(rows.reduce((sum, row) => sum + row.balance, 0))}</p>
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-5" checked={overdueOnly} onChange={(event) => setOverdueOnly(event.target.checked)} /> Solo vencidas</label>
         <input className="field max-w-64" aria-label="Buscar nota o cliente" placeholder="Buscar nota o cliente" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div></div>
     {rows.length ? <div className="overflow-x-auto"><table className="data-table">
-      <thead><tr><th>Nota</th><th>Cliente</th><th>Fecha</th><th>Vence</th><th className="text-right">Días vencida</th><th className="text-right">Total</th><th className="text-right">Abonado</th><th className="text-right">Saldo</th><th><span className="sr-only">Aplicar cobro</span></th></tr></thead>
+      <thead><tr><th>Nota</th><th>Cliente</th><th className="max-md:hidden">Fecha</th><th className="max-sm:hidden">Vence</th><th className="text-right max-sm:hidden">Días vencida</th><th className="text-right max-md:hidden">Total</th><th className="text-right max-md:hidden">Abonado</th><th className="text-right">Saldo</th><th><span className="sr-only">Aplicar cobro</span></th></tr></thead>
       <tbody>{rows.map((row) => <Fragment key={row.id}><tr className={cn(applying === row.id && "bg-brand-soft")}>
         <td className="whitespace-nowrap"><Link className="font-semibold text-primary hover:underline" href={`/facturacion/entregas?doc=${row.id}`}>{row.number}</Link></td>
         <td><button type="button" className="text-left hover:underline" onClick={() => onCustomer(row.customer_id)}>{row.customer}</button></td>
-        <td className="whitespace-nowrap">{localDate(row.doc_date)}</td><td className="whitespace-nowrap">{localDate(row.due_date)}</td>
-        <td className={cn("text-right", row.days_overdue > 0 && "font-semibold text-crimson")}>{row.days_overdue || "—"}</td>
-        <td className="text-right">{money(row.total)}</td><td className="text-right">{row.paid ? money(row.paid) : "—"}</td><td className="text-right font-semibold">{money(row.balance)}</td>
+        <td className="whitespace-nowrap max-md:hidden">{localDate(row.doc_date)}</td><td className="whitespace-nowrap max-sm:hidden">{localDate(row.due_date)}</td>
+        <td className={cn("text-right max-sm:hidden", row.days_overdue > 0 && "font-semibold text-crimson")}>{row.days_overdue || "—"}</td>
+        <td className="text-right max-md:hidden">{money(row.total)}</td><td className="text-right max-md:hidden">{row.paid ? money(row.paid) : "—"}</td><td className="text-right font-semibold whitespace-nowrap">{money(row.balance)}</td>
         <td><Button variant={applying === row.id ? "default" : "outline"} aria-expanded={applying === row.id}
-          onClick={() => setApplying(applying === row.id ? null : row.id)}>Aplicar cobro</Button></td></tr>
+          onClick={() => setApplying(applying === row.id ? null : row.id)} aria-label={`Aplicar cobro a ${row.number}`} className="whitespace-nowrap max-sm:px-2.5">Aplicar<span className="max-sm:hidden"> cobro</span></Button></td></tr>
         {applying === row.id && <tr><td colSpan={9} className="bg-canvas"><ApplyPanel invoice={row} receipts={receipts} onNew={() => onNew(row)} onError={onError}
           onApplied={(message) => { setApplying(null); onApplied(message); }} /></td></tr>}</Fragment>)}</tbody>
     </table></div> : <p className="empty">{data.invoices.length ? "Ninguna nota coincide." : "No hay notas pendientes."}</p>}
@@ -167,7 +180,7 @@ function ApplyPanel({ invoice, receipts, onNew, onApplied, onError }: {
   }
   return <div className="grid gap-3 p-2">
     <fieldset className="flex flex-wrap items-center gap-4 text-sm"><legend className="mb-2 font-semibold">¿Cómo aplicas el cobro a {invoice.number} (saldo {money(invoice.balance)})?</legend>
-      <label className="flex items-center gap-2"><input type="radio" name={`source-${invoice.id}`} className="size-4" checked={source === "existing"} onChange={() => setSource("existing")} />
+      <label className="flex items-center gap-2"><input type="radio" name={`source-${invoice.id}`} className="size-4" checked={source === "existing"} disabled={!available.length} onChange={() => setSource("existing")} />
         Cobro ya registrado {available.length ? `(${available.length} con saldo)` : "(ninguno con saldo)"}</label>
       <label className="flex items-center gap-2"><input type="radio" name={`source-${invoice.id}`} className="size-4" checked={source === "new"} onChange={() => setSource("new")} /> Registrar cobro nuevo</label>
     </fieldset>
@@ -206,6 +219,7 @@ function Receipts({ receipts, selected, onOpen }: { receipts: Receipt[]; selecte
 function PaymentDetail({ id, version, onClose, onCancel, onEdit }: {
   id: string; version: number; onClose: () => void; onCancel: (id: string, number: string) => void; onEdit: (detail: Detail) => void;
 }) {
+  const { tenant } = useSession();
   const [item, setItem] = useState<Detail>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -222,6 +236,16 @@ function PaymentDetail({ id, version, onClose, onCancel, onEdit }: {
         <h2 className={cn(item.is_cancelled && "line-through")}>{item.number} · {money(item.amount_usd)}</h2>
         <p className="text-sm text-muted">{item.customer} · registrado {dateTime(item.created_at)}{item.updated_at ? ` · editado ${dateTime(item.updated_at)}` : ""}</p></div>
       <div className="flex flex-wrap gap-2">
+        <DocumentActions filename={item.number} doc={() => ({
+          title: "Recibo de cobro", number: item.number, company: tenant?.company_name ?? "", badge: item.is_cancelled ? "Anulado" : undefined,
+          date: `Fecha del pago: ${localDate(item.paid_date)}`,
+          blocks: [{ label: "Cliente", lines: [item.customer] },
+            { label: "Pago", lines: [methodText(item), item.currency === "USD" ? `Recibido: ${money(item.amount)}` : `Recibido: Bs ${number(item.amount, 2)} a ${number(item.exchange_rate, 4)} Bs/USD`] }],
+          columns: [{ label: "Nota", width: 2 }, { label: "Abonado USD", align: "right" }],
+          rows: item.allocations.map((row) => [row.number, money(row.amount_usd)]),
+          totals: [{ label: "Total del cobro", value: money(item.amount_usd), strong: true },
+            ...(item.unapplied > 0.004 ? [{ label: "A favor del cliente", value: money(item.unapplied) }] : [])],
+          notes: item.notes ?? undefined })} />
         {item.editable && <Button variant="outline" onClick={() => onEdit(item)}>Editar</Button>}
         {!item.is_cancelled && <Button variant="ghost" onClick={() => onCancel(item.id, item.number)}>Anular</Button>}
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
@@ -243,8 +267,8 @@ function PaymentDetail({ id, version, onClose, onCancel, onEdit }: {
     </div>
     {item.notes && <p className="text-sm"><strong>Notas:</strong> {item.notes}</p>}
     {!item.is_cancelled && !item.editable && <p className="text-xs text-muted">{auto ? "Este cobro se generó al confirmar una nota de contado: se anula junto con la nota."
-      : `Se podía editar hasta el ${dateTime(item.edit_deadline)}. Para corregirlo, anúlalo y registra uno nuevo.`}</p>}
-    {item.editable && <p className="text-xs text-muted">Puedes editarlo hasta el {dateTime(item.edit_deadline)}.</p>}
+      : `Se podía editar hasta el ${dateTime(item.edit_deadline)}; para corregirlo, anúlalo y registra uno nuevo.`}</p>}
+    {item.editable && <p className="text-xs text-muted">Puedes editarlo hasta el {dateTime(item.edit_deadline)}</p>}
   </Card>;
 }
 
@@ -383,6 +407,7 @@ function PaymentForm({ customers, open, customer, invoice, edit, onSaved, onClos
 }
 
 function StatementView({ customers, version }: { customers: Customer[]; version: number }) {
+  const { tenant } = useSession();
   const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
   const [data, setData] = useState<Statement>();
   useEffect(() => {
@@ -404,14 +429,22 @@ function StatementView({ customers, version }: { customers: Customer[]; version:
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-xs font-semibold uppercase tracking-wide text-muted">Estado de cuenta al {localDate(businessDate())}</p>
           <h2>{data.customer.name}</h2>{data.customer.tax_id && <p className="text-sm text-muted">RIF {data.customer.tax_id}</p>}</div>
-        <Button variant="outline" className="print:hidden" onClick={() => window.print()}>Imprimir</Button>
+        <DocumentActions filename={`Estado_de_cuenta_${data.customer.name}`} doc={() => ({
+          title: "Estado de cuenta", company: tenant?.company_name ?? "", date: `Al ${localDate(businessDate())}`,
+          blocks: [{ label: "Cliente", lines: [data.customer.name, ...(data.customer.tax_id ? [`RIF/CI: ${data.customer.tax_id}`] : [])] }],
+          columns: [{ label: "Fecha" }, { label: "Documento" }, { label: "Detalle", width: 2.6 }, { label: "Cargo", align: "right" },
+            { label: "Abono", align: "right" }, { label: "Saldo", align: "right" }],
+          rows: data.events.map((event) => [localDate(event.date), event.document, event.detail, event.debit ? money(event.debit) : "",
+            event.credit ? money(event.credit) : "", event.balance < 0 ? `${money(-event.balance)} a favor` : money(event.balance)]),
+          totals: [data.balance >= 0 ? { label: "Saldo pendiente", value: money(data.balance), strong: true }
+            : { label: "Saldo a favor del cliente", value: money(data.credit), strong: true }] })} />
       </div>
       {data.events.length ? <div className="overflow-x-auto"><table className="data-table">
         <thead><tr><th>Fecha</th><th>Documento</th><th>Detalle</th><th className="text-right">Cargo</th><th className="text-right">Abono</th><th className="text-right">Saldo</th></tr></thead>
         <tbody>{data.events.map((event, index) => <tr key={index}>
           <td className="whitespace-nowrap">{localDate(event.date)}</td><td className="whitespace-nowrap font-semibold">{event.document}</td><td className="text-sm">{event.detail}</td>
           <td className="text-right">{event.debit ? money(event.debit) : ""}</td><td className="text-right">{event.credit ? money(event.credit) : ""}</td>
-          <td className="text-right font-semibold">{money(event.balance)}</td></tr>)}</tbody>
+          <td className="text-right font-semibold">{event.balance < 0 ? `${money(-event.balance)} a favor` : money(event.balance)}</td></tr>)}</tbody>
       </table></div> : <p className="empty">Este cliente no tiene movimientos.</p>}
       <p className="text-right text-base font-semibold">{data.balance >= 0 ? `Saldo pendiente: ${money(data.balance)}` : `Saldo a favor del cliente: ${money(data.credit)}`}</p>
     </Card>}

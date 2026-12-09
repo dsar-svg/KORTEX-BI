@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DocumentActions } from "@/components/ui/document-actions";
+import type { Printable } from "@/lib/printable";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
@@ -14,9 +16,12 @@ type Status = "draft" | "confirmed" | "cancelled";
 type Payment = "cash" | "credit" | "financed";
 type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; total: number; total_bs: number; cost?: number; margin?: number };
 type Row = Totals & { id: string; kind: Kind; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
-type Customer = { id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null };
-type Product = { id: string; sku: string; name: string; price: number; tax_rate: number; on_hand: number; stock: Record<string, number> };
-type Named = { id: string; name: string };
+export type Customer = { id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null; price_list: "retail" | "wholesale" };
+export type Product = { id: string; sku: string; name: string; price: number; wholesale_price: number | null; tax_rate: number; is_active?: boolean; on_hand: number; stock: Record<string, number> };
+// Cliente al mayor paga el precio al mayor si el producto lo tiene; si no, el precio al detal.
+export const priceFor = (product: Product, customer?: Customer) =>
+  customer?.price_list === "wholesale" && product.wholesale_price != null ? Number(product.wholesale_price) : Number(product.price);
+type Named = { id: string; name: string; channel?: "wholesale" | "retail" };
 type Line = { product_id: string; sku?: string; description: string; quantity: number; unit_price: number; discount_pct: number; tax_rate: number; unit_cost?: number };
 type Detail = Omit<Row, "customer"> & {
   customer: Customer; warehouse: Named; due_date: string | null; salesperson: string | null; rate_source: "bcv" | "custom"; exchange_rate: number;
@@ -26,13 +31,14 @@ type Detail = Omit<Row, "customer"> & {
 type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: Named[] };
 
 const kinds: Record<Kind, { plural: string; single: string; next: Kind[] }> = {
-  quote: { plural: "Cotizaciones", single: "Cotización", next: ["order", "dispatch", "invoice"] },
+  quote: { plural: "Cotizaciones", single: "Cotización", next: ["order"] },
   order: { plural: "Pedidos", single: "Pedido", next: ["dispatch", "invoice"] },
   dispatch: { plural: "Notas de salida", single: "Nota de salida", next: ["invoice"] },
   invoice: { plural: "Notas de entrega", single: "Nota de entrega", next: [] },
 };
 const statusLabel: Record<Status, string> = { draft: "Borrador", confirmed: "Confirmado", cancelled: "Anulado" };
-const statusTone: Record<Status, string> = { draft: "bg-amber-soft text-amber", confirmed: "bg-teal-soft text-teal", cancelled: "bg-slate-100 text-muted" };
+const statusTone: Record<Status, string> = { draft: "bg-amber-soft text-[#92400e]", confirmed: "bg-teal-soft text-[#005049]", cancelled: "bg-slate-100 text-muted" };
+const newLabel = (kind: Kind) => `${kind === "order" ? "Nuevo" : "Nueva"} ${kinds[kind].single.toLowerCase()}`;
 const paymentLabel: Record<Payment, string> = { cash: "Contado", credit: "Crédito", financed: "Financiada" };
 const bs = (value: unknown) => `Bs ${number(value, 2)}`;
 
@@ -54,13 +60,21 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>();
   const [catalog, setCatalog] = useState<Catalog>();
-  const [open, setOpen] = useState<string | "new" | null>(null);
+  const [open, setOpenState] = useState<string | "new" | null>(null);
+  // El documento abierto vive en la URL (?doc=): se puede compartir y «Atrás» vuelve a la lista.
+  const setOpen = (value: string | "new" | null) => {
+    setOpenState(value);
+    const url = value && value !== "new" ? `${window.location.pathname}?doc=${value}` : window.location.pathname;
+    if (url !== window.location.pathname + window.location.search) window.history.pushState(null, "", url);
+  };
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
   const reload = () => setVersion((value) => value + 1);
   useEffect(() => {
-    const doc = new URLSearchParams(window.location.search).get("doc");
-    if (doc) setOpen(doc);
+    const sync = () => setOpenState(new URLSearchParams(window.location.search).get("doc"));
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -87,12 +101,12 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
       : <>
         {open === "new" ? <Editor kind={tab} catalog={catalog} onClose={() => setOpen(null)} onSaved={(id) => { setOpen(id); reload(); }} />
           : open ? <Viewer id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
-          : <Button className="justify-self-start" onClick={() => setOpen("new")}><span aria-hidden="true">＋</span> Nueva {kinds[tab].single.toLowerCase()}</Button>}
+          : <Button className="justify-self-start" onClick={() => setOpen("new")}><span aria-hidden="true">＋</span> {newLabel(tab)}</Button>}
         <Card className="grid gap-3"><h2>{kinds[tab].plural}</h2>
           {!rows ? <KortexSpinner label="Cargando documentos…" /> : rows.length ? <div className="overflow-x-auto"><table className="data-table">
             <thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Pago</th><th>Estado</th><th className="text-right">Total USD</th><th className="text-right">Total Bs</th></tr></thead>
             <tbody>{rows.map((row) => <tr key={row.id} className={cn(open === row.id && "bg-brand-soft")}>
-              <td><button type="button" className="font-semibold text-primary hover:underline" onClick={() => setOpen(row.id)}>{row.number}</button></td>
+              <td><button type="button" className="whitespace-nowrap font-semibold text-primary hover:underline" onClick={() => setOpen(row.id)}>{row.number}</button></td>
               <td className="whitespace-nowrap">{localDate(row.doc_date)}</td><td>{row.customer}</td><td>{paymentLabel[row.payment_method]}</td>
               <td><span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", statusTone[row.status])}>{statusLabel[row.status]}</span></td>
               <td className="text-right">{money(row.total)}</td><td className="text-right whitespace-nowrap">{bs(row.total_bs)}</td>
@@ -105,7 +119,7 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
 function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   id: string; catalog: Catalog; version: number; onOpen: (id: string, kind?: Kind) => void; onChanged: () => void; onClose: () => void;
 }) {
-  const { can_view_margins } = useSession();
+  const { can_view_margins, tenant } = useSession();
   const [doc, setDoc] = useState<Detail>();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -140,10 +154,10 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       <div className="flex flex-wrap gap-2 print:hidden">
         {draft && <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>Editar</Button>}
         {draft && <Button disabled={busy} onClick={() => act("confirmar")}>Confirmar{moves ? " y descontar inventario" : ""}</Button>}
-        {doc.status !== "cancelled" && kinds[doc.kind].next.map((kind) => <Button key={kind} variant="outline" disabled={busy}
+        {doc.status !== "cancelled" && kinds[doc.kind].next.filter((kind) => !doc.related.some((item) => item.relation === "child" && item.kind === kind && item.status !== "cancelled")).map((kind) => <Button key={kind} variant="outline" disabled={busy}
           onClick={() => act("convertir", { kind, rate_source: "bcv" }, kind)}>Crear {kinds[kind].single.toLowerCase()}</Button>)}
-        <Button variant="ghost" onClick={() => window.print()}>Imprimir</Button>
-        {doc.status !== "cancelled" && <Button variant="ghost" disabled={busy}
+        <DocumentActions doc={() => printable(doc, tenant?.company_name ?? "")} filename={doc.number} />
+        {doc.status !== "cancelled" && <Button variant="ghost" className="text-crimson sm:ml-4" disabled={busy}
           onClick={() => { if (confirm(`¿Anular ${doc.number}?${moves && !draft ? " La mercancía vuelve al inventario." : ""}`)) act("anular"); }}>Anular</Button>}
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
       </div>
@@ -174,6 +188,34 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   </Card>;
 }
 
+function printable(doc: Detail, company: string): Printable {
+  const lineTotal = (line: Line) => line.quantity * line.unit_price * (1 - line.discount_pct / 100);
+  return {
+    title: kinds[doc.kind].single, number: doc.number, company,
+    badge: `${statusLabel[doc.status]} · Sin validez fiscal`,
+    date: [`Fecha: ${localDate(doc.doc_date)}`, doc.due_date && `Vence: ${localDate(doc.due_date)}`, `Almacén: ${doc.warehouse.name}`,
+      doc.salesperson && `Vendedor: ${doc.salesperson}`].filter(Boolean).join(" · "),
+    blocks: [
+      { label: "Cliente", lines: [doc.customer.name, doc.customer.tax_id && `RIF/CI: ${doc.customer.tax_id}`, doc.customer.address,
+        doc.customer.phone && `Tel.: ${doc.customer.phone}`].filter((line): line is string => !!line) },
+      { label: "Condiciones de pago", lines: [`${paymentLabel[doc.payment_method]}${doc.provider ? ` · ${doc.provider.name}` : ""}`,
+        `Tasa ${doc.rate_source === "bcv" ? "BCV" : "acordada"}: ${number(doc.exchange_rate, 4)} Bs/USD`, ...(doc.igtf_applies ? ["Pago en divisas (IGTF 3 %)"] : [])] },
+      ...(doc.related.length ? [{ label: "Documentos relacionados", lines: doc.related.map((item) => `${item.relation === "source" ? "Viene de" : "Generó"} ${item.number}`) }] : []),
+    ],
+    columns: [{ label: "SKU", width: 1.2 }, { label: "Descripción", width: 3.4 }, { label: "Cant.", align: "right", width: 0.8 },
+      { label: "Precio", align: "right", width: 1.2 }, { label: "Desc.", align: "right", width: 0.8 }, { label: "IVA", align: "right", width: 0.7 },
+      { label: "Importe", align: "right", width: 1.3 }],
+    rows: doc.lines.map((line) => [line.sku ?? "", line.description, number(line.quantity, line.quantity % 1 ? 2 : 0), money(line.unit_price),
+      line.discount_pct ? `${number(line.discount_pct, 2)}%` : "—", `${number(line.tax_rate, 0)}%`, money(lineTotal(line))]),
+    totals: [{ label: "Subtotal", value: money(doc.gross) }, ...(doc.discount ? [{ label: "Descuento", value: money(-doc.discount) }] : []),
+      { label: "Base imponible", value: money(doc.subtotal) }, { label: "IVA", value: money(doc.tax) },
+      ...(doc.igtf ? [{ label: "IGTF 3 %", value: money(doc.igtf) }] : []),
+      { label: "Total USD", value: money(doc.total), strong: true }, { label: "Total Bs", value: bs(doc.total_bs), strong: true }],
+    notes: doc.notes ?? undefined,
+    footer: "Documento sin validez fiscal · Generado con KÓRTEX",
+  };
+}
+
 function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; margins?: boolean }) {
   const rows: [string, number][] = [["Subtotal", totals.gross], ...(totals.discount ? [["Descuento", -totals.discount] as [string, number]] : []),
     ["Base imponible", totals.subtotal], ["IVA", totals.tax], ...(totals.igtf ? [["IGTF 3 %", totals.igtf] as [string, number]] : [])];
@@ -193,7 +235,11 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   kind: Kind; catalog: Catalog; initial?: Detail; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const [customerId, setCustomerId] = useState(initial?.customer.id ?? catalog.customers[0]?.id ?? "");
-  const [warehouseId, setWarehouseId] = useState(initial?.warehouse.id ?? catalog.warehouses[0]?.id ?? "");
+  const storeFor = (id: string) => {
+    const channel = catalog.customers.find((item) => item.id === id)?.price_list ?? "retail";
+    return (catalog.warehouses.find((item) => item.channel === channel) ?? catalog.warehouses[0])?.id ?? "";
+  };
+  const [warehouseId, setWarehouseId] = useState(initial?.warehouse.id ?? storeFor(initial?.customer.id ?? catalog.customers[0]?.id ?? ""));
   const [docDate, setDocDate] = useState(initial?.doc_date ?? businessDate());
   const [rateSource, setRateSource] = useState<"bcv" | "custom">(initial?.rate_source ?? "bcv");
   const [customRate, setCustomRate] = useState(initial?.rate_source === "custom" ? String(initial.exchange_rate) : "");
@@ -236,13 +282,13 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
   }
   return <Card className="grid gap-4">
-    <h2>{initial ? `Editar ${initial.number}` : `Nueva ${kinds[kind].single.toLowerCase()}`}</h2>
+    <h2>{initial ? `Editar ${initial.number}` : newLabel(kind)}</h2>
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
-          {catalog.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}</option>)}</select></label>
+        <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setWarehouseId(storeFor(event.target.value)); }}>
+          {catalog.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
         <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
-          {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.channel ? ` · ${item.channel === "retail" ? "detal" : "mayor"}` : ""}</option>)}</select></label>
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
         <label className="field-label">Vence (opcional)<input className="field" type="date" name="due_date" defaultValue={initial?.due_date ?? ""} /></label>
         <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
@@ -261,9 +307,9 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
           <label className="field-label">Buscar producto por SKU o nombre<input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ej.: NEV-01 o nevera" /></label>
           {matches.length > 0 && <ul className="absolute z-10 mt-1 grid w-full gap-0.5 rounded-xl border border-line bg-white p-1 shadow-lg">
             {matches.map((product) => <li key={product.id}><button type="button" className="flex w-full justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-canvas"
-              onClick={() => { setLines([...lines, { product_id: product.id, sku: product.sku, description: product.name, quantity: 1, unit_price: product.price, discount_pct: 0, tax_rate: product.tax_rate }]); setQuery(""); }}>
+              onClick={() => { setLines([...lines, { product_id: product.id, sku: product.sku, description: product.name, quantity: 1, unit_price: priceFor(product, catalog.customers.find((item) => item.id === customerId)), discount_pct: 0, tax_rate: product.tax_rate }]); setQuery(""); }}>
               <span><span className="font-mono text-xs">{product.sku}</span> · {product.name}</span>
-              <span className="text-muted">{money(product.price)} · {number(product.stock[warehouseName] ?? 0)} en {warehouseName}</span></button></li>)}
+              <span className="text-muted">{money(priceFor(product, catalog.customers.find((item) => item.id === customerId)))} · {number(product.stock[warehouseName] ?? 0)} en {warehouseName}</span></button></li>)}
           </ul>}
         </div>
         {lines.length ? <div className="overflow-x-auto"><table className="data-table">
@@ -307,10 +353,10 @@ function Customers({ customers, onSaved }: { customers: Customer[]; onSaved: () 
   }
   return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
     <Card className="grid content-start gap-3"><h2>Clientes</h2>
-      {customers.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Nombre</th><th>RIF / CI</th><th>Teléfono</th><th>Correo</th></tr></thead>
+      {customers.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Nombre</th><th>RIF / CI</th><th>Precios</th><th>Teléfono</th><th>Correo</th></tr></thead>
         <tbody>{customers.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft")}>
           <td><button type="button" className="font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setNotice(undefined); }}>{item.name}</button></td>
-          <td>{item.tax_id ?? "—"}</td><td>{item.phone ?? "—"}</td><td>{item.email ?? "—"}</td></tr>)}</tbody></table></div>
+          <td>{item.tax_id ?? "—"}</td><td>{item.price_list === "wholesale" ? "Al mayor" : "Al detal"}</td><td>{item.phone ?? "—"}</td><td>{item.email ?? "—"}</td></tr>)}</tbody></table></div>
         : <p className="empty">Registra tu primer cliente.</p>}
     </Card>
     <Card className="grid content-start gap-3"><h2>{editing ? `Editar ${editing.name}` : "Nuevo cliente"}</h2>
@@ -320,7 +366,11 @@ function Customers({ customers, onSaved }: { customers: Customer[]; onSaved: () 
           <label className="field-label">RIF o cédula<input className="field" name="tax_id" maxLength={30} defaultValue={editing?.tax_id ?? ""} placeholder="J-12345678-9" /></label>
           <label className="field-label">Teléfono<input className="field" name="phone" maxLength={40} defaultValue={editing?.phone ?? ""} /></label>
         </div>
-        <label className="field-label">Correo<input className="field" type="email" name="email" maxLength={200} defaultValue={editing?.email ?? ""} /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="field-label">Correo<input className="field" type="email" name="email" maxLength={200} defaultValue={editing?.email ?? ""} /></label>
+          <label className="field-label">Precios<select className="field" name="price_list" defaultValue={editing?.price_list ?? "retail"}>
+            <option value="retail">Al detal</option><option value="wholesale">Al mayor</option></select></label>
+        </div>
         <label className="field-label">Dirección<input className="field" name="address" maxLength={300} defaultValue={editing?.address ?? ""} /></label>
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
         <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}

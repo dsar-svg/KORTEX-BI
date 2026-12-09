@@ -14,7 +14,7 @@ ZERO = Decimal(0)
 CENT = Decimal("0.01")
 IGTF_PCT = Decimal(3)
 PREFIX = {DocumentKind.QUOTE: "COT", DocumentKind.ORDER: "PED", DocumentKind.DISPATCH: "NS", DocumentKind.INVOICE: "NE"}
-NEXT = {DocumentKind.QUOTE: {DocumentKind.ORDER, DocumentKind.DISPATCH, DocumentKind.INVOICE},
+NEXT = {DocumentKind.QUOTE: {DocumentKind.ORDER},  # la cotización solo se convierte en pedido
         DocumentKind.ORDER: {DocumentKind.DISPATCH, DocumentKind.INVOICE}, DocumentKind.DISPATCH: {DocumentKind.INVOICE},
         DocumentKind.INVOICE: set()}
 
@@ -152,6 +152,11 @@ async def convert(db: AsyncSession, source: SalesDocument, kind: DocumentKind, r
         raise DocumentError(f"{label(source)} no se puede convertir en ese documento.")
     if source.status == DocumentStatus.CANCELLED:
         raise DocumentError(f"{label(source)} está anulado.")
+    # Un documento genera a lo sumo uno vigente de cada tipo: así no se duplican ventas ni salidas de inventario.
+    existing = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == source.id, SalesDocument.kind == kind,
+                                                          SalesDocument.status != DocumentStatus.CANCELLED).limit(1))
+    if existing is not None:
+        raise DocumentError(f"{label(source)} ya generó {label(existing)}. Anúlalo primero si necesitas rehacerlo.")
     if source.status == DocumentStatus.DRAFT:
         await confirm(db, source)
     target = SalesDocument(

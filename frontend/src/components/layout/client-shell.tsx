@@ -28,7 +28,7 @@ const analysisModules: Module[] = ["pulso", "ventas", "clientes", "finanzas", "i
 const accountModules: Module[] = ["equipo", "suscripcion", "configuracion"];
 const operationEntries: Entry[] = [
   { href: routes.facturacion, label: labels.facturacion, icon: "bill-list", module: "facturacion", sections: [
-    { href: routes.facturacion, label: "Cotizaciones" }, { href: "/facturacion/pedidos", label: "Pedidos" },
+    { href: "/facturacion/caja", label: "Venta rápida" }, { href: routes.facturacion, label: "Cotizaciones" }, { href: "/facturacion/pedidos", label: "Pedidos" },
     { href: "/facturacion/salidas", label: "Notas de salida" }, { href: "/facturacion/entregas", label: "Notas de entrega" },
     { href: "/facturacion/clientes", label: "Clientes" }] },
   { href: receivablesPath, label: "Cuentas por cobrar", icon: "wallet-money", module: "facturacion", sections: [
@@ -169,7 +169,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
       <header ref={header} className="sticky top-0 z-20 border-b border-line bg-white">
         <div className="mx-auto flex min-h-[70px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Button variant="ghost" className="px-2 lg:hidden" aria-label="Abrir menú" aria-controls="client-sidebar" aria-expanded={drawer} onClick={() => setDrawer(true)}><SolarIcon name="hamburger-menu" /></Button>
+            <Button variant="ghost" className="size-11 px-0 lg:hidden" aria-label="Abrir menú" aria-controls="client-sidebar" aria-expanded={drawer} onClick={() => setDrawer(true)}><SolarIcon name="hamburger-menu" /></Button>
             <div><h1 className="max-sm:text-xl">{operation ? operation.label : financeDetail ? financeSection?.label : labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">

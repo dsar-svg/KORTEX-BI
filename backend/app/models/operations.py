@@ -38,6 +38,7 @@ class Warehouse(Identity, TenantScoped, Base):
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name"),)
 
     name: Mapped[str] = mapped_column(sa.String(120))
+    channel: Mapped[str] = mapped_column(sa.String(10), server_default="wholesale")  # wholesale | retail
 
 
 class Product(Identity, TenantScoped, Base):
@@ -48,7 +49,8 @@ class Product(Identity, TenantScoped, Base):
     name: Mapped[str] = mapped_column(sa.String(200))
     category: Mapped[str] = mapped_column(sa.String(120), server_default="Sin categoría")
     unit_cost: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
-    price: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+    price: Mapped[Decimal] = mapped_column(MONEY, server_default="0")  # precio al detal
+    wholesale_price: Mapped[Decimal | None] = mapped_column(MONEY)  # vacío: se usa el precio al detal
     tax_rate: Mapped[Decimal] = mapped_column(PCT, server_default="16")
     is_active: Mapped[bool] = mapped_column(server_default=sa.true())
 
@@ -68,7 +70,7 @@ class StockMove(Identity, TenantScoped, Base):
     warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"))
     quantity: Mapped[Decimal] = mapped_column(MONEY)
     unit_cost: Mapped[Decimal] = mapped_column(MONEY)
-    kind: Mapped[str] = mapped_column(sa.String(20))  # import, entry, adjustment, dispatch, return
+    kind: Mapped[str] = mapped_column(sa.String(20))  # import, entry, adjustment, dispatch, return, transfer
     document_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
     note: Mapped[str | None] = mapped_column(sa.String(240))
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
@@ -83,6 +85,7 @@ class Customer(Identity, TenantScoped, Base):
     phone: Mapped[str | None] = mapped_column(sa.String(40))
     email: Mapped[str | None] = mapped_column(sa.String(200))
     address: Mapped[str | None] = mapped_column(sa.String(300))
+    price_list: Mapped[str] = mapped_column(sa.String(10), server_default="retail")  # retail | wholesale
 
 
 class SalesDocument(Identity, TenantScoped, Base):
