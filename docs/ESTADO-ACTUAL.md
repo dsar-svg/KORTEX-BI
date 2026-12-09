@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 9 de diciembre de 2026. Último commit: `c1ba857` en `main`.
+Última actualización: 9 de diciembre de 2026.
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0018`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0019`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -26,6 +26,7 @@ Verificación rápida:
 
 - Backend:
   - `python -m app.services.financing`
+  - `python -m app.services.migration`
   - `python -m app.services.documents`
   - `python -c "import app.main"`
 - Frontend:
@@ -65,6 +66,24 @@ Verificación rápida:
 - Cada almacén es "al mayor" o "al detal". Hay traslados entre almacenes (`POST /almacen/traslados`).
 - Los almacenes existentes quedaron "al mayor". Hay que marcar cuál es el de detal.
 
+**Clientes** (`/facturacion/clientes`)
+- Lista con búsqueda y filtros: activos, con saldo, con deuda vencida, inactivos.
+- Ficha de cada cliente: datos, contacto, saldo, vencido, crédito disponible, notas por cobrar y todos sus documentos.
+- Condiciones de crédito: límite en USD (vacío = sin tope) y días de crédito.
+  - Una nota a crédito sin fecha de vencimiento vence a los días de crédito del cliente.
+  - Una nota a crédito no se confirma si el saldo del cliente más la nota pasa del límite.
+  - La venta rápida no revisa el límite, porque se cobra en el acto.
+- Al facturar, debajo del cliente se ve lo que debe y su crédito disponible.
+
+**Migración inicial** (`/migracion`)
+- Pensada para traer los datos de Treinta u otro sistema. Tres pasos: productos con existencia, clientes y saldos por cobrar.
+- Lee las columnas por nombre, con sinónimos, en cualquier orden; el encabezado puede estar en las primeras 10 filas.
+- Productos sin código reciben un SKU a partir del nombre. Volver a subir el archivo actualiza y deja la existencia igual a la del archivo.
+- Cada saldo por cobrar queda como una nota de entrega a crédito confirmada, sin mover inventario, con el producto técnico `SALDO-INICIAL`. Subir el mismo archivo otra vez no duplica.
+- Saldos en Bs se pasan a USD con la tasa BCV de la fecha.
+- Hay plantillas descargables para cada paso.
+- No se ha probado con un archivo real exportado de Treinta: las columnas se adivinaron. Ajustar los sinónimos en `backend/app/services/migration.py` cuando haya uno.
+
 **Cuentas por cobrar** (`/cobranzas`)
 - Notas por cobrar con "Aplicar cobro": usa un cobro existente o registra uno nuevo.
 - Cobros con comprobante, banco y edición.
@@ -84,6 +103,8 @@ Verificación rápida:
 
 **Productos y almacén** (`/almacen`)
 - Productos, existencias por almacén y movimientos.
+- Ingreso (compra, recalcula el costo promedio), egreso (consumo, merma, daño) y ajuste por conteo (+ o −).
+- Traslados entre almacenes. Ninguna salida deja existencia negativa.
 - Importación por Excel.
 
 ## Migraciones recientes
@@ -95,6 +116,7 @@ Verificación rápida:
 | 0016 | Canal del almacén: mayor o detal |
 | 0017 | Forma de pago, banco y referencia de cada cuota financiada |
 | 0018 | Monto en USD de cada cuota. Las cuotas existentes se convierten con la tasa del día de la venta |
+| 0019 | Ficha de cliente: contacto, límite y días de crédito, notas y estado activo |
 
 En el servidor hay que ejecutar `alembic upgrade head`.
 
@@ -114,7 +136,8 @@ En el servidor hay que ejecutar `alembic upgrade head`.
    - Permite marcar en lote con un solo depósito.
 4. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
 5. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
-6. **Módulos aplazados:** cuentas por pagar (CxP), comisiones y la parte fiscal.
+6. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
+7. **Módulos aplazados:** cuentas por pagar (CxP) con proveedores y compras, gastos, comisiones y la parte fiscal.
 
 ## Detalles conocidos sin resolver
 

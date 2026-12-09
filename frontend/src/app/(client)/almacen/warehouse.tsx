@@ -14,7 +14,7 @@ type Product = { id: string; sku: string; name: string; category: string; price:
 type Warehouse = { id: string; name: string; channel: "wholesale" | "retail" };
 const channelLabel = { wholesale: "Mayor", retail: "Detal" } as const;
 export type Tab = "productos" | "movimientos" | "importar";
-const moveLabels: Record<string, string> = { import: "Carga por Excel", entry: "Entrada", adjustment: "Ajuste", dispatch: "Salida", return: "Devolución", transfer: "Traslado" };
+const moveLabels: Record<string, string> = { import: "Carga por Excel", entry: "Ingreso", exit: "Egreso", adjustment: "Ajuste por conteo", dispatch: "Salida", return: "Devolución", transfer: "Traslado" };
 
 export function WarehousePage({ tab }: { tab: Tab }) {
   const [products, setProducts] = useState<Product[]>();
@@ -42,6 +42,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   const { can_view_margins } = useSession();
   const [editing, setEditing] = useState<Product | null>(null);
   const [panel, setPanel] = useState<"producto" | "ajuste" | "traslado" | "almacen">("producto");
+  const [kind, setKind] = useState("entry");
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
     </Card>
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap gap-2">
-        {([["producto", editing ? "Editar producto" : "Nuevo producto"], ["ajuste", "Entrada o ajuste"], ["traslado", "Traslado"], ["almacen", "Almacenes"]] as const).map(([key, label]) =>
+        {([["producto", editing ? "Editar producto" : "Nuevo producto"], ["ajuste", "Ingreso o egreso"], ["traslado", "Traslado"], ["almacen", "Almacenes"]] as const).map(([key, label]) =>
           <Button key={key} variant={panel === key ? "default" : "outline"} aria-pressed={panel === key} onClick={() => { setPanel(key); setNotice(undefined); }}>{label}</Button>)}
       </div>
       {panel === "producto" ? <form key={editing?.id ?? "new"} className="grid gap-3" onSubmit={submitProduct}>
@@ -112,7 +113,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           <label className="field-label">IVA %<select className="field" name="tax_rate" defaultValue={editing?.tax_rate ?? 16}>{[16, 8, 0].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
         </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-5" name="is_active" defaultChecked={editing?.is_active ?? true} /> Activo para la venta</label>
-        <p className="text-xs text-muted">La existencia no se edita aquí: usa «Entrada o ajuste» o la carga por Excel, para que quede el movimiento.</p>
+        <p className="text-xs text-muted">La existencia no se edita aquí: usa «Ingreso o egreso» o la carga por Excel, para que quede el movimiento.</p>
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
         <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}
           <Button type="submit" disabled={busy}>Guardar producto</Button></div>
@@ -122,12 +123,15 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           {products.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">Almacén<select className="field" name="warehouse_id" required>{warehouses.map((item) => <option key={item.id} value={item.id}>{item.name} · {channelLabel[item.channel]}</option>)}</select></label>
-          <label className="field-label">Tipo<select className="field" name="kind"><option value="entry">Entrada (compra)</option><option value="adjustment">Ajuste (+ o −)</option></select></label>
-          <label className="field-label">Cantidad<input className="field" type="number" name="quantity" step="any" required placeholder="Ej.: 10 o -2" /></label>
-          {can_view_margins && <label className="field-label">Costo unitario USD (entradas)<input className="field" type="number" name="unit_cost" min="0" step="0.0001" /></label>}
+          <label className="field-label">Tipo<select className="field" name="kind" value={kind} onChange={(event) => setKind(event.target.value)}>
+            <option value="entry">Ingreso (compra, devolución de cliente)</option><option value="exit">Egreso (consumo, merma, daño)</option>
+            <option value="adjustment">Ajuste por conteo (+ o −)</option></select></label>
+          <label className="field-label">Cantidad<input className="field" type="number" name="quantity" step="any" required min={kind === "adjustment" ? undefined : "0.0001"}
+            placeholder={kind === "adjustment" ? "Ej.: 5 o -2" : "Ej.: 10"} /></label>
+          {can_view_margins && kind === "entry" && <label className="field-label">Costo unitario USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" placeholder="Igual al promedio" /></label>}
         </div>
         <label className="field-label">Nota (opcional)<input className="field" name="note" maxLength={240} placeholder="Factura del proveedor, conteo físico…" /></label>
-        <p className="text-xs text-muted">Las entradas recalculan el costo promedio del producto.</p>
+        <p className="text-xs text-muted">{kind === "entry" ? "El ingreso recalcula el costo promedio del producto." : kind === "exit" ? "El egreso descuenta la existencia al costo promedio." : "Usa el ajuste para cuadrar con el conteo físico: positivo suma, negativo resta."}</p>
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
         <Button type="submit" className="justify-self-end" disabled={busy || !products.length || !warehouses.length}>Registrar movimiento</Button>
       </form>

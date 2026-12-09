@@ -1,4 +1,5 @@
 """Documentos de venta: totales en USD y Bs, numeración, existencias y paso de un documento al siguiente."""
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -88,12 +89,24 @@ async def dispatched_before(db: AsyncSession, document: SalesDocument) -> bool:
     return False
 
 
-async def confirm(db: AsyncSession, document: SalesDocument):
+async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool = True):
     if document.status != DocumentStatus.DRAFT:
         raise DocumentError(f"{label(document)} ya está {'confirmado' if document.status == DocumentStatus.CONFIRMED else 'anulado'}.")
     lines = await lines_of(db, document.id)
     if not lines:
         raise DocumentError("El documento no tiene productos.")
+    if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CREDIT:
+        customer = await db.get(Customer, document.customer_id)
+        if document.due_date is None and customer.credit_days:
+            document.due_date = document.doc_date + timedelta(days=customer.credit_days)
+        if check_credit and customer.credit_limit is not None:
+            from app.services.receivables import invoices
+
+            owed = sum((row["balance"] for row in await invoices(db, document.tenant_id, document.doc_date, customer.id)), ZERO)
+            amount = totals(lines, document.igtf_applies, document.exchange_rate)["total"]
+            if owed + amount > customer.credit_limit:
+                raise DocumentError(f"{customer.name} supera su límite de crédito de ${customer.credit_limit:,.2f}: debe ${owed:,.2f} "
+                                    f"y esta nota suma ${amount:,.2f}. Cobra antes o sube el límite en su ficha.")
     moves_stock = document.kind == DocumentKind.DISPATCH or (
         document.kind == DocumentKind.INVOICE and not await dispatched_before(db, document))
     if moves_stock:

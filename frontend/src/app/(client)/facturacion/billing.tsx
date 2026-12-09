@@ -10,13 +10,18 @@ import type { Printable } from "@/lib/printable";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+import { Customers } from "./customers";
 
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
 type Payment = "cash" | "credit" | "financed";
 type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; total: number; total_bs: number; cost?: number; margin?: number };
 type Row = Totals & { id: string; kind: Kind; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
-export type Customer = { id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null; price_list: "retail" | "wholesale" };
+export type Customer = {
+  id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null; price_list: "retail" | "wholesale";
+  contact_name?: string | null; credit_limit?: number | null; credit_days?: number; notes?: string | null; is_active?: boolean;
+  balance?: number; overdue?: number; available_credit?: number | null;
+};
 export type Product = { id: string; sku: string; name: string; price: number; wholesale_price: number | null; tax_rate: number; is_active?: boolean; on_hand: number; stock: Record<string, number> };
 // Cliente al mayor paga el precio al mayor si el producto lo tiene; si no, el precio al detal.
 export const priceFor = (product: Product, customer?: Customer) =>
@@ -261,6 +266,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   const matches = query.trim().length < 2 ? [] : catalog.products.filter((product) =>
     `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8);
   const warehouseName = catalog.warehouses.find((item) => item.id === warehouseId)?.name ?? "";
+  const customer = catalog.customers.find((item) => item.id === customerId);
   const update = (index: number, patch: Partial<Line>) => setLines(lines.map((line, position) => position === index ? { ...line, ...patch } : line));
   if (!catalog.customers.length || !catalog.warehouses.length || !catalog.products.length) return <Card className="grid gap-2">
     <h2>Faltan datos para facturar</h2>
@@ -286,11 +292,14 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setWarehouseId(storeFor(event.target.value)); }}>
-          {catalog.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
+          {catalog.customers.filter((item) => item.is_active !== false || item.id === customerId).map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select>
+          {customer && (payment === "credit" || Number(customer.balance) > 0) && <small className={cn("text-xs", customer.available_credit != null && Number(customer.available_credit) < totals.total && "font-semibold text-crimson")}>
+            Debe {money(customer.balance ?? 0)}{Number(customer.overdue) > 0 ? ` (vencido ${money(customer.overdue)})` : ""} · {customer.credit_limit == null ? "sin límite" : `disponible ${money(customer.available_credit)}`}{customer.credit_days ? ` · ${customer.credit_days} días` : ""}</small>}</label>
         <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
           {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.channel ? ` · ${item.channel === "retail" ? "detal" : "mayor"}` : ""}</option>)}</select></label>
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
-        <label className="field-label">Vence (opcional)<input className="field" type="date" name="due_date" defaultValue={initial?.due_date ?? ""} /></label>
+        <label className="field-label">Vence (opcional)<input className="field" type="date" name="due_date" defaultValue={initial?.due_date ?? ""} />
+          {payment === "credit" && customer?.credit_days ? <small className="text-xs text-muted">Vacío: {customer.credit_days} días desde la fecha</small> : null}</label>
         <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
         <label className="field-label">Tasa de cambio<select className="field" value={rateSource} onChange={(event) => setRateSource(event.target.value as "bcv" | "custom")}>
           <option value="bcv">BCV del día {bcv ? `(${number(bcv, 4)})` : "(sin publicar)"}</option><option value="custom">Personalizada</option></select></label>
@@ -336,46 +345,4 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         <Button type="submit" disabled={busy || !rate}>{busy ? "Guardando…" : "Guardar borrador"}</Button></div>
     </form>
   </Card>;
-}
-
-function Customers({ customers, onSaved }: { customers: Customer[]; onSaved: () => void }) {
-  const [editing, setEditing] = useState<Customer | null>(null);
-  const [notice, setNotice] = useState<{ error: boolean; text: string }>();
-  const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = Object.fromEntries(new FormData(event.currentTarget));
-    setBusy(true);
-    try {
-      await api(editing ? `/facturacion/clientes/${editing.id}` : "/facturacion/clientes", { method: editing ? "PUT" : "POST", body: JSON.stringify(form) });
-      setNotice({ error: false, text: "Cliente guardado." }); setEditing(null); onSaved();
-    } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
-  }
-  return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
-    <Card className="grid content-start gap-3"><h2>Clientes</h2>
-      {customers.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Nombre</th><th>RIF / CI</th><th>Precios</th><th>Teléfono</th><th>Correo</th></tr></thead>
-        <tbody>{customers.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft")}>
-          <td><button type="button" className="font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setNotice(undefined); }}>{item.name}</button></td>
-          <td>{item.tax_id ?? "—"}</td><td>{item.price_list === "wholesale" ? "Al mayor" : "Al detal"}</td><td>{item.phone ?? "—"}</td><td>{item.email ?? "—"}</td></tr>)}</tbody></table></div>
-        : <p className="empty">Registra tu primer cliente.</p>}
-    </Card>
-    <Card className="grid content-start gap-3"><h2>{editing ? `Editar ${editing.name}` : "Nuevo cliente"}</h2>
-      <form key={editing?.id ?? "new"} className="grid gap-3" onSubmit={submit}>
-        <label className="field-label">Nombre o razón social<input className="field" name="name" required maxLength={200} defaultValue={editing?.name} /></label>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="field-label">RIF o cédula<input className="field" name="tax_id" maxLength={30} defaultValue={editing?.tax_id ?? ""} placeholder="J-12345678-9" /></label>
-          <label className="field-label">Teléfono<input className="field" name="phone" maxLength={40} defaultValue={editing?.phone ?? ""} /></label>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="field-label">Correo<input className="field" type="email" name="email" maxLength={200} defaultValue={editing?.email ?? ""} /></label>
-          <label className="field-label">Precios<select className="field" name="price_list" defaultValue={editing?.price_list ?? "retail"}>
-            <option value="retail">Al detal</option><option value="wholesale">Al mayor</option></select></label>
-        </div>
-        <label className="field-label">Dirección<input className="field" name="address" maxLength={300} defaultValue={editing?.address ?? ""} /></label>
-        {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
-        <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}
-          <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar cliente"}</Button></div>
-      </form>
-    </Card>
-  </div>;
 }

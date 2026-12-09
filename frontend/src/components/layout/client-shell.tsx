@@ -40,7 +40,7 @@ const operationEntries: Entry[] = [
     { href: `${financedSalesPath}/simulador`, label: "Simulador de caja" }] },
   { href: routes.almacen, label: labels.almacen, icon: "box", module: "almacen", sections: [
     { href: routes.almacen, label: "Productos y existencias" }, { href: "/almacen/movimientos", label: "Movimientos" },
-    { href: "/almacen/importar", label: "Cargar por Excel" }] },
+    { href: "/almacen/importar", label: "Cargar por Excel" }, { href: "/migracion", label: "Migración inicial" }] },
 ];
 
 export function ClientShell({ children }: { children: ReactNode }) {

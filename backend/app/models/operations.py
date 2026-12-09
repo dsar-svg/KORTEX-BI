@@ -86,6 +86,11 @@ class Customer(Identity, TenantScoped, Base):
     email: Mapped[str | None] = mapped_column(sa.String(200))
     address: Mapped[str | None] = mapped_column(sa.String(300))
     price_list: Mapped[str] = mapped_column(sa.String(10), server_default="retail")  # retail | wholesale
+    contact_name: Mapped[str | None] = mapped_column(sa.String(120))
+    credit_limit: Mapped[Decimal | None] = mapped_column(MONEY)  # en USD; vacío = sin límite
+    credit_days: Mapped[int] = mapped_column(server_default="0")
+    notes: Mapped[str | None] = mapped_column(sa.String(1000))
+    is_active: Mapped[bool] = mapped_column(server_default=sa.true())
 
 
 class SalesDocument(Identity, TenantScoped, Base):

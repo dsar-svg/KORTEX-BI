@@ -18,6 +18,7 @@ from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallm
 from app.services.documents import DocumentError, cancel, confirm, convert, label, lines_of, move_stock, next_number, totals
 from app.services.excel_import import parse_inventory, template
 from app.services.exchange_rates import RateBook
+from app.services.receivables import invoices as receivable_rows
 
 stock_router = APIRouter(prefix="/almacen", tags=["almacén"])
 sales_router = APIRouter(prefix="/facturacion", tags=["facturación"])
@@ -79,7 +80,7 @@ class TransferIn(BaseModel):
 class AdjustmentIn(BaseModel):
     product_id: UUID
     warehouse_id: UUID
-    kind: Literal["entry", "adjustment"]
+    kind: Literal["entry", "exit", "adjustment"]  # ingreso, egreso (cantidad positiva) o ajuste por conteo (+ o −)
     quantity: Decimal = Field(max_digits=16, decimal_places=4)
     unit_cost: Decimal | None = Field(default=None, ge=0)
     note: str | None = Field(default=None, max_length=240)
@@ -143,10 +144,10 @@ async def transfer(payload: TransferIn, context=Depends(stock_access)):
 @stock_router.get("/productos")
 async def products(q: str | None = None, context=Depends(stock_access)):
     user, tenant, db = context
-    query = select(Product).where(Product.tenant_id == tenant.id)
+    query = select(Product).where(Product.tenant_id == tenant.id, Product.sku != "SALDO-INICIAL")  # producto técnico de la migración
     if q:
         query = query.where(or_(Product.sku.icontains(q, autoescape=True), Product.name.icontains(q, autoescape=True)))
-    items = list(await db.scalars(query.order_by(Product.name).limit(1000)))
+    items = list(await db.scalars(query.order_by(Product.name).limit(5000)))
     names = {item.id: item.name for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
     stock = defaultdict(dict)
     if items:
@@ -184,13 +185,14 @@ async def adjust(payload: AdjustmentIn, context=Depends(stock_access)):
     user, tenant, db = context
     product = await owned(db, Product, payload.product_id, tenant, "Producto")
     await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
-    if payload.kind == "entry" and payload.quantity <= 0:
-        raise HTTPException(422, "La entrada debe ser una cantidad positiva.")
+    if payload.kind in {"entry", "exit"} and payload.quantity <= 0:
+        raise HTTPException(422, f"{'El ingreso' if payload.kind == 'entry' else 'El egreso'} debe ser una cantidad positiva.")
     if payload.quantity == 0:
         raise HTTPException(422, "Indica una cantidad distinta de cero.")
-    cost = payload.unit_cost if payload.unit_cost is not None and user.can_view_margins else product.unit_cost
+    cost = payload.unit_cost if payload.kind == "entry" and payload.unit_cost is not None and user.can_view_margins else product.unit_cost
+    quantity = -payload.quantity if payload.kind == "exit" else payload.quantity
     try:
-        await move_stock(db, tenant.id, product, payload.warehouse_id, payload.quantity, cost, payload.kind, note=payload.note)
+        await move_stock(db, tenant.id, product, payload.warehouse_id, quantity, cost, payload.kind, note=payload.note)
     except DocumentError as error:
         raise HTTPException(422, str(error)) from None
     await db.commit()
@@ -265,6 +267,11 @@ class CustomerIn(BaseModel):
     email: str | None = Field(default=None, max_length=200)
     address: str | None = Field(default=None, max_length=300)
     price_list: Literal["retail", "wholesale"] = "retail"
+    contact_name: str | None = Field(default=None, max_length=120)
+    credit_limit: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=2)
+    credit_days: int = Field(default=0, ge=0, le=365)
+    notes: str | None = Field(default=None, max_length=1000)
+    is_active: bool = True
 
 
 class LineIn(BaseModel):
@@ -310,8 +317,16 @@ async def resolve_rate(db: AsyncSession, rate_source: str, custom: Decimal | Non
     return rate
 
 
-def customer_data(item: Customer):
-    return {key: getattr(item, key) for key in ("id", "name", "tax_id", "phone", "email", "address", "price_list")}
+CUSTOMER_FIELDS = ("id", "name", "tax_id", "phone", "email", "address", "price_list", "contact_name", "credit_limit", "credit_days",
+                   "notes", "is_active")
+
+
+def customer_data(item: Customer, open_rows: list[dict] = ()):
+    data = {key: getattr(item, key) for key in CUSTOMER_FIELDS}
+    balance = sum((row["balance"] for row in open_rows), Decimal(0))
+    data.update(balance=balance, overdue=sum((row["balance"] for row in open_rows if row["days_overdue"] > 0), Decimal(0)),
+                available_credit=None if item.credit_limit is None else item.credit_limit - balance)
+    return data
 
 
 @sales_router.get("/clientes")
@@ -320,7 +335,25 @@ async def customers(q: str | None = None, context=Depends(sales_access)):
     query = select(Customer).where(Customer.tenant_id == tenant.id)
     if q:
         query = query.where(or_(Customer.name.icontains(q, autoescape=True), Customer.tax_id.icontains(q, autoescape=True)))
-    return [customer_data(item) for item in await db.scalars(query.order_by(Customer.name).limit(500))]
+    open_rows = defaultdict(list)
+    for row in await receivable_rows(db, tenant.id, business_today()):
+        open_rows[row["customer_id"]].append(row)
+    return [customer_data(item, open_rows[item.id]) for item in await db.scalars(query.order_by(Customer.name).limit(2000))]
+
+
+@sales_router.get("/clientes/{customer_id}")
+async def customer_card(customer_id: UUID, context=Depends(sales_access)):
+    """Ficha: datos, crédito, saldo y los últimos documentos del cliente."""
+    _, tenant, db = context
+    item = await owned(db, Customer, customer_id, tenant, "Cliente")
+    rows = await receivable_rows(db, tenant.id, business_today(), customer_id)
+    documents = []
+    for document in await db.scalars(select(SalesDocument).where(SalesDocument.customer_id == customer_id)
+                                     .order_by(SalesDocument.doc_date.desc(), SalesDocument.number.desc()).limit(100)):
+        documents.append({"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
+                          "doc_date": document.doc_date, "due_date": document.due_date, "payment_method": document.payment_method,
+                          "total": totals(await lines_of(db, document.id), document.igtf_applies, document.exchange_rate)["total"]})
+    return {**customer_data(item, rows), "open_invoices": rows, "documents": documents}
 
 
 @sales_router.post("/clientes")
@@ -604,7 +637,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
          else products[line.product_id].price)) for index, line in enumerate(payload.lines))
     await db.flush()
     try:
-        await confirm(db, document)
+        await confirm(db, document, check_credit=False)  # se cobra en el acto
         await db.flush()
         total = totals(await lines_of(db, document.id), document.igtf_applies, document.exchange_rate)["total"]
         payment = None
