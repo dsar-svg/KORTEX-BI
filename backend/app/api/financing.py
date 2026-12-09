@@ -50,7 +50,10 @@ class SaleIn(BaseModel):
 
 class PaymentIn(BaseModel):
     paid_date: date | None
-    paid_bs: Decimal | None = Field(default=None, gt=0)
+    paid_bs: Decimal | None = Field(default=None, gt=0)  # vacío: cuota en USD por la tasa BCV del día de cobro
+    payment_method: str | None = Field(default=None, max_length=40)
+    bank: str | None = Field(default=None, max_length=80)
+    reference: str | None = Field(default=None, max_length=80)
 
 
 class RateIn(BaseModel):
@@ -122,12 +125,13 @@ async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
 def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
     price = sum((line.quantity * line.unit_price for line in lines), Decimal(0))
     cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
-    plan = [Installment(item.number, item.due_date, item.amount_bs, item.paid_date, item.paid_bs) for item in installments]
+    plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs) for item in installments]
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
-                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day))
-    ids = {item.number: item.id for item in installments}
+                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today())
+    stored = {item.number: item for item in installments}
     for row in result["installments"]:
-        row["id"] = ids[row["number"]]
+        item = stored[row["number"]]
+        row.update(id=item.id, payment_method=item.payment_method, bank=item.bank, reference=item.reference)
     return result
 
 
@@ -151,7 +155,7 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
         for key, group in ((sale.sale_date.strftime("%Y-%m"), by_month), (names.get(sale.provider_id, "—"), by_provider)):
             group[key]["sales"] += summary["price"]
             group[key]["expected_margin"] += summary["expected_margin"]
-            group[key]["exchange_loss"] += summary["exchange_loss_bcv"]
+            group[key]["exchange_loss"] += summary["exchange_loss_binance"]
         for line in lines[sale.id]:
             share = line.quantity * line.unit_price / summary["price"] if summary["price"] else Decimal(0)
             item = by_product.setdefault(line.sku or line.product_name, {
@@ -160,8 +164,8 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
             item["units"] += line.quantity
             item["sales"] += line.quantity * line.unit_price
             item["expected_margin"] += line.quantity * (line.unit_price - line.unit_cost) - summary["commission"] * share
-            item["exchange_loss"] += summary["exchange_loss_bcv"] * share
-    totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_bcv", "pending_bs")}
+            item["exchange_loss"] += summary["exchange_loss_binance"] * share
+    totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_binance", "pending_usd")}
     flat = lambda groups, label: [{label: key, **values} for key, values in sorted(groups.items())]  # noqa: E731
     return {"start": start, "end": end, "sales": listing, "totals": totals,
             "by_month": flat(by_month, "period"), "by_provider": flat(by_provider, "provider"),
@@ -216,13 +220,15 @@ async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depe
     if sale is None or sale.tenant_id != tenant.id:
         raise HTTPException(404, "Cuota no encontrada.")
     if payload.paid_date is None:
-        item.paid_date = item.paid_bs = None
+        item.paid_date = item.paid_bs = item.payment_method = item.bank = item.reference = None
     else:
         if payload.paid_date < sale.sale_date or payload.paid_date > business_today():
             raise HTTPException(422, "La fecha de cobro debe estar entre la venta y hoy.")
-        if (await RateBook.load(db)).get("bcv", payload.paid_date) is None:
+        rate = (await RateBook.load(db)).get("bcv", payload.paid_date)
+        if rate is None:
             raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
-        item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or item.amount_bs
+        item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or (item.amount_usd * rate).quantize(Decimal("0.01"))
+        item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
     await db.commit()
     return {"id": item.id}
 

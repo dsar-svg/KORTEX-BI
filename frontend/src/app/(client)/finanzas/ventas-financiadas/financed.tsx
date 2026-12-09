@@ -12,25 +12,29 @@ import { DataTable } from "@/components/ui/data-table";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, type DataRow } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+import { bankMethods, banksVe, methods } from "../../cobranzas/receivables";
 
 type Num = number | null;
 type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number };
 type Summary = {
   id: string; reference: string | null; customer_name: string; sale_date: string; provider: string; base_rate: number;
-  price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_bs: number;
-  paid_installments: number; installments: number; complete: boolean; exchange_loss_bcv: number;
+  price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_usd: number;
+  paid_installments: number; installments: number; complete: boolean; exchange_loss_binance: number;
+  overdue_installments: number; status: "paid" | "overdue" | "current";
   margin_bcv?: number; margin_bcv_pct?: Num; margin_binance?: number; margin_binance_pct?: Num;
   lost_bcv?: number; lost_bcv_pct?: Num; lost_binance?: number; lost_binance_pct?: Num;
   gap_loss_binance?: number; rate_change_bcv?: number; rate_change_binance?: number;
 };
 type Installment = {
-  id: string; number: number; due_date: string; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
+  id: string; number: number; due_date: string; amount_usd: number; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
+  overdue: boolean;
+  payment_method: string | null; bank: string | null; reference: string | null;
   bcv_rate?: number; usd_bcv?: number; differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
   binance_rate?: number; usd_binance?: number; margin_binance?: number; margin_binance_pct?: Num;
 };
 type Detail = Summary & { installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
 type Listing = {
-  sales: Summary[]; totals: { price: number; expected_margin: number; exchange_loss_bcv: number; pending_bs: number };
+  sales: Summary[]; totals: { price: number; expected_margin: number; exchange_loss_binance: number; pending_usd: number };
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
 };
 export type Tab = "ventas" | "productos" | "financiadoras" | "tasas" | "simulador";
@@ -38,6 +42,7 @@ export type Tab = "ventas" | "productos" | "financiadoras" | "tasas" | "simulado
 const bs = (value: unknown) => value == null ? "—" : `Bs ${number(value, 2)}`;
 const pct = (value: unknown) => value == null ? "—" : `${number(100 * Number(value), 2)}%`;
 const usd = (value: unknown) => money(value);
+const statusLabel = { paid: ["Saldada", "bg-brand-soft text-[#005049]"], overdue: ["Atrasada", "bg-red-50 text-crimson"], current: ["Al día", "bg-canvas text-ink"] } as const;
 
 export function FinancedSalesPage({ tab }: { tab: Tab }) {
   const session = useSession();
@@ -69,16 +74,16 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
       : !listing || !providers ? (!error && <KortexSpinner label="Cargando ventas financiadas…" />)
       : tab === "financiadoras" ? <Providers providers={providers} onSaved={reload} />
       : tab === "productos" ? <Card className="grid gap-3"><div><h2>Pérdida de margen por producto</h2>
-          <p className="text-sm text-muted">Pérdida cambiaria con tasa BCV repartida según el peso de cada producto en la venta. Últimos 90 días.</p></div>
+          <p className="text-sm text-muted">Pérdida frente al dólar Binance repartida según el peso de cada producto en la venta. Últimos 90 días.</p></div>
           <DataTable rows={listing.by_product} columns={[{ key: "product", label: "Producto" }, { key: "sku", label: "SKU", display: "sku" },
             { key: "units", label: "Unidades", display: "number" }, { key: "sales", label: "Ventas", display: "money" },
-            { key: "expected_margin", label: "Margen esperado", display: "money" }, { key: "exchange_loss", label: "Pérdida cambiaria", display: "overdue" }]} /></Card>
+            { key: "expected_margin", label: "Margen esperado", display: "money" }, { key: "exchange_loss", label: "Pérdida vs. Binance", display: "overdue" }]} /></Card>
       : <>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Metric label="Ventas financiadas" value={usd(listing.totals.price)} detail={`${listing.sales.length} ventas en los últimos 90 días`} icon="card" />
           <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
-          <Metric label="Pérdida cambiaria (BCV)" value={usd(listing.totals.exchange_loss_bcv)} detail="Cuotas en Bs cobradas con un dólar más caro que el del día de la venta" icon="arrow-right-down" tone={listing.totals.exchange_loss_bcv > 0 ? "red" : "dark"} />
-          <Metric label="Bs por cobrar" value={bs(listing.totals.pending_bs)} detail={`Tasa de hoy: BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
+          <Metric label="Pérdida vs. Binance" value={usd(listing.totals.exchange_loss_binance)} detail="Lo que valen menos los Bs cobrados al cambiarlos al dólar paralelo" icon="arrow-right-down" tone={listing.totals.exchange_loss_binance > 0 ? "red" : "dark"} />
+          <Metric label="Por cobrar" value={usd(listing.totals.pending_usd)} detail={`Hoy ${listing.rates.bcv ? bs(listing.totals.pending_usd * listing.rates.bcv) : "—"} · BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
         </div>
         {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}
           onNeedProvider={() => router.push(`${financedSalesPath}/financiadoras`)} />
@@ -87,16 +92,18 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
         <Card className="grid gap-3">
           <h2>Ventas de los últimos 90 días</h2>
           {listing.sales.length ? <div className="overflow-x-auto"><table className="data-table">
-            <thead><tr><th>Fecha</th><th>Cliente</th><th>Financiadora</th><th className="text-right">Precio</th><th className="text-right">Cuotas cobradas</th>
-              <th className="text-right">Margen esperado</th><th className="text-right">Margen cobrado (BCV)</th><th className="text-right">Pérdida cambiaria</th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Cliente</th><th>Financiadora</th><th className="text-right">Precio</th><th className="text-right">Cuotas cobradas</th><th>Estado</th>
+              <th className="text-right">Por cobrar</th><th className="text-right">Margen esperado</th><th className="text-right">Pérdida vs. Binance</th></tr></thead>
             <tbody>{listing.sales.map((sale) => <tr key={sale.id} className={cn(selected === sale.id && "bg-brand-soft")}>
               <td className="whitespace-nowrap">{localDate(sale.sale_date)}</td>
               <td><button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => { setSelected(sale.id); setCreating(false); }}>
                 {sale.customer_name}</button>{sale.reference && <small className="block text-muted">{sale.reference}</small>}</td>
               <td>{sale.provider}</td><td className="text-right">{usd(sale.price)}</td>
               <td className="text-right">{sale.paid_installments} de {sale.installments}</td>
-              <td className="text-right">{usd(sale.expected_margin)}</td><td className="text-right">{usd(sale.margin_bcv)}</td>
-              <td className="text-right font-semibold text-crimson">{usd(sale.exchange_loss_bcv)}</td>
+              <td><span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", statusLabel[sale.status][1])}>
+                {statusLabel[sale.status][0]}{sale.overdue_installments > 1 ? ` (${sale.overdue_installments})` : ""}</span></td>
+              <td className="text-right">{usd(sale.pending_usd)}</td><td className="text-right">{usd(sale.expected_margin)}</td>
+              <td className="text-right font-semibold text-crimson">{usd(sale.exchange_loss_binance)}</td>
             </tr>)}</tbody></table></div> : <p className="empty">Todavía no hay ventas financiadas. Registra la primera para ver cuánto margen se pierde por la tasa.</p>}
         </Card>
       </>}
@@ -122,7 +129,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
     ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.price ? sale.expected_margin / sale.price : null)}`],
     ["Margen con tasa BCV", sale.margin_bcv == null ? "Sin cobros" : `${usd(sale.margin_bcv)} · ${pct(sale.margin_bcv_pct)}`, "Sobre lo cobrado"],
     ["Margen con tasa Binance", sale.margin_binance == null ? "—" : `${usd(sale.margin_binance)} · ${pct(sale.margin_binance_pct)}`, "Sobre lo cobrado"],
-    ["Margen perdido BCV", sale.lost_bcv == null ? "Al cobrar todo" : `${usd(sale.lost_bcv)} · ${pct(sale.lost_bcv_pct)}`, "Del margen esperado"],
+    ["Por cobrar", usd(sale.pending_usd), sale.overdue_installments ? `${sale.overdue_installments} ${sale.overdue_installments === 1 ? "cuota vencida" : "cuotas vencidas"}` : statusLabel[sale.status][0]],
     ["Margen perdido Binance", sale.lost_binance == null ? "Al cobrar todo" : `${usd(sale.lost_binance)} · ${pct(sale.lost_binance_pct)}`, "Del margen esperado"],
     ["Brecha BCV-Binance el día de la venta", usd(sale.gap_loss_binance)],
     ["Subida de la tasa desde la venta", `BCV ${pct(sale.rate_change_bcv)} · Binance ${pct(sale.rate_change_binance)}`],
@@ -130,7 +137,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
-        <p className="text-sm text-muted">{sale.provider} · {localDate(sale.sale_date)} · {usd(sale.price)} = {bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)}
+        <p className="text-sm text-muted">{sale.provider} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
           {sale.commission ? ` · Comisión ${usd(sale.commission)}` : ""}</p></div>
       <div className="flex gap-2">
         <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>
@@ -142,14 +149,16 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
     </div>)}</dl>
     {error && <p role="alert" className="notice-error">{error}</p>}
     <div className="overflow-x-auto"><table className="data-table">
-      <thead><tr><th>Cuota</th><th>Vence</th><th className="text-right">Bs</th><th>Cobro</th><th className="text-right">Tasa BCV</th><th className="text-right">USD (BCV)</th>
-        <th className="text-right">Diferencial</th><th className="text-right">Margen acum. BCV</th><th className="text-right">Tasa Binance</th><th className="text-right">USD (Binance)</th>
+      <thead><tr><th>Cuota</th><th>Vence</th><th className="text-right">USD</th><th>Cobro</th><th className="text-right">Tasa BCV</th><th className="text-right">USD (BCV)</th>
+        <th className="text-right">Faltó</th><th className="text-right">Margen acum. BCV</th><th className="text-right">Tasa Binance</th><th className="text-right">USD (Binance)</th>
         <th className="text-right">Margen acum. Binance</th><th><span className="sr-only">Acción</span></th></tr></thead>
       <tbody>{sale.installments.map((item) => <tr key={item.id}>
-        <td className="font-medium">{item.number === 0 ? "Inicial" : item.number}</td><td className="whitespace-nowrap">{localDate(item.due_date)}</td>
-        <td className="text-right whitespace-nowrap">{bs(item.amount_bs)}</td>
+        <td className="font-medium">{item.number === 0 ? "Inicial" : item.number}</td>
+        <td className={cn("whitespace-nowrap", item.overdue && "font-semibold text-crimson")}>{localDate(item.due_date)}{item.overdue && <small className="block">Vencida</small>}</td>
+        <td className="text-right whitespace-nowrap">{usd(item.amount_usd)}</td>
         {item.paid_date ? <>
-          <td className="whitespace-nowrap">{localDate(item.paid_date)}{item.paid_bs !== item.amount_bs && <small className="block text-muted">{bs(item.paid_bs)}</small>}</td>
+          <td className="whitespace-nowrap">{localDate(item.paid_date)}<small className="block text-muted">{bs(item.paid_bs)}</small>
+            {item.payment_method && <small className="block text-muted">{[item.payment_method, item.bank, item.reference && `Ref. ${item.reference}`].filter(Boolean).join(" · ")}</small>}</td>
           <td className="text-right">{number(item.bcv_rate, 4)}</td><td className="text-right">{usd(item.usd_bcv)}</td>
           <td className="text-right text-crimson">{usd(item.differential)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_bcv)} <small className="text-muted">{pct(item.margin_bcv_pct)}</small></td>
@@ -157,22 +166,32 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
           <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
           <td><Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button></td>
         </> : <td colSpan={9}><PayForm item={item} saleDate={sale.sale_date} busy={busy}
-          onPay={(paid_date, paid_bs) => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date, paid_bs }) }))} /></td>}
+          onPay={(payment) => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify(payment) }))} /></td>}
       </tr>)}</tbody>
     </table></div>
-    <p className="text-xs text-muted">Cada cuota se fija en Bs con la tasa BCV del día de la venta y se vuelve a USD con la tasa del día de cobro. El costo se reparte según el peso de cada cuota. Si un día no tiene tasa publicada (fin de semana o feriado), se usa la última vigente.</p>
+    <p className="text-xs text-muted">Cada cuota se fija en USD y el cliente la paga en Bs a la tasa BCV del día de pago, así que con el BCV no se pierde. La pérdida real es al cambiar esos Bs al dólar Binance. Si un día no tiene tasa publicada (fin de semana o feriado), se usa la última vigente.</p>
   </Card>;
 }
 
-function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate: string; busy: boolean; onPay: (date: string, bs: number) => void }) {
+type Payment = { paid_date: string; paid_bs: number | null; payment_method: string; bank: string | null; reference: string | null };
+
+function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate: string; busy: boolean; onPay: (payment: Payment) => void }) {
   const today = businessDate();
+  const [method, setMethod] = useState("Pago móvil");
   return <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    onPay(String(form.get("paid_date")), Number(form.get("paid_bs")));
+    const text = (name: string) => String(form.get(name) ?? "").trim() || null;
+    onPay({ paid_date: String(form.get("paid_date")), paid_bs: text("paid_bs") ? Number(form.get("paid_bs")) : null,
+      payment_method: method, bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") });
   }}>
     <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required min={saleDate} max={today} defaultValue={item.due_date > today ? today : item.due_date} /></label>
-    <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" required min="0.01" step="0.01" defaultValue={item.amount_bs} /></label>
+    <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
+      {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
+    {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-installment-banks" required />
+      <datalist id="kortex-installment-banks">{banksVe.map((value) => <option key={value} value={value} />)}</datalist></label>}
+    <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
+    <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" min="0.01" step="0.01" placeholder="USD × BCV del día" /></label>
     <Button type="submit" variant="outline" disabled={busy}>Marcar cobrada</Button>
   </form>;
 }

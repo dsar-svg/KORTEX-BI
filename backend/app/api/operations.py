@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module
 from app.core.db import get_db
-from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument,
+from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
 from app.services.documents import DocumentError, cancel, confirm, convert, label, lines_of, move_stock, next_number, totals
 from app.services.excel_import import parse_inventory, template
@@ -553,9 +553,10 @@ class QuickSaleIn(BaseModel):
     warehouse_id: UUID
     lines: list[QuickLine] = Field(min_length=1, max_length=300)
     currency: Literal["USD", "VES"] = "VES"
-    method: str = Field(min_length=1, max_length=40)
+    method: str | None = Field(default=None, min_length=1, max_length=40)
     bank: str | None = Field(default=None, max_length=80)
     reference: str | None = Field(default=None, max_length=80)
+    provider_id: UUID | None = None  # venta por app de financiamiento (Cashea, etc.): no se cobra aquí
 
 
 @sales_router.post("/venta-rapida")
@@ -573,6 +574,13 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             db.add(customer)
             await db.flush()
     await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
+    financed = payload.provider_id is not None
+    if financed:
+        await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
+    elif not payload.method:
+        raise HTTPException(422, "Elige la forma de pago.")
+    if financed and payload.method is None and (await db.get(FinancingProvider, payload.provider_id)).down_payment_pct > 0:
+        raise HTTPException(422, "Elige la forma de pago de la inicial.")
     products = {item.id: item for item in await db.scalars(select(Product).where(
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
@@ -583,7 +591,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                              number=await next_number(db, tenant.id, DocumentKind.INVOICE), customer_id=customer.id,
                              warehouse_id=payload.warehouse_id, doc_date=today,
                              rate_source="bcv", exchange_rate=await resolve_rate(db, "bcv", None, today),
-                             payment_method=PaymentMethod.CREDIT, igtf_applies=payload.currency == "USD")
+                             payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
+                             provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD")
     db.add(document)
     await db.flush()
     db.add_all(SalesDocumentLine(
@@ -598,13 +607,21 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         await confirm(db, document)
         await db.flush()
         total = totals(await lines_of(db, document.id), document.igtf_applies, document.exchange_rate)["total"]
-        amount = total if payload.currency == "USD" else (total * document.exchange_rate).quantize(Decimal("0.01"))
-        payment = await register_payment(db, tenant.id, customer.id, today, today, payload.currency, amount, document.exchange_rate,
-                                         payload.method, payload.reference, bank=payload.bank, allocations=[(document.id, total)])
-        document.payment_method = PaymentMethod.CASH  # se confirma como crédito para no generar el cobro "Contado" genérico; ya quedó pagada
+        payment = None
+        if financed and payload.method:  # la inicial se cobra en caja: queda pagada con su forma de pago
+            down = await db.scalar(select(FinancedInstallment).where(
+                FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.number == 0))
+            if down is not None:
+                down.paid_date, down.paid_bs = today, down.amount_bs
+                down.payment_method, down.bank, down.reference = payload.method, payload.bank, payload.reference
+        if not financed:  # la financiada genera su calendario de cuotas en Ventas financiadas al confirmarse
+            amount = total if payload.currency == "USD" else (total * document.exchange_rate).quantize(Decimal("0.01"))
+            payment = await register_payment(db, tenant.id, customer.id, today, today, payload.currency, amount, document.exchange_rate,
+                                             payload.method, payload.reference, bank=payload.bank, allocations=[(document.id, total)])
+            document.payment_method = PaymentMethod.CASH  # se confirma como crédito para no generar el cobro "Contado" genérico; ya quedó pagada
     except DocumentError as error:
         await db.rollback()
         raise HTTPException(422, str(error)) from None
     await db.commit()
     return {"id": document.id, "number": label(document), "total": total, "total_bs": (total * document.exchange_rate).quantize(Decimal("0.01")),
-            "payment_id": payment.id}
+            "payment_id": payment and payment.id, "financed_sale_id": document.financed_sale_id}

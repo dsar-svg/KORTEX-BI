@@ -1,10 +1,12 @@
-"""Margen de una venta financiada cobrada en Bs: cada cuota se vuelve a USD con la tasa del día de cobro."""
+"""Margen de una venta financiada. Las cuotas se fijan en USD (como Cashea) y el cliente las paga en Bs a la tasa BCV
+del día de pago; el riesgo real es el dólar paralelo (Binance), que sube más rápido que el BCV."""
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
 ZERO = Decimal(0)
+CENT = Decimal("0.01")
 Rate = Callable[[date], Decimal | None]
 
 
@@ -12,22 +14,28 @@ Rate = Callable[[date], Decimal | None]
 class Installment:
     number: int
     due_date: date
-    amount_bs: Decimal
+    amount_usd: Decimal
+    amount_bs: Decimal  # referencia: los Bs que valía la cuota con la tasa del día de la venta
     paid_date: date | None = None
     paid_bs: Decimal | None = None
 
 
 def schedule(price: Decimal, base_rate: Decimal, sale_date: date, down_pct: Decimal, count: int, interval: int) -> list[Installment]:
-    """Inicial (cuota 0) el día de la venta y cuotas iguales en Bs cada `interval` días."""
-    total_bs = price * base_rate
-    down = (total_bs * down_pct / 100).quantize(Decimal("0.01"))
-    rest = total_bs - down
-    each = (rest / count).quantize(Decimal("0.01"))
-    items = [Installment(0, sale_date, down)] if down > 0 else []
+    """Inicial (cuota 0) el día de la venta y cuotas iguales en USD cada `interval` días."""
+    down = (price * down_pct / 100).quantize(CENT)
+    rest = price - down
+    each = (rest / count).quantize(CENT)
+    items = [Installment(0, sale_date, down, (down * base_rate).quantize(CENT))] if down > 0 else []
     for number in range(1, count + 1):
         amount = rest - each * (count - 1) if number == count else each  # la última absorbe el redondeo
-        items.append(Installment(number, sale_date + timedelta(days=interval * number), amount))
+        items.append(Installment(number, sale_date + timedelta(days=interval * number), amount, (amount * base_rate).quantize(CENT)))
     return items
+
+
+def bs_due(item: Installment, bcv: Rate, day: date) -> Decimal | None:
+    """Bs que debe pagar el cliente por la cuota si paga ese día."""
+    rate = bcv(day)
+    return None if rate is None else (item.amount_usd * rate).quantize(CENT)
 
 
 def ratio(part: Decimal, whole: Decimal) -> Decimal | None:
@@ -35,15 +43,17 @@ def ratio(part: Decimal, whole: Decimal) -> Decimal | None:
 
 
 def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: Decimal, sale_date: date,
-           installments: list[Installment], bcv: Rate, binance: Rate) -> dict:
-    total_bs = sum((item.amount_bs for item in installments), ZERO)
+           installments: list[Installment], bcv: Rate, binance: Rate, today: date | None = None) -> dict:
+    today = today or date.today()
+    total_usd = sum((item.amount_usd for item in installments), ZERO)
     commission = price * commission_pct / 100
-    rows, totals = [], {"bcv": ZERO, "binance": ZERO, "cost": ZERO, "differential": ZERO}
+    rows, totals = [], {"bcv": ZERO, "binance": ZERO, "cost": ZERO, "shortfall": ZERO, "share": ZERO}
     has_binance = True
     for item in sorted(installments, key=lambda value: (value.number, value.due_date)):
-        share = item.amount_bs / total_bs if total_bs else ZERO
-        row = {"number": item.number, "due_date": item.due_date, "amount_bs": item.amount_bs,
-               "paid_date": item.paid_date, "paid_bs": item.paid_bs, "expected_usd": price * share}
+        share = item.amount_usd / total_usd if total_usd else ZERO
+        row = {"number": item.number, "due_date": item.due_date, "amount_usd": item.amount_usd, "amount_bs": item.amount_bs,
+               "paid_date": item.paid_date, "paid_bs": item.paid_bs, "expected_usd": price * share,
+               "overdue": item.paid_date is None and item.due_date < today}
         if item.paid_date is not None and item.paid_bs is not None:
             rate, parallel = bcv(item.paid_date), binance(item.paid_date)
             if rate is None:
@@ -51,7 +61,8 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
             usd = item.paid_bs / rate
             totals["bcv"] += usd
             totals["cost"] += cost * share
-            totals["differential"] += row["expected_usd"] * item.paid_bs / item.amount_bs - usd
+            totals["share"] += share * min(usd / item.amount_usd, Decimal(1)) if item.amount_usd else ZERO
+            totals["shortfall"] += row["expected_usd"] - usd
             row.update(bcv_rate=rate, usd_bcv=usd, differential=row["expected_usd"] - usd,
                        margin_bcv=totals["bcv"] - totals["cost"], margin_bcv_pct=ratio(totals["bcv"] - totals["cost"], totals["bcv"]))
             if parallel is None:
@@ -64,22 +75,24 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
         rows.append(row)
     paid = [row for row in rows if "usd_bcv" in row]
     expected = price - cost - commission
+    overdue = sum(1 for row in rows if row["overdue"])
+    pending_usd = sum((row["amount_usd"] for row in rows if "usd_bcv" not in row), ZERO)
     summary = {
         "price": price, "cost": cost, "commission": commission, "expected_margin": expected,
-        "expected_margin_pct": ratio(expected, price), "total_bs": total_bs,
-        "collected_bs": sum((row["paid_bs"] for row in paid), ZERO), "pending_bs": total_bs - sum((row["paid_bs"] for row in paid), ZERO),
-        "paid_installments": len(paid), "installments": len(rows), "complete": len(paid) == len(rows),
-        "collected_usd_bcv": totals["bcv"], "exchange_loss_bcv": totals["differential"],
+        "expected_margin_pct": ratio(expected, price), "total_usd": total_usd, "total_bs": (price * base_rate).quantize(CENT),
+        "pending_usd": pending_usd, "paid_installments": len(paid), "installments": len(rows), "complete": len(paid) == len(rows),
+        "overdue_installments": overdue, "status": "paid" if len(paid) == len(rows) else "overdue" if overdue else "current",
+        "collected_usd_bcv": totals["bcv"], "shortfall_usd": totals["shortfall"],
+        "exchange_loss_binance": totals["bcv"] - totals["binance"] if paid and has_binance else ZERO,
     }
     if paid:
         # Margen al cierre de lo cobrado: costo y comisión proporcionales a lo cobrado.
-        collected_share = summary["collected_bs"] / total_bs
-        summary["margin_bcv"] = totals["bcv"] - totals["cost"] - commission * collected_share
+        summary["margin_bcv"] = totals["bcv"] - totals["cost"] - commission * totals["share"]
         summary["margin_bcv_pct"] = ratio(summary["margin_bcv"], totals["bcv"])
         summary["rate_change_bcv"] = paid[-1]["bcv_rate"] / base_rate - 1
         if has_binance:
             summary["collected_usd_binance"] = totals["binance"]
-            summary["margin_binance"] = totals["binance"] - totals["cost"] - commission * collected_share
+            summary["margin_binance"] = totals["binance"] - totals["cost"] - commission * totals["share"]
             summary["margin_binance_pct"] = ratio(summary["margin_binance"], totals["binance"])
         if summary["complete"]:
             summary["lost_bcv"] = expected - summary["margin_bcv"]
@@ -89,7 +102,7 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
                 summary["lost_binance_pct"] = ratio(summary["lost_binance"], expected)
     sale_binance = binance(sale_date)
     if sale_binance:
-        summary["gap_loss_binance"] = price - total_bs / sale_binance
+        summary["gap_loss_binance"] = price - price * base_rate / sale_binance
         if paid:
             summary["rate_change_binance"] = paid[-1].get("binance_rate", sale_binance) / sale_binance - 1
     return {"summary": summary, "installments": rows}
@@ -111,12 +124,13 @@ async def create_financed_sale(db, tenant_id, provider, customer_name: str, refe
     db.add_all(FinancedSaleLine(sale_id=sale.id, **line) for line in lines)
     plan = schedule(price, base_rate, sale_date, provider.down_payment_pct if down_pct is None else down_pct,
                     count or provider.installments, interval or provider.interval_days)
-    db.add_all(FinancedInstallment(sale_id=sale.id, number=item.number, due_date=item.due_date, amount_bs=item.amount_bs)
+    db.add_all(FinancedInstallment(sale_id=sale.id, number=item.number, due_date=item.due_date,
+                                   amount_usd=item.amount_usd, amount_bs=item.amount_bs)
                for item in plan)
     return sale
 
 
-if __name__ == "__main__":  # autoprueba con Diferencial_Cambiario_Venta_Cashea_100USD.xlsx
+if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD, cobradas en Bs a la tasa BCV del día
     D = Decimal
     bcv_rates = {date(2026, 11, 1): D("889.2553"), date(2026, 11, 11): D("901.6175"), date(2026, 11, 16): D("914.0218"),
                  date(2026, 11, 21): D("918.7662"), date(2026, 11, 26): D("924.3534")}
@@ -124,18 +138,20 @@ if __name__ == "__main__":  # autoprueba con Diferencial_Cambiario_Venta_Cashea_
                      date(2026, 11, 21): D("1087.2"), date(2026, 11, 26): D("1106.14")}
     sale = date(2026, 11, 1)
     plan = schedule(D(100), bcv_rates[sale], sale, D(0), 5, 5)
-    assert len(plan) == 5 and plan[0].amount_bs == D("17785.11") and sum(item.amount_bs for item in plan) == D("88925.53")
+    assert len(plan) == 5 and all(item.amount_usd == 20 for item in plan) and plan[0].amount_bs == D("17785.11")
     for item, paid in zip(plan, (11, 16, 21, 26, 26)):
-        item.paid_date, item.paid_bs = date(2026, 11, paid), item.amount_bs
-    result = margin(D(100), D(70), D(0), bcv_rates[sale], sale, plan, bcv_rates.get, binance_rates.get)
+        item.paid_date = date(2026, 11, paid)
+        item.paid_bs = bs_due(item, bcv_rates.get, item.paid_date)
+    assert plan[0].paid_bs == D("18032.35")  # 20 x 901,6175: el cliente paga más Bs si el BCV sube
+    result = margin(D(100), D(70), D(0), bcv_rates[sale], sale, plan, bcv_rates.get, binance_rates.get, today=date(2026, 11, 30))
     s, r = result["summary"], result["installments"]
     q = lambda value: value.quantize(D("0.01"))  # noqa: E731
-    assert q(r[0]["usd_bcv"]) == D("19.73") and q(r[0]["differential"]) == D("0.27") and q(r[0]["margin_bcv"]) == D("5.73")
-    assert q(r[0]["usd_binance"]) == D("16.48") and q(r[0]["margin_binance"]) == D("2.48")
-    assert q(s["collected_usd_bcv"]) == D("97.02") and q(s["margin_bcv"]) == D("27.02") and q(s["lost_bcv"]) == D("2.98")
-    assert q(s["collected_usd_binance"]) == D("81.68") and q(s["margin_binance"]) == D("11.68") and q(s["lost_binance"]) == D("18.32")
-    assert q(100 * s["margin_bcv_pct"]) == D("27.85") and q(100 * s["lost_binance_pct"]) == D("61.06")
-    assert q(s["gap_loss_binance"]) == D("11.57") and q(100 * s["rate_change_bcv"]) == D("3.95") and q(100 * s["rate_change_binance"]) == D("10.00")
-    with_down = schedule(D(100), D(900), sale, D(40), 3, 14)
-    assert [item.number for item in with_down] == [0, 1, 2, 3] and sum(item.amount_bs for item in with_down) == D(90000)
+    assert q(r[0]["usd_bcv"]) == D("20.00") and q(s["margin_bcv"]) == D("30.00") and q(s["lost_bcv"]) == D("0.00")
+    assert q(r[0]["usd_binance"]) == q(D("18032.35") / D("1079.18")) and s["status"] == "paid" and s["pending_usd"] == 0
+    assert q(s["exchange_loss_binance"]) == q(s["collected_usd_bcv"] - s["collected_usd_binance"]) and s["exchange_loss_binance"] > 0
+    assert q(s["gap_loss_binance"]) == D("11.57")
+    late = schedule(D(100), D(900), sale, D(40), 3, 14)
+    assert [item.amount_usd for item in late] == [40, 20, 20, 20] and sum(item.amount_bs for item in late) == D(90000)
+    status = margin(D(100), D(70), D(0), D(900), sale, late, bcv_rates.get, binance_rates.get, today=date(2026, 11, 20))["summary"]
+    assert status["status"] == "overdue" and status["overdue_installments"] == 2 and status["pending_usd"] == 100
     print("ok")

@@ -12,7 +12,8 @@ import { priceFor, type Customer, type Product } from "./billing";
 
 type Named = { id: string; name: string; channel: "wholesale" | "retail" };
 type Item = { product: Product; quantity: number; unit_price: number; manual?: boolean };  // manual: precio cambiado a mano
-type Done = { id: string; number: string; total: number; total_bs: number };
+type Done = { id: string; number: string; total: number; total_bs: number; financed_sale_id: string | null };
+type Provider = { id: string; name: string; down_payment_pct: number; installments: number; interval_days: number };
 
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
@@ -37,6 +38,8 @@ export function QuickSale() {
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done>();
   const [active, setActive] = useState(0);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [providerId, setProviderId] = useState("");  // vacío: venta de contado
   const [received, setReceived] = useState("");
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -51,8 +54,10 @@ export function QuickSale() {
     const controller = new AbortController();
     const signal = controller.signal;
     Promise.all([api<Product[]>("/almacen/productos", { signal }), api<Customer[]>("/facturacion/clientes", { signal }),
-      api<Named[]>("/almacen/almacenes", { signal }), api<{ bcv: number | null }>("/facturacion/tasa", { signal })])
-      .then(([productList, customerList, warehouseList, today]) => {
+      api<Named[]>("/almacen/almacenes", { signal }), api<{ bcv: number | null }>("/facturacion/tasa", { signal }),
+      api<Provider[]>("/financiamiento/proveedores", { signal }).catch(() => [] as Provider[])])
+      .then(([productList, customerList, warehouseList, today, providerList]) => {
+        setProviders(providerList);
         setProducts(productList.filter((item) => item.is_active !== false)); setCustomers(customerList); // La caja vende del inventario al detal; si aún no hay almacén al detal, deja elegir cualquiera.
         const retail = warehouseList.filter((item) => item.channel === "retail");
         setWarehouses(retail.length ? retail : warehouseList);
@@ -69,14 +74,22 @@ export function QuickSale() {
     return products.filter((item) => item.sku.toLowerCase().includes(text) || item.name.toLowerCase().includes(text)).slice(0, 8);
   }, [query, products]);
   const total = items.reduce((sum, item) => sum + item.quantity * item.unit_price * (1 + item.product.tax_rate / 100), 0);
-  const usd = usdMethods.has(method);
-  const igtf = usd ? total * 0.03 : 0;
+  const provider = providers.find((item) => item.id === providerId);
+  // Con financiadora el cliente solo paga aquí la inicial (si la hay); el resto lo cobra la app.
+  // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
+  const downPayment = provider ? Math.round(total * provider.down_payment_pct) / 100 : 0;
+  const downBs = rate ? Math.round(downPayment * rate * 100) / 100 : 0;
+  const paying = !provider || downPayment > 0;
+  const usd = paying && usdMethods.has(method);
+  const igtf = usd && !provider ? total * 0.03 : 0;
   const due = Math.round((total + igtf) * 100) / 100; // igual que el servidor: USD a centavos y luego a Bs
   const dueBs = rate ? Math.round(due * rate * 100) / 100 : null;
   const available = (product: Product) => Number(product.stock[warehouseName] ?? 0);
   const short = items.filter((item) => item.quantity > available(item.product));
-  const cash = method.startsWith("Efectivo");
-  const owed = usd ? due : dueBs ?? 0;
+  const cash = paying && method.startsWith("Efectivo");
+  const installment = provider && provider.installments ? (due - downPayment) / provider.installments : 0;
+  const charged = provider ? downPayment : due;  // lo que se cobra en caja, en USD
+  const owed = usd ? Math.round(charged * 100) / 100 : provider ? downBs : rate ? Math.round(charged * rate * 100) / 100 : 0;
   const change = received ? Number(received) - owed : null;
 
   function add(product: Product) {
@@ -116,14 +129,14 @@ export function QuickSale() {
   async function charge(event: FormEvent) {
     event.preventDefault();
     if (!items.length) { setError("Agrega al menos un producto."); return; }
-    if (bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
+    if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
     setBusy(true); setError("");
     try {
       const result = await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify({
-        customer_id: customerId || null, warehouse_id: warehouseId, currency: usd ? "USD" : "VES", method,
-        bank: bankMethods.has(method) ? bank.trim() : null, reference: reference.trim() || null,
+        customer_id: customerId || null, warehouse_id: warehouseId, currency: usd ? "USD" : "VES", provider_id: providerId || null,
+        method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
         lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) }) });
-      setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived("");
+      setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
       setProducts(await api<Product[]>("/almacen/productos"));
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); search.current?.focus(); }
   }
@@ -177,7 +190,18 @@ export function QuickSale() {
           <div className="flex justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{dueBs != null ? `Bs ${number(dueBs, 2)}` : "—"}</span></div>
           <p className="text-xs text-muted">{rate ? `Tasa BCV ${number(rate, 4)} Bs/USD` : "No hay tasa BCV de hoy."}</p>
         </div>
-        <fieldset className="grid gap-2"><legend className="field-label mb-1">Forma de pago</legend>
+        {providers.length > 0 && <fieldset className="grid gap-2"><legend className="field-label mb-1">Tipo de venta</legend>
+          <div className="flex flex-wrap gap-2">
+            <Button variant={!provider ? "default" : "outline"} aria-pressed={!provider} onClick={() => setProviderId("")}>De contado</Button>
+            {providers.map((item) => <Button key={item.id} variant={providerId === item.id ? "default" : "outline"} aria-pressed={providerId === item.id}
+              onClick={() => setProviderId(item.id)}>{item.name}</Button>)}</div></fieldset>}
+        {provider ? <div className="grid gap-1 rounded-xl border border-line p-3 text-sm">
+          <p className="font-semibold">Venta financiada con {provider.name}</p>
+          {downPayment > 0 && <p>Inicial que paga el cliente hoy ({number(provider.down_payment_pct, 0)} %): <b>{money(downPayment)}</b></p>}
+          <p>{provider.installments} cuotas de {money(installment)} cada {provider.interval_days} días.</p>
+          <p className="text-xs text-muted">{downPayment > 0 ? "Aquí solo cobras la inicial." : "No se cobra nada en caja."} Las cuotas se siguen en Ventas financiadas.</p>
+        </div> : null}
+        {paying && <><fieldset className="grid gap-2"><legend className="field-label mb-1">{provider ? "Forma de pago de la inicial" : "Forma de pago"}</legend>
           <div className="flex flex-wrap gap-2">{methods.filter((item) => item !== "Otro").map((item) => <Button key={item} variant={method === item ? "default" : "outline"}
             aria-pressed={method === item} onClick={() => setMethod(item)}>{item}</Button>)}</div></fieldset>
         {bankMethods.has(method) && <label className="field-label">{method === "Zelle" ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
@@ -189,12 +213,13 @@ export function QuickSale() {
           <div className="field-label">Vuelto<p className={cn("field flex items-center justify-end font-bold", change != null && change < 0 && "text-crimson")} aria-live="polite">
             {change == null ? "—" : change < 0 ? `Faltan ${usd ? money(-change) : `Bs ${number(-change, 2)}`}` : usd ? money(change) : `Bs ${number(change, 2)}`}</p></div>
         </div>}
-        {!cash && <label className="field-label">Referencia<input className="field" value={reference} maxLength={80} onChange={(event) => setReference(event.target.value)} /></label>}
+        {!cash && <label className="field-label">Referencia<input className="field" value={reference} maxLength={80} onChange={(event) => setReference(event.target.value)} /></label>}</>}
         {error && <p role="alert" className="notice-error">{error}</p>}
-        {done && <p role="status" className="notice-ok">Venta {done.number} cobrada: {money(done.total)} (Bs {number(done.total_bs, 2)}).{" "}
+        {done && <p role="status" className="notice-ok">Venta {done.number} {done.financed_sale_id ? "financiada" : "cobrada"}: {money(done.total)} (Bs {number(done.total_bs, 2)}).{" "}
           <Link className="font-semibold underline" href={`/facturacion/entregas?doc=${done.id}`}>Ver o imprimir</Link></p>}
         <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || (change != null && change < 0)}>
-          {busy ? "Cobrando…" : usd ? `Cobrar ${money(due)}` : `Cobrar Bs ${number(dueBs ?? 0, 2)}`}</Button>
+          {busy ? "Guardando…" : provider && !paying ? `Registrar venta con ${provider.name}`
+            : `${provider ? "Cobrar inicial" : "Cobrar"} ${usd ? money(owed) : `Bs ${number(owed, 2)}`}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
       </form>
     </Card>
   </main>;

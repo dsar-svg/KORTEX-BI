@@ -64,6 +64,10 @@ class FinancedInstallment(Identity, Base):
     sale_id: Mapped[UUID] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="CASCADE"))
     number: Mapped[int]
     due_date: Mapped[date]
+    amount_usd: Mapped[Decimal] = mapped_column(MONEY)  # la cuota se fija en USD; se paga en Bs a la tasa BCV del día
     amount_bs: Mapped[Decimal] = mapped_column(MONEY)
     paid_date: Mapped[date | None]
     paid_bs: Mapped[Decimal | None] = mapped_column(MONEY)
+    payment_method: Mapped[str | None] = mapped_column(sa.String(40))
+    bank: Mapped[str | None] = mapped_column(sa.String(80))
+    reference: Mapped[str | None] = mapped_column(sa.String(80))
