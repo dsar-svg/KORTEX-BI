@@ -9,7 +9,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320,
                                          pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
 Password = Annotated[str, StringConstraints(min_length=8, max_length=256)]
-Module = Literal["pulso", "ventas", "clientes", "finanzas", "inventario", "agente"]
+Module = Literal["pulso", "ventas", "clientes", "finanzas", "inventario", "agente", "facturacion", "almacen"]
 
 
 class Login(BaseModel):

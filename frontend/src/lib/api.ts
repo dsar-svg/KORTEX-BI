@@ -4,7 +4,7 @@ export type SalesChannel = "wholesale" | "retail";
 export const channelLabels: Record<SalesChannel, string> = { wholesale: "Al Mayor", retail: "Al Detal" };
 export type Cell = string | number | boolean | null;
 export type DataRow = Record<string, Cell>;
-export type Module = "pulso" | "ventas" | "clientes" | "finanzas" | "inventario" | "agente" | "equipo" | "suscripcion" | "configuracion";
+export type Module = "pulso" | "ventas" | "clientes" | "finanzas" | "inventario" | "agente" | "facturacion" | "almacen" | "equipo" | "suscripcion" | "configuracion";
 
 export interface Session {
   id: string;
@@ -74,6 +74,8 @@ export const labels = {
   finanzas: "Finanzas y Cartera",
   inventario: "Inventario y Rotación",
   agente: "Agente Estratega",
+  facturacion: "Facturación",
+  almacen: "Productos y almacén",
   equipo: "Equipo",
   suscripcion: "Suscripción y Facturación",
   configuracion: "Configuración",
@@ -81,7 +83,7 @@ export const labels = {
 
 export const routes: Record<Module, string> = {
   pulso: "/dashboard", ventas: "/ventas", clientes: "/clientes", finanzas: "/finanzas", inventario: "/inventario",
-  agente: "/agente", equipo: "/equipo", suscripcion: "/suscripcion", configuracion: "/configuracion",
+  agente: "/agente", facturacion: "/facturacion", almacen: "/almacen", equipo: "/equipo", suscripcion: "/suscripcion", configuracion: "/configuracion",
 };
 
 export const cashPlannerPath = `${routes.finanzas}/planificador`;

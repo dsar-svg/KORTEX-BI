@@ -1,0 +1,123 @@
+"""Sistema propio: productos, almacenes, clientes y documentos de venta (cotización, pedido, nota de salida y nota de entrega)."""
+from datetime import date, datetime
+from decimal import Decimal
+from enum import StrEnum
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, Identity, TenantScoped, enum_column
+from app.models.financing import RATE
+from app.models.unified import MONEY
+
+PCT = sa.Numeric(6, 3)
+
+
+class DocumentKind(StrEnum):
+    QUOTE = "quote"
+    ORDER = "order"
+    DISPATCH = "dispatch"
+    INVOICE = "invoice"
+
+
+class DocumentStatus(StrEnum):
+    DRAFT = "draft"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+
+
+class PaymentMethod(StrEnum):
+    CASH = "cash"
+    CREDIT = "credit"
+    FINANCED = "financed"
+
+
+class Warehouse(Identity, TenantScoped, Base):
+    __tablename__ = "warehouses"
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "name"),)
+
+    name: Mapped[str] = mapped_column(sa.String(120))
+
+
+class Product(Identity, TenantScoped, Base):
+    __tablename__ = "products"
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "sku"),)
+
+    sku: Mapped[str] = mapped_column(sa.String(80))
+    name: Mapped[str] = mapped_column(sa.String(200))
+    category: Mapped[str] = mapped_column(sa.String(120), server_default="Sin categoría")
+    unit_cost: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+    price: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+    tax_rate: Mapped[Decimal] = mapped_column(PCT, server_default="16")
+    is_active: Mapped[bool] = mapped_column(server_default=sa.true())
+
+
+class Stock(Base):
+    __tablename__ = "stock"
+
+    product_id: Mapped[UUID] = mapped_column(sa.ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+
+
+class StockMove(Identity, TenantScoped, Base):
+    __tablename__ = "stock_moves"
+
+    product_id: Mapped[UUID] = mapped_column(sa.ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"))
+    quantity: Mapped[Decimal] = mapped_column(MONEY)
+    unit_cost: Mapped[Decimal] = mapped_column(MONEY)
+    kind: Mapped[str] = mapped_column(sa.String(20))  # import, entry, adjustment, dispatch, return
+    document_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(sa.String(240))
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+
+class Customer(Identity, TenantScoped, Base):
+    __tablename__ = "customers"
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "name"),)
+
+    name: Mapped[str] = mapped_column(sa.String(200))
+    tax_id: Mapped[str | None] = mapped_column(sa.String(30))
+    phone: Mapped[str | None] = mapped_column(sa.String(40))
+    email: Mapped[str | None] = mapped_column(sa.String(200))
+    address: Mapped[str | None] = mapped_column(sa.String(300))
+
+
+class SalesDocument(Identity, TenantScoped, Base):
+    __tablename__ = "sales_documents"
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "kind", "number"),)
+
+    kind: Mapped[DocumentKind] = mapped_column(enum_column(DocumentKind, "document_kind"))
+    number: Mapped[int]
+    status: Mapped[DocumentStatus] = mapped_column(enum_column(DocumentStatus, "document_status"), server_default="draft")
+    customer_id: Mapped[UUID] = mapped_column(sa.ForeignKey("customers.id", ondelete="RESTRICT"))
+    warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="RESTRICT"))
+    source_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
+    doc_date: Mapped[date]
+    due_date: Mapped[date | None]
+    salesperson: Mapped[str | None] = mapped_column(sa.String(120))
+    rate_source: Mapped[str] = mapped_column(sa.String(10), server_default="bcv")  # bcv o custom
+    exchange_rate: Mapped[Decimal] = mapped_column(RATE)
+    payment_method: Mapped[PaymentMethod] = mapped_column(enum_column(PaymentMethod, "payment_method"), server_default="cash")
+    provider_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financing_providers.id", ondelete="RESTRICT"))
+    igtf_applies: Mapped[bool] = mapped_column(server_default=sa.false())
+    is_fiscal: Mapped[bool] = mapped_column(server_default=sa.false())
+    financed_sale_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="SET NULL"))
+    notes: Mapped[str | None] = mapped_column(sa.String(1000))
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+
+class SalesDocumentLine(Identity, Base):
+    __tablename__ = "sales_document_lines"
+
+    document_id: Mapped[UUID] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    product_id: Mapped[UUID] = mapped_column(sa.ForeignKey("products.id", ondelete="RESTRICT"))
+    description: Mapped[str] = mapped_column(sa.String(200))
+    quantity: Mapped[Decimal] = mapped_column(MONEY)
+    unit_price: Mapped[Decimal] = mapped_column(MONEY)
+    discount_pct: Mapped[Decimal] = mapped_column(PCT, server_default="0")
+    tax_rate: Mapped[Decimal] = mapped_column(PCT)
+    unit_cost: Mapped[Decimal] = mapped_column(MONEY)

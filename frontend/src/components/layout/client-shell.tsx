@@ -15,7 +15,7 @@ const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: ""
 export const useFilters = () => useContext(FilterContext);
 const icons = {
   pulso: "chart-square", ventas: "graph-up", clientes: "users-group-two-rounded", finanzas: "wallet",
-  inventario: "archive", agente: "chat-round-dots", equipo: "users-group-rounded", suscripcion: "card", configuracion: "settings",
+  inventario: "archive", agente: "chat-round-dots", facturacion: "bill-list", almacen: "box", equipo: "users-group-rounded", suscripcion: "card", configuracion: "settings",
 } satisfies Record<Module, SolarIconName>;
 const financeLinks = [
   { href: routes.finanzas, label: "Cartera" },
@@ -60,7 +60,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
       : status === "error" ? "Error de sincronización"
         : lastSync ? "Actualización pendiente" : "Sin sincronización";
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
-  const visibleFilters = !financeDetail && !["equipo", "suscripcion", "configuracion"].includes(module) && !(module === "clientes" && lockedCustomers);
+  const visibleFilters = !financeDetail && !["equipo", "suscripcion", "configuracion", "facturacion", "almacen"].includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
   const company = session.companies.find(({ id }) => String(id) === filters.company);
   const warehouses = company?.warehouses ?? session.warehouses;

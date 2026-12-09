@@ -1,0 +1,249 @@
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.access import business_today, current_user, require_module, require_superadmin
+from app.core.db import get_db
+from app.models import (ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider, Role,
+                        Tenant, User)
+from app.services.exchange_rates import RateBook, refresh_rates, save
+from app.services.financing import Installment, create_financed_sale, margin
+
+router = APIRouter(prefix="/financiamiento", tags=["ventas financiadas"])
+Percent = Field(ge=0, le=100)
+
+
+class ProviderIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    commission_pct: Decimal = Percent
+    down_payment_pct: Decimal = Percent
+    installments: int = Field(ge=1, le=24)
+    interval_days: int = Field(ge=1, le=90)
+
+
+class LineIn(BaseModel):
+    sku: str | None = Field(default=None, max_length=80)
+    product_name: str = Field(min_length=1, max_length=200)
+    quantity: Decimal = Field(gt=0)
+    unit_price: Decimal = Field(ge=0)
+    unit_cost: Decimal = Field(ge=0)
+
+
+class SaleIn(BaseModel):
+    provider_id: UUID
+    customer_name: str = Field(min_length=1, max_length=200)
+    reference: str | None = Field(default=None, max_length=80)
+    sale_date: date
+    lines: list[LineIn] = Field(min_length=1, max_length=200)
+    down_payment_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    installments: int | None = Field(default=None, ge=1, le=24)
+    interval_days: int | None = Field(default=None, ge=1, le=90)
+
+
+class PaymentIn(BaseModel):
+    paid_date: date | None
+    paid_bs: Decimal | None = Field(default=None, gt=0)
+
+
+class RateIn(BaseModel):
+    source: Literal["bcv", "binance"]
+    rate_date: date
+    rate: Decimal = Field(gt=0)
+
+
+async def access(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> tuple[User, Tenant, AsyncSession]:
+    tenant = await require_module("finanzas", user, db)
+    if user.role == Role.SALES_REP or not user.can_view_margins:
+        raise HTTPException(403, "Ventas financiadas muestra costos y márgenes: requiere permiso para ver márgenes.")
+    return user, tenant, db
+
+
+def provider_data(item: FinancingProvider):
+    return {key: getattr(item, key) for key in ("id", "name", "commission_pct", "down_payment_pct", "installments", "interval_days")}
+
+
+@router.get("/proveedores")
+async def providers(context=Depends(access)):
+    _, tenant, db = context
+    return [provider_data(item) for item in await db.scalars(
+        select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id).order_by(FinancingProvider.name))]
+
+
+@router.post("/proveedores")
+async def create_provider(payload: ProviderIn, context=Depends(access)):
+    return await store_provider(FinancingProvider(), payload, context)
+
+
+@router.put("/proveedores/{provider_id}")
+async def update_provider(provider_id: UUID, payload: ProviderIn, context=Depends(access)):
+    _, tenant, db = context
+    item = await db.get(FinancingProvider, provider_id)
+    if item is None or item.tenant_id != tenant.id:
+        raise HTTPException(404, "Financiadora no encontrada.")
+    return await store_provider(item, payload, context)
+
+
+async def store_provider(item: FinancingProvider, payload: ProviderIn, context):
+    _, tenant, db = context
+    item.tenant_id = tenant.id
+    for key, value in payload.model_dump().items():
+        setattr(item, key, value.strip() if isinstance(value, str) else value)
+    db.add(item)
+    try:
+        await db.commit()
+    except IntegrityError:
+        raise HTTPException(409, "Ya existe una financiadora con ese nombre.") from None
+    return provider_data(item)
+
+
+async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
+    sales = list(await db.scalars(select(FinancedSale).where(FinancedSale.tenant_id == tenant.id, *criteria)
+                                  .order_by(FinancedSale.sale_date.desc(), FinancedSale.created_at.desc())))
+    ids = [sale.id for sale in sales]
+    lines, installments = defaultdict(list), defaultdict(list)
+    if ids:
+        for line in await db.scalars(select(FinancedSaleLine).where(FinancedSaleLine.sale_id.in_(ids))):
+            lines[line.sale_id].append(line)
+        for item in await db.scalars(select(FinancedInstallment).where(FinancedInstallment.sale_id.in_(ids))):
+            installments[item.sale_id].append(item)
+    names = {item.id: item.name for item in await db.scalars(
+        select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
+    return sales, lines, installments, names
+
+
+def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
+    price = sum((line.quantity * line.unit_price for line in lines), Decimal(0))
+    cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
+    plan = [Installment(item.number, item.due_date, item.amount_bs, item.paid_date, item.paid_bs) for item in installments]
+    result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
+                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day))
+    ids = {item.number: item.id for item in installments}
+    for row in result["installments"]:
+        row["id"] = ids[row["number"]]
+    return result
+
+
+def sale_data(sale: FinancedSale, provider: str, summary: dict):
+    return {"id": sale.id, "reference": sale.reference, "customer_name": sale.customer_name, "sale_date": sale.sale_date,
+            "provider": provider, "base_rate": sale.base_rate, "commission_pct": sale.commission_pct, **summary}
+
+
+@router.get("/ventas")
+async def sales(start: date | None = None, end: date | None = None, context=Depends(access)):
+    _, tenant, db = context
+    end = end or business_today()
+    start = start or end - timedelta(days=90)
+    rows, lines, installments, names = await load_sales(db, tenant, FinancedSale.sale_date.between(start, end))
+    book = await RateBook.load(db)
+    listing, by_month, by_provider, by_product = [], defaultdict(lambda: defaultdict(Decimal)), defaultdict(lambda: defaultdict(Decimal)), {}
+    for sale in rows:
+        result = evaluate(sale, lines[sale.id], installments[sale.id], book)
+        summary = result["summary"]
+        listing.append(sale_data(sale, names.get(sale.provider_id, "—"), summary))
+        for key, group in ((sale.sale_date.strftime("%Y-%m"), by_month), (names.get(sale.provider_id, "—"), by_provider)):
+            group[key]["sales"] += summary["price"]
+            group[key]["expected_margin"] += summary["expected_margin"]
+            group[key]["exchange_loss"] += summary["exchange_loss_bcv"]
+        for line in lines[sale.id]:
+            share = line.quantity * line.unit_price / summary["price"] if summary["price"] else Decimal(0)
+            item = by_product.setdefault(line.sku or line.product_name, {
+                "sku": line.sku, "product": line.product_name, "units": Decimal(0), "sales": Decimal(0),
+                "expected_margin": Decimal(0), "exchange_loss": Decimal(0)})
+            item["units"] += line.quantity
+            item["sales"] += line.quantity * line.unit_price
+            item["expected_margin"] += line.quantity * (line.unit_price - line.unit_cost) - summary["commission"] * share
+            item["exchange_loss"] += summary["exchange_loss_bcv"] * share
+    totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_bcv", "pending_bs")}
+    flat = lambda groups, label: [{label: key, **values} for key, values in sorted(groups.items())]  # noqa: E731
+    return {"start": start, "end": end, "sales": listing, "totals": totals,
+            "by_month": flat(by_month, "period"), "by_provider": flat(by_provider, "provider"),
+            "by_product": sorted(by_product.values(), key=lambda row: row["exchange_loss"], reverse=True)[:50],
+            "rates": {source: book.get(source, business_today()) for source in ("bcv", "binance")}}
+
+
+@router.get("/ventas/{sale_id}")
+async def sale_detail(sale_id: UUID, context=Depends(access)):
+    _, tenant, db = context
+    rows, lines, installments, names = await load_sales(db, tenant, FinancedSale.id == sale_id)
+    if not rows:
+        raise HTTPException(404, "Venta no encontrada.")
+    sale = rows[0]
+    result = evaluate(sale, lines[sale.id], installments[sale.id], await RateBook.load(db))
+    return {**sale_data(sale, names.get(sale.provider_id, "—"), result["summary"]), "installments": result["installments"],
+            "lines": [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
+                      for line in lines[sale.id]]}
+
+
+@router.post("/ventas")
+async def create_sale(payload: SaleIn, context=Depends(access)):
+    _, tenant, db = context
+    provider = await db.get(FinancingProvider, payload.provider_id)
+    if provider is None or provider.tenant_id != tenant.id:
+        raise HTTPException(404, "Financiadora no encontrada.")
+    base_rate = (await RateBook.load(db)).get("bcv", payload.sale_date)
+    if base_rate is None:
+        raise HTTPException(422, f"No hay tasa BCV para el {payload.sale_date:%d/%m/%Y}. Cárgala en Tasas de cambio.")
+    try:
+        sale = await create_financed_sale(
+            db, tenant.id, provider, payload.customer_name.strip(), (payload.reference or "").strip() or None, payload.sale_date,
+            [line.model_dump() for line in payload.lines], base_rate, payload.down_payment_pct, payload.installments, payload.interval_days)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return {"id": sale.id}
+
+
+@router.delete("/ventas/{sale_id}", status_code=204)
+async def delete_sale(sale_id: UUID, context=Depends(access)):
+    _, tenant, db = context
+    await db.execute(delete(FinancedSale).where(FinancedSale.id == sale_id, FinancedSale.tenant_id == tenant.id))
+    await db.commit()
+
+
+@router.patch("/cuotas/{installment_id}")
+async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depends(access)):
+    _, tenant, db = context
+    item = await db.get(FinancedInstallment, installment_id)
+    sale = await db.get(FinancedSale, item.sale_id) if item else None
+    if sale is None or sale.tenant_id != tenant.id:
+        raise HTTPException(404, "Cuota no encontrada.")
+    if payload.paid_date is None:
+        item.paid_date = item.paid_bs = None
+    else:
+        if payload.paid_date < sale.sale_date or payload.paid_date > business_today():
+            raise HTTPException(422, "La fecha de cobro debe estar entre la venta y hoy.")
+        if (await RateBook.load(db)).get("bcv", payload.paid_date) is None:
+            raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
+        item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or item.amount_bs
+    await db.commit()
+    return {"id": item.id}
+
+
+@router.get("/tasas")
+async def rates(days: int = 60, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    since = business_today() - timedelta(days=min(max(days, 1), 730))
+    rows = await db.scalars(select(ExchangeRate).where(ExchangeRate.rate_date >= since).order_by(ExchangeRate.rate_date.desc()))
+    table = defaultdict(dict)
+    for row in rows:
+        table[row.rate_date][row.source] = row.rate
+    return [{"date": day, **values} for day, values in table.items()]
+
+
+@router.post("/tasas")
+async def set_rate(payload: RateIn, _: User = Depends(require_superadmin), db: AsyncSession = Depends(get_db)):
+    await save(db, payload.source, payload.rate_date, payload.rate)
+    await db.commit()
+    return payload
+
+
+@router.post("/tasas/actualizar")
+async def refresh(_: User = Depends(require_superadmin)):
+    return await refresh_rates()

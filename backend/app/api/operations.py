@@ -1,0 +1,457 @@
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.access import business_today, current_user, require_module
+from app.core.db import get_db
+from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument,
+                        SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
+from app.services.documents import DocumentError, cancel, confirm, convert, label, lines_of, move_stock, next_number, totals
+from app.services.excel_import import parse_inventory, template
+from app.services.exchange_rates import RateBook
+
+stock_router = APIRouter(prefix="/almacen", tags=["almacén"])
+sales_router = APIRouter(prefix="/facturacion", tags=["facturación"])
+Money = Field(ge=0, max_digits=16, decimal_places=4)
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def module_access(module: str):
+    async def dependency(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+        return user, await require_module(module, user, db), db
+    return dependency
+
+
+stock_access = module_access("almacen")
+sales_access = module_access("facturacion")
+
+
+async def owned(db: AsyncSession, model, item_id: UUID, tenant: Tenant, name: str):
+    item = await db.get(model, item_id)
+    if item is None or item.tenant_id != tenant.id:
+        raise HTTPException(404, f"{name} no encontrado.")
+    return item
+
+
+async def commit(db: AsyncSession, conflict: str):
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, conflict) from None
+
+
+# ---------- Almacén ----------
+
+class ProductIn(BaseModel):
+    sku: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=200)
+    category: str = Field(default="Sin categoría", max_length=120)
+    unit_cost: Decimal = Money
+    price: Decimal = Money
+    tax_rate: Decimal = Field(default=Decimal(16), ge=0, le=100)
+    is_active: bool = True
+
+
+class WarehouseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class AdjustmentIn(BaseModel):
+    product_id: UUID
+    warehouse_id: UUID
+    kind: Literal["entry", "adjustment"]
+    quantity: Decimal = Field(max_digits=16, decimal_places=4)
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=240)
+
+
+def product_data(product: Product, stock: dict, margins: bool):
+    data = {key: getattr(product, key) for key in ("id", "sku", "name", "category", "price", "tax_rate", "is_active")}
+    data["stock"] = stock
+    data["on_hand"] = sum(stock.values(), Decimal(0))
+    if margins:
+        data["unit_cost"] = product.unit_cost
+    return data
+
+
+@stock_router.get("/almacenes")
+async def warehouses(context=Depends(stock_access)):
+    _, tenant, db = context
+    return [{"id": item.id, "name": item.name} for item in await db.scalars(
+        select(Warehouse).where(Warehouse.tenant_id == tenant.id).order_by(Warehouse.name))]
+
+
+@stock_router.post("/almacenes")
+async def create_warehouse(payload: WarehouseIn, context=Depends(stock_access)):
+    _, tenant, db = context
+    item = Warehouse(tenant_id=tenant.id, name=payload.name.strip())
+    db.add(item)
+    await commit(db, "Ya existe un almacén con ese nombre.")
+    return {"id": item.id, "name": item.name}
+
+
+@stock_router.get("/productos")
+async def products(q: str | None = None, context=Depends(stock_access)):
+    user, tenant, db = context
+    query = select(Product).where(Product.tenant_id == tenant.id)
+    if q:
+        query = query.where(or_(Product.sku.icontains(q, autoescape=True), Product.name.icontains(q, autoescape=True)))
+    items = list(await db.scalars(query.order_by(Product.name).limit(1000)))
+    names = {item.id: item.name for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
+    stock = defaultdict(dict)
+    if items:
+        for row in await db.scalars(select(Stock).where(Stock.product_id.in_([item.id for item in items]))):
+            stock[row.product_id][names.get(row.warehouse_id, "—")] = row.quantity
+    return [product_data(item, stock[item.id], user.can_view_margins) for item in items]
+
+
+@stock_router.post("/productos")
+async def create_product(payload: ProductIn, context=Depends(stock_access)):
+    return await store_product(Product(), payload, context)
+
+
+@stock_router.put("/productos/{product_id}")
+async def update_product(product_id: UUID, payload: ProductIn, context=Depends(stock_access)):
+    _, tenant, db = context
+    return await store_product(await owned(db, Product, product_id, tenant, "Producto"), payload, context)
+
+
+async def store_product(product: Product, payload: ProductIn, context):
+    user, tenant, db = context
+    values = payload.model_dump()
+    if not user.can_view_margins and product.id is not None:
+        values.pop("unit_cost")  # sin permiso de márgenes no se ve ni se cambia el costo
+    for key, value in values.items():
+        setattr(product, key, value.strip() if isinstance(value, str) else value)
+    product.tenant_id = tenant.id
+    db.add(product)
+    await commit(db, "Ya existe un producto con ese SKU.")
+    return product_data(product, {}, user.can_view_margins)
+
+
+@stock_router.post("/ajustes")
+async def adjust(payload: AdjustmentIn, context=Depends(stock_access)):
+    user, tenant, db = context
+    product = await owned(db, Product, payload.product_id, tenant, "Producto")
+    await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
+    if payload.kind == "entry" and payload.quantity <= 0:
+        raise HTTPException(422, "La entrada debe ser una cantidad positiva.")
+    if payload.quantity == 0:
+        raise HTTPException(422, "Indica una cantidad distinta de cero.")
+    cost = payload.unit_cost if payload.unit_cost is not None and user.can_view_margins else product.unit_cost
+    try:
+        await move_stock(db, tenant.id, product, payload.warehouse_id, payload.quantity, cost, payload.kind, note=payload.note)
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return {"ok": True}
+
+
+@stock_router.get("/movimientos")
+async def moves(product_id: UUID | None = None, context=Depends(stock_access)):
+    user, tenant, db = context
+    query = select(StockMove, Product.sku, Product.name, Warehouse.name.label("warehouse")).join(
+        Product, Product.id == StockMove.product_id).join(Warehouse, Warehouse.id == StockMove.warehouse_id).where(
+        StockMove.tenant_id == tenant.id)
+    if product_id:
+        query = query.where(StockMove.product_id == product_id)
+    rows = await db.execute(query.order_by(StockMove.created_at.desc()).limit(300))
+    return [{"date": move.created_at, "sku": sku, "product": name, "warehouse": warehouse, "kind": move.kind,
+             "quantity": move.quantity, "note": move.note, **({"unit_cost": move.unit_cost} if user.can_view_margins else {})}
+            for move, sku, name, warehouse in rows]
+
+
+@stock_router.get("/plantilla")
+async def inventory_template(_=Depends(stock_access)):
+    return Response(template(), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="plantilla-inventario.xlsx"'})
+
+
+@stock_router.post("/importar")
+async def import_inventory(request: Request, context=Depends(stock_access)):
+    """Crea o actualiza productos y deja la existencia de cada almacén igual a la del archivo."""
+    user, tenant, db = context
+    content = await request.body()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(413, "El archivo supera 20 MB.")
+    try:
+        rows = parse_inventory(content)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    stores = {item.name: item for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
+    existing = {item.sku: item for item in await db.scalars(select(Product).where(Product.tenant_id == tenant.id))}
+    created = 0
+    for row in rows:
+        product = existing.get(row.sku)
+        if product is None:
+            product = Product(tenant_id=tenant.id, sku=row.sku, unit_cost=row.cost_price)
+            db.add(product)
+            created += 1
+        product.name, product.category, product.price = row.name, row.category, row.sale_price
+        if user.can_view_margins:
+            product.unit_cost = row.cost_price
+        await db.flush()
+        for name, quantity in row.stock.items():
+            if name not in stores:
+                stores[name] = Warehouse(tenant_id=tenant.id, name=name)
+                db.add(stores[name])
+                await db.flush()
+            current = await db.scalar(select(Stock.quantity).where(Stock.product_id == product.id, Stock.warehouse_id == stores[name].id)) or 0
+            if quantity != current:
+                try:
+                    await move_stock(db, tenant.id, product, stores[name].id, quantity - current, product.unit_cost, "import",
+                                     note="Carga por Excel")
+                except DocumentError as error:
+                    raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return {"products": len(rows), "created": created, "updated": len(rows) - created}
+
+
+# ---------- Facturación ----------
+
+class CustomerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    tax_id: str | None = Field(default=None, max_length=30)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=200)
+    address: str | None = Field(default=None, max_length=300)
+
+
+class LineIn(BaseModel):
+    product_id: UUID
+    description: str | None = Field(default=None, max_length=200)
+    quantity: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
+    unit_price: Decimal = Money
+    discount_pct: Decimal = Field(default=Decimal(0), ge=0, le=100)
+    tax_rate: Decimal | None = Field(default=None, ge=0, le=100)
+
+
+class DocumentIn(BaseModel):
+    kind: DocumentKind
+    customer_id: UUID
+    warehouse_id: UUID
+    doc_date: date
+    due_date: date | None = None
+    salesperson: str | None = Field(default=None, max_length=120)
+    rate_source: Literal["bcv", "custom"] = "bcv"
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    payment_method: PaymentMethod = PaymentMethod.CASH
+    provider_id: UUID | None = None
+    igtf_applies: bool = False
+    notes: str | None = Field(default=None, max_length=1000)
+    lines: list[LineIn] = Field(min_length=1, max_length=300)
+
+
+class ConvertIn(BaseModel):
+    kind: DocumentKind
+    doc_date: date | None = None
+    rate_source: Literal["bcv", "custom"] = "bcv"
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+
+
+async def resolve_rate(db: AsyncSession, rate_source: str, custom: Decimal | None, day: date) -> Decimal:
+    if rate_source == "custom":
+        if custom is None:
+            raise HTTPException(422, "Indica la tasa personalizada.")
+        return custom
+    rate = (await RateBook.load(db)).get("bcv", day)
+    if rate is None:
+        raise HTTPException(422, f"No hay tasa BCV para el {day:%d/%m/%Y}. Usa una tasa personalizada.")
+    return rate
+
+
+def customer_data(item: Customer):
+    return {key: getattr(item, key) for key in ("id", "name", "tax_id", "phone", "email", "address")}
+
+
+@sales_router.get("/clientes")
+async def customers(q: str | None = None, context=Depends(sales_access)):
+    _, tenant, db = context
+    query = select(Customer).where(Customer.tenant_id == tenant.id)
+    if q:
+        query = query.where(or_(Customer.name.icontains(q, autoescape=True), Customer.tax_id.icontains(q, autoescape=True)))
+    return [customer_data(item) for item in await db.scalars(query.order_by(Customer.name).limit(500))]
+
+
+@sales_router.post("/clientes")
+async def create_customer(payload: CustomerIn, context=Depends(sales_access)):
+    return await store_customer(Customer(), payload, context)
+
+
+@sales_router.put("/clientes/{customer_id}")
+async def update_customer(customer_id: UUID, payload: CustomerIn, context=Depends(sales_access)):
+    _, tenant, db = context
+    return await store_customer(await owned(db, Customer, customer_id, tenant, "Cliente"), payload, context)
+
+
+async def store_customer(item: Customer, payload: CustomerIn, context):
+    _, tenant, db = context
+    for key, value in payload.model_dump().items():
+        setattr(item, key, (value.strip() or None) if isinstance(value, str) else value)
+    item.tenant_id = tenant.id
+    db.add(item)
+    await commit(db, "Ya existe un cliente con ese nombre.")
+    return customer_data(item)
+
+
+@sales_router.get("/tasa")
+async def rate_for(day: date | None = None, context=Depends(sales_access)):
+    _, _, db = context
+    day = day or business_today()
+    return {"date": day, "bcv": (await RateBook.load(db)).get("bcv", day)}
+
+
+def document_summary(document: SalesDocument, customer: str, lines, margins: bool):
+    result = totals(lines, document.igtf_applies, document.exchange_rate)
+    if not margins:
+        result.pop("cost"), result.pop("margin")
+    return {"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
+            "customer": customer, "doc_date": document.doc_date, "payment_method": document.payment_method, **result}
+
+
+@sales_router.get("/documentos")
+async def documents(kind: DocumentKind | None = None, status: DocumentStatus | None = None, q: str | None = None,
+                    context=Depends(sales_access)):
+    user, tenant, db = context
+    query = select(SalesDocument, Customer.name).join(Customer, Customer.id == SalesDocument.customer_id).where(
+        SalesDocument.tenant_id == tenant.id)
+    if kind:
+        query = query.where(SalesDocument.kind == kind)
+    if status:
+        query = query.where(SalesDocument.status == status)
+    if q:
+        query = query.where(Customer.name.icontains(q, autoescape=True))
+    rows = list(await db.execute(query.order_by(SalesDocument.doc_date.desc(), SalesDocument.number.desc()).limit(300)))
+    lines = defaultdict(list)
+    if rows:
+        for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_([doc.id for doc, _ in rows]))):
+            lines[line.document_id].append(line)
+    return [document_summary(doc, name, lines[doc.id], user.can_view_margins) for doc, name in rows]
+
+
+@sales_router.get("/documentos/{document_id}")
+async def document_detail(document_id: UUID, context=Depends(sales_access)):
+    user, tenant, db = context
+    document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    customer = await db.get(Customer, document.customer_id)
+    lines = await lines_of(db, document.id)
+    products = {item.id: item for item in await db.scalars(select(Product).where(Product.id.in_([line.product_id for line in lines])))} if lines else {}
+    related = list(await db.scalars(select(SalesDocument).where(
+        SalesDocument.tenant_id == tenant.id,
+        or_(SalesDocument.source_id == document.id, SalesDocument.id == document.source_id))))
+    warehouse = await db.get(Warehouse, document.warehouse_id)
+    provider = await db.get(FinancingProvider, document.provider_id) if document.provider_id else None
+    return {
+        **document_summary(document, customer.name, lines, user.can_view_margins),
+        "customer": customer_data(customer), "warehouse": {"id": warehouse.id, "name": warehouse.name},
+        "due_date": document.due_date, "salesperson": document.salesperson, "rate_source": document.rate_source,
+        "exchange_rate": document.exchange_rate, "provider": provider and {"id": provider.id, "name": provider.name},
+        "igtf_applies": document.igtf_applies, "is_fiscal": document.is_fiscal, "notes": document.notes,
+        "financed_sale_id": document.financed_sale_id,
+        "related": [{"id": item.id, "kind": item.kind, "number": label(item), "status": item.status,
+                     "relation": "source" if item.id == document.source_id else "child"} for item in related],
+        "lines": [{"product_id": line.product_id, "sku": products[line.product_id].sku, "description": line.description,
+                   "quantity": line.quantity, "unit_price": line.unit_price, "discount_pct": line.discount_pct,
+                   "tax_rate": line.tax_rate, **({"unit_cost": line.unit_cost} if user.can_view_margins else {})}
+                  for line in lines],
+    }
+
+
+async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession):
+    await owned(db, Customer, payload.customer_id, tenant, "Cliente")
+    await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
+    if payload.payment_method == PaymentMethod.FINANCED:
+        if payload.provider_id is None:
+            raise HTTPException(422, "Elige la financiadora de la venta.")
+        await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
+    products = {item.id: item for item in await db.scalars(select(Product).where(
+        Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
+    if len(products) != len({line.product_id for line in payload.lines}):
+        raise HTTPException(404, "Algún producto no existe.")
+    for key in ("customer_id", "warehouse_id", "doc_date", "due_date", "salesperson", "rate_source", "payment_method", "igtf_applies", "notes"):
+        setattr(document, key, getattr(payload, key))
+    document.provider_id = payload.provider_id if payload.payment_method == PaymentMethod.FINANCED else None
+    document.exchange_rate = await resolve_rate(db, payload.rate_source, payload.exchange_rate, payload.doc_date)
+    await db.execute(delete(SalesDocumentLine).where(SalesDocumentLine.document_id == document.id))
+    db.add_all(SalesDocumentLine(
+        document_id=document.id, position=index, product_id=line.product_id,
+        description=(line.description or "").strip() or products[line.product_id].name, quantity=line.quantity,
+        unit_price=line.unit_price, discount_pct=line.discount_pct,
+        tax_rate=products[line.product_id].tax_rate if line.tax_rate is None else line.tax_rate,
+        unit_cost=products[line.product_id].unit_cost) for index, line in enumerate(payload.lines))
+
+
+@sales_router.post("/documentos")
+async def create_document(payload: DocumentIn, context=Depends(sales_access)):
+    _, tenant, db = context
+    document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=payload.kind, status=DocumentStatus.DRAFT,
+                             number=await next_number(db, tenant.id, payload.kind))
+    await fill(document, payload, tenant, db)
+    db.add(document)  # después de fill: así ninguna consulta intermedia lo inserta incompleto
+    await db.commit()
+    return {"id": document.id, "number": label(document)}
+
+
+@sales_router.put("/documentos/{document_id}")
+async def update_document(document_id: UUID, payload: DocumentIn, context=Depends(sales_access)):
+    _, tenant, db = context
+    document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    if document.status != DocumentStatus.DRAFT:
+        raise HTTPException(409, "Solo se editan documentos en borrador.")
+    if payload.kind != document.kind:
+        raise HTTPException(422, "No se puede cambiar el tipo de documento: conviértelo.")
+    await fill(document, payload, tenant, db)
+    await db.commit()
+    return {"id": document.id}
+
+
+async def run(db: AsyncSession, action):
+    try:
+        result = await action()
+    except DocumentError as error:
+        await db.rollback()
+        raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return result
+
+
+@sales_router.post("/documentos/{document_id}/confirmar")
+async def confirm_document(document_id: UUID, context=Depends(sales_access)):
+    _, tenant, db = context
+    document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    await run(db, lambda: confirm(db, document))
+    return {"id": document.id, "status": document.status}
+
+
+@sales_router.post("/documentos/{document_id}/anular")
+async def cancel_document(document_id: UUID, context=Depends(sales_access)):
+    _, tenant, db = context
+    document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    await run(db, lambda: cancel(db, document))
+    return {"id": document.id, "status": document.status}
+
+
+@sales_router.post("/documentos/{document_id}/convertir")
+async def convert_document(document_id: UUID, payload: ConvertIn, context=Depends(sales_access)):
+    _, tenant, db = context
+    document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    day = payload.doc_date or business_today()
+    rate = await resolve_rate(db, payload.rate_source, payload.exchange_rate, day)
+    target = await run(db, lambda: convert(db, document, payload.kind, rate, payload.rate_source, day))
+    return {"id": target.id, "number": label(target)}
+
+
+@sales_router.get("/resumen")
+async def overview(context=Depends(sales_access)):
+    _, tenant, db = context
+    rows = await db.execute(select(SalesDocument.kind, SalesDocument.status, func.count()).where(
+        SalesDocument.tenant_id == tenant.id).group_by(SalesDocument.kind, SalesDocument.status))
+    return [{"kind": kind, "status": status, "count": count} for kind, status, count in rows]

@@ -84,11 +84,28 @@ def rows(book, title: str, headers: tuple[str, ...]):
                         for name in headers}
 
 
-def parse_workbook(content: bytes, currency: str) -> Snapshot:
+def open_book(content: bytes):
     try:
-        book = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        return load_workbook(BytesIO(content), read_only=True, data_only=True)
     except Exception:
         raise ValueError("El archivo no es un Excel .xlsx válido.") from None
+
+
+def parse_inventory(content: bytes) -> list[Product]:
+    """Solo la hoja Inventario: productos con su existencia por almacén."""
+    return list(inventory(open_book(content)).values())
+
+
+def parse_workbook(content: bytes, currency: str) -> Snapshot:
+    book = open_book(content)
+    products = inventory(book)
+    result = sales_rows(book, products)
+    if not products and not result:
+        raise ValueError("El archivo no tiene filas de inventario ni de ventas.")
+    return Snapshot(list(products.values()), result, currency)
+
+
+def inventory(book) -> dict[str, Product]:
     products = {}
     for line, row in rows(book, "Inventario", INVENTORY):
         where = f"Inventario, fila {line}"
@@ -102,6 +119,10 @@ def parse_workbook(content: bytes, currency: str) -> Snapshot:
             continue
         products[sku] = Product(sku, sku, str(row["Producto"]).strip(), str(row["Categoría"] or "Sin categoría").strip(),
                                 number(row["Costo"], where), number(row["Precio"], where), {warehouse: stock})
+    return products
+
+
+def sales_rows(book, products):
     invoices = defaultdict(list)
     for line, row in rows(book, "Ventas", SALES):
         number_ = str(row["Factura"] or "").strip()
@@ -125,9 +146,7 @@ def parse_workbook(content: bytes, currency: str) -> Snapshot:
         pending = max((number(row["Saldo pendiente"], where) for _, row in items), default=Decimal(0))
         result.append(Invoice(number_, number_, str(first["Cliente"]).strip(), str(first["Vendedor"] or "").strip() or None, None,
                               issued, day(first["Vencimiento"], where) if first["Vencimiento"] else issued, total, min(pending, total), lines))
-    if not products and not result:
-        raise ValueError("El archivo no tiene filas de inventario ni de ventas.")
-    return Snapshot(list(products.values()), result, currency)
+    return result
 
 
 if __name__ == "__main__":  # autoprueba con la plantilla
@@ -142,4 +161,5 @@ if __name__ == "__main__":  # autoprueba con la plantilla
         raise AssertionError
     except ValueError:
         pass
+    assert [item.sku for item in parse_inventory(template())] == ["A-104"]
     print("ok")

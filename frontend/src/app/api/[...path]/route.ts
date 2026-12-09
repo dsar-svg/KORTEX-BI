@@ -36,7 +36,7 @@ async function proxy(request: NextRequest, context: Context) {
     return response;
   }
   const backend = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
-  const headers = new Headers({ "Content-Type": "application/json", Accept: "application/json" });
+  const headers = new Headers({ "Content-Type": request.headers.get("content-type") ?? "application/json", Accept: "application/json" });
   if (digest) {
     const key = request.headers.get("X-N8N-API-KEY");
     if (key) headers.set("X-N8N-API-KEY", key);
@@ -44,10 +44,12 @@ async function proxy(request: NextRequest, context: Context) {
   const token = request.cookies.get(cookie)?.value;
   if (token && !digest) headers.set("Authorization", `Bearer ${token}`);
   try {
+    // arrayBuffer y no text(): los archivos Excel son binarios.
+    const body = request.method === "GET" ? null : await request.arrayBuffer();
     const upstream = await fetch(`${backend}/api/${path}${request.nextUrl.search}`, {
       method: request.method,
       headers,
-      body: request.method === "GET" ? undefined : await request.text() || undefined,
+      body: body?.byteLength ? body : undefined,
       cache: "no-store",
       redirect: "manual",
     });
@@ -85,4 +87,4 @@ async function proxy(request: NextRequest, context: Context) {
   }
 }
 
-export { proxy as GET, proxy as POST, proxy as PUT, proxy as PATCH };
+export { proxy as GET, proxy as POST, proxy as PUT, proxy as PATCH, proxy as DELETE };

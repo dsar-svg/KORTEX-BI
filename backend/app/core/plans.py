@@ -18,7 +18,7 @@ class Plan:
     badge: str | None = None
 
 
-PULSO_MODULES = frozenset({"pulso", "ventas", "finanzas"})
+PULSO_MODULES = frozenset({"pulso", "ventas", "finanzas", "facturacion", "almacen"})
 BRUJULA_MODULES = PULSO_MODULES | {"inventario", "clientes"}
 
 PLANS = {

@@ -1,19 +1,307 @@
 "use client";
 
+import { useEffect, useState, type FormEvent } from "react";
+import { Metric } from "@/components/kpi-cards/metric";
 import { CashSimulator } from "@/components/landing/cash-demo";
 import { useSession } from "@/components/layout/session";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { SolarIcon } from "@/components/ui/solar-icon";
+import { DataTable } from "@/components/ui/data-table";
+import { KortexSpinner } from "@/components/ui/kortex-spinner";
+import { api, type DataRow } from "@/lib/api";
+import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+
+type Num = number | null;
+type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number };
+type Summary = {
+  id: string; reference: string | null; customer_name: string; sale_date: string; provider: string; base_rate: number;
+  price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_bs: number;
+  paid_installments: number; installments: number; complete: boolean; exchange_loss_bcv: number;
+  margin_bcv?: number; margin_bcv_pct?: Num; margin_binance?: number; margin_binance_pct?: Num;
+  lost_bcv?: number; lost_bcv_pct?: Num; lost_binance?: number; lost_binance_pct?: Num;
+  gap_loss_binance?: number; rate_change_bcv?: number; rate_change_binance?: number;
+};
+type Installment = {
+  id: string; number: number; due_date: string; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
+  bcv_rate?: number; usd_bcv?: number; differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
+  binance_rate?: number; usd_binance?: number; margin_binance?: number; margin_binance_pct?: Num;
+};
+type Detail = Summary & { installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
+type Listing = {
+  sales: Summary[]; totals: { price: number; expected_margin: number; exchange_loss_bcv: number; pending_bs: number };
+  by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
+};
+type Tab = "ventas" | "productos" | "financiadoras" | "tasas" | "simulador";
+
+const bs = (value: unknown) => value == null ? "—" : `Bs ${number(value, 2)}`;
+const pct = (value: unknown) => value == null ? "—" : `${number(100 * Number(value), 2)}%`;
+const usd = (value: unknown) => money(value);
 
 export default function FinancedSalesPage() {
-  const { tenant } = useSession();
-  // shortcut: solo la empresa demo ve la simulación; conectar datos reales de Cashea cuando exista la fuente.
-  if (tenant?.is_demo) return <main className="workspace"><CashSimulator company={tenant.company_name} /></main>;
-  return <main className="workspace">
-    <Card className="grid max-w-xl gap-3 p-6">
-      <span className="icon-tile"><SolarIcon name="calendar" /></span>
-      <h2>Ventas financiadas</h2>
-      <p className="text-sm text-muted">Verás aquí las ventas con Cashea y otras financiadoras, sus cuotas y cuándo entra cada cobro, cuando tu empresa tenga esa fuente conectada.</p>
-    </Card>
+  const session = useSession();
+  const [tab, setTab] = useState<Tab>("ventas");
+  const [listing, setListing] = useState<Listing>();
+  const [providers, setProviders] = useState<Provider[]>();
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const allowed = session.role !== "sales_rep" && session.can_view_margins;
+  useEffect(() => {
+    if (!allowed) return;
+    const controller = new AbortController();
+    Promise.all([api<Listing>("/financiamiento/ventas", { signal: controller.signal }),
+      api<Provider[]>("/financiamiento/proveedores", { signal: controller.signal })])
+      .then(([data, list]) => { setListing(data); setProviders(list); setError(""); })
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [allowed, version]);
+  const reload = () => setVersion((value) => value + 1);
+
+  if (!allowed) return <main className="workspace"><Card className="max-w-xl p-6"><h2>Ventas financiadas</h2>
+    <p className="mt-2 text-sm text-muted">Este módulo muestra costos y márgenes. Pide a la dirección el permiso para ver márgenes.</p></Card></main>;
+  const tabs: [Tab, string][] = [["ventas", "Ventas"], ["productos", "Por producto"], ["financiadoras", "Financiadoras"], ["tasas", "Tasas de cambio"],
+    ...(session.tenant?.is_demo ? [["simulador", "Simulador de caja"] as [Tab, string]] : [])];
+  return <main className="workspace grid gap-5">
+    <nav aria-label="Secciones de ventas financiadas" className="flex flex-wrap gap-2">
+      {tabs.map(([key, label]) => <Button key={key} variant={tab === key ? "default" : "outline"} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</Button>)}
+    </nav>
+    {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={reload}>Reintentar</Button></div>}
+    {tab === "simulador" ? <CashSimulator company={session.tenant?.company_name} />
+      : tab === "tasas" ? <Rates />
+      : !listing || !providers ? (!error && <KortexSpinner label="Cargando ventas financiadas…" />)
+      : tab === "financiadoras" ? <Providers providers={providers} onSaved={reload} />
+      : tab === "productos" ? <Card className="grid gap-3"><div><h2>Pérdida de margen por producto</h2>
+          <p className="text-sm text-muted">Pérdida cambiaria con tasa BCV repartida según el peso de cada producto en la venta. Últimos 90 días.</p></div>
+          <DataTable rows={listing.by_product} columns={[{ key: "product", label: "Producto" }, { key: "sku", label: "SKU", display: "sku" },
+            { key: "units", label: "Unidades", display: "number" }, { key: "sales", label: "Ventas", display: "money" },
+            { key: "expected_margin", label: "Margen esperado", display: "money" }, { key: "exchange_loss", label: "Pérdida cambiaria", display: "overdue" }]} /></Card>
+      : <>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric label="Ventas financiadas" value={usd(listing.totals.price)} detail={`${listing.sales.length} ventas en los últimos 90 días`} icon="card" />
+          <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
+          <Metric label="Pérdida cambiaria (BCV)" value={usd(listing.totals.exchange_loss_bcv)} detail="Cuotas en Bs cobradas con un dólar más caro que el del día de la venta" icon="arrow-right-down" tone="red" />
+          <Metric label="Bs por cobrar" value={bs(listing.totals.pending_bs)} detail={`Tasa de hoy: BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
+        </div>
+        {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}
+          onNeedProvider={() => { setCreating(false); setTab("financiadoras"); }} />
+          : <Button className="justify-self-start" onClick={() => { setCreating(true); setSelected(null); }}><span aria-hidden="true">＋</span> Registrar venta financiada</Button>}
+        {selected && <SaleDetail id={selected} version={version} onChanged={reload} onClose={() => setSelected(null)} />}
+        <Card className="grid gap-3">
+          <h2>Ventas de los últimos 90 días</h2>
+          {listing.sales.length ? <div className="overflow-x-auto"><table className="data-table">
+            <thead><tr><th>Fecha</th><th>Cliente</th><th>Financiadora</th><th className="text-right">Precio</th><th className="text-right">Cuotas cobradas</th>
+              <th className="text-right">Margen esperado</th><th className="text-right">Margen cobrado (BCV)</th><th className="text-right">Pérdida cambiaria</th></tr></thead>
+            <tbody>{listing.sales.map((sale) => <tr key={sale.id} className={cn(selected === sale.id && "bg-brand-soft")}>
+              <td className="whitespace-nowrap">{localDate(sale.sale_date)}</td>
+              <td><button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => { setSelected(sale.id); setCreating(false); }}>
+                {sale.customer_name}</button>{sale.reference && <small className="block text-muted">{sale.reference}</small>}</td>
+              <td>{sale.provider}</td><td className="text-right">{usd(sale.price)}</td>
+              <td className="text-right">{sale.paid_installments} de {sale.installments}</td>
+              <td className="text-right">{usd(sale.expected_margin)}</td><td className="text-right">{usd(sale.margin_bcv)}</td>
+              <td className="text-right font-semibold text-crimson">{usd(sale.exchange_loss_bcv)}</td>
+            </tr>)}</tbody></table></div> : <p className="empty">Todavía no hay ventas financiadas. Registra la primera para ver cuánto margen se pierde por la tasa.</p>}
+        </Card>
+      </>}
   </main>;
+}
+
+function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: number; onChanged: () => void; onClose: () => void }) {
+  const [sale, setSale] = useState<Detail>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Detail>(`/financiamiento/ventas/${id}`, { signal: controller.signal }).then(setSale)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [id, version]);
+  async function act(run: () => Promise<unknown>) {
+    setBusy(true); setError("");
+    try { await run(); onChanged(); } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+  }
+  if (!sale) return error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Cargando venta…" />;
+  const stats: [string, string, string?][] = [
+    ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.price ? sale.expected_margin / sale.price : null)}`],
+    ["Margen con tasa BCV", sale.margin_bcv == null ? "Sin cobros" : `${usd(sale.margin_bcv)} · ${pct(sale.margin_bcv_pct)}`, "Sobre lo cobrado"],
+    ["Margen con tasa Binance", sale.margin_binance == null ? "—" : `${usd(sale.margin_binance)} · ${pct(sale.margin_binance_pct)}`, "Sobre lo cobrado"],
+    ["Margen perdido BCV", sale.lost_bcv == null ? "Al cobrar todo" : `${usd(sale.lost_bcv)} · ${pct(sale.lost_bcv_pct)}`, "Del margen esperado"],
+    ["Margen perdido Binance", sale.lost_binance == null ? "Al cobrar todo" : `${usd(sale.lost_binance)} · ${pct(sale.lost_binance_pct)}`, "Del margen esperado"],
+    ["Brecha BCV-Binance el día de la venta", usd(sale.gap_loss_binance)],
+    ["Subida de la tasa desde la venta", `BCV ${pct(sale.rate_change_bcv)} · Binance ${pct(sale.rate_change_binance)}`],
+  ];
+  return <Card className="grid gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
+        <p className="text-sm text-muted">{sale.provider} · {localDate(sale.sale_date)} · {usd(sale.price)} = {bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)}
+          {sale.commission ? ` · Comisión ${usd(sale.commission)}` : ""}</p></div>
+      <div className="flex gap-2">
+        <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>
+        <Button variant="outline" onClick={onClose}>Cerrar</Button>
+      </div>
+    </div>
+    <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{stats.map(([label, value, hint]) => <div key={label} className="rounded-xl bg-canvas p-3">
+      <dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd>{hint && <dd className="text-xs text-muted">{hint}</dd>}
+    </div>)}</dl>
+    {error && <p role="alert" className="notice-error">{error}</p>}
+    <div className="overflow-x-auto"><table className="data-table">
+      <thead><tr><th>Cuota</th><th>Vence</th><th className="text-right">Bs</th><th>Cobro</th><th className="text-right">Tasa BCV</th><th className="text-right">USD (BCV)</th>
+        <th className="text-right">Diferencial</th><th className="text-right">Margen acum. BCV</th><th className="text-right">Tasa Binance</th><th className="text-right">USD (Binance)</th>
+        <th className="text-right">Margen acum. Binance</th><th><span className="sr-only">Acción</span></th></tr></thead>
+      <tbody>{sale.installments.map((item) => <tr key={item.id}>
+        <td className="font-medium">{item.number === 0 ? "Inicial" : item.number}</td><td className="whitespace-nowrap">{localDate(item.due_date)}</td>
+        <td className="text-right whitespace-nowrap">{bs(item.amount_bs)}</td>
+        {item.paid_date ? <>
+          <td className="whitespace-nowrap">{localDate(item.paid_date)}{item.paid_bs !== item.amount_bs && <small className="block text-muted">{bs(item.paid_bs)}</small>}</td>
+          <td className="text-right">{number(item.bcv_rate, 4)}</td><td className="text-right">{usd(item.usd_bcv)}</td>
+          <td className="text-right text-crimson">{usd(item.differential)}</td>
+          <td className="text-right whitespace-nowrap">{usd(item.margin_bcv)} <small className="text-muted">{pct(item.margin_bcv_pct)}</small></td>
+          <td className="text-right">{number(item.binance_rate, 2)}</td><td className="text-right">{usd(item.usd_binance)}</td>
+          <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
+          <td><Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button></td>
+        </> : <td colSpan={9}><PayForm item={item} saleDate={sale.sale_date} busy={busy}
+          onPay={(paid_date, paid_bs) => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date, paid_bs }) }))} /></td>}
+      </tr>)}</tbody>
+    </table></div>
+    <p className="text-xs text-muted">Cada cuota se fija en Bs con la tasa BCV del día de la venta y se vuelve a USD con la tasa del día de cobro. El costo se reparte según el peso de cada cuota. Si un día no tiene tasa publicada (fin de semana o feriado), se usa la última vigente.</p>
+  </Card>;
+}
+
+function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate: string; busy: boolean; onPay: (date: string, bs: number) => void }) {
+  const today = businessDate();
+  return <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    onPay(String(form.get("paid_date")), Number(form.get("paid_bs")));
+  }}>
+    <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required min={saleDate} max={today} defaultValue={item.due_date > today ? today : item.due_date} /></label>
+    <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" required min="0.01" step="0.01" defaultValue={item.amount_bs} /></label>
+    <Button type="submit" variant="outline" disabled={busy}>Marcar cobrada</Button>
+  </form>;
+}
+
+type Line = { sku: string; product_name: string; quantity: string; unit_price: string; unit_cost: string };
+const emptyLine: Line = { sku: "", product_name: "", quantity: "1", unit_price: "", unit_cost: "" };
+
+function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
+  providers: Provider[]; onCancel: () => void; onSaved: (id: string) => void; onNeedProvider: () => void;
+}) {
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
+  const [lines, setLines] = useState<Line[]>([{ ...emptyLine }]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const provider = providers.find((item) => item.id === providerId);
+  if (!providers.length) return <Card className="grid gap-3"><h2>Primero registra una financiadora</h2>
+    <p className="text-sm text-muted">Indica su comisión, la inicial y el calendario de cuotas (por ejemplo, Cashea cada 14 días).</p>
+    <div className="flex gap-2"><Button onClick={onNeedProvider}>Ir a Financiadoras</Button><Button variant="outline" onClick={onCancel}>Cancelar</Button></div></Card>;
+  const total = lines.reduce((sum, line) => sum + Number(line.quantity || 0) * Number(line.unit_price || 0), 0);
+  const cost = lines.reduce((sum, line) => sum + Number(line.quantity || 0) * Number(line.unit_cost || 0), 0);
+  const update = (index: number, key: keyof Line, value: string) => setLines(lines.map((line, position) => position === index ? { ...line, [key]: value } : line));
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setError("");
+    try {
+      const { id } = await api<{ id: string }>("/financiamiento/ventas", { method: "POST", body: JSON.stringify({
+        provider_id: providerId, customer_name: form.get("customer_name"), reference: form.get("reference") || null, sale_date: form.get("sale_date"),
+        down_payment_pct: Number(form.get("down_payment_pct")), installments: Number(form.get("installments")), interval_days: Number(form.get("interval_days")),
+        lines: lines.map((line) => ({ sku: line.sku || null, product_name: line.product_name, quantity: Number(line.quantity),
+          unit_price: Number(line.unit_price), unit_cost: Number(line.unit_cost) })),
+      }) });
+      onSaved(id);
+    } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+  }
+  return <Card className="grid gap-4"><h2>Registrar venta financiada</h2>
+    <form className="grid gap-4" onSubmit={submit}>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="field-label">Financiadora<select className="field" value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+          {providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="field-label">Cliente<input className="field" name="customer_name" required maxLength={200} /></label>
+        <label className="field-label">Factura o nota (opcional)<input className="field" name="reference" maxLength={80} /></label>
+        <label className="field-label">Fecha de la venta<input className="field" type="date" name="sale_date" required max={businessDate()} defaultValue={businessDate()} /></label>
+      </div>
+      <fieldset key={providerId} className="grid gap-4 rounded-xl border border-line p-3 sm:grid-cols-3">
+        <legend className="px-2 font-semibold">Plan de pago</legend>
+        <label className="field-label">Inicial (%)<input className="field" type="number" name="down_payment_pct" min="0" max="100" step="0.01" required defaultValue={provider?.down_payment_pct} /></label>
+        <label className="field-label">Número de cuotas<input className="field" type="number" name="installments" min="1" max="24" required defaultValue={provider?.installments} /></label>
+        <label className="field-label">Días entre cuotas<input className="field" type="number" name="interval_days" min="1" max="90" required defaultValue={provider?.interval_days} /></label>
+      </fieldset>
+      <fieldset className="grid gap-3 rounded-xl border border-line p-3">
+        <legend className="px-2 font-semibold">Productos (precios y costos en USD)</legend>
+        {lines.map((line, index) => <div key={index} className="grid items-end gap-2 sm:grid-cols-[1fr_2fr_repeat(3,7rem)_auto]">
+          <label className="field-label text-xs">SKU<input className="field" value={line.sku} maxLength={80} onChange={(event) => update(index, "sku", event.target.value)} /></label>
+          <label className="field-label text-xs">Producto<input className="field" required value={line.product_name} maxLength={200} onChange={(event) => update(index, "product_name", event.target.value)} /></label>
+          <label className="field-label text-xs">Cantidad<input className="field" type="number" required min="0.0001" step="any" value={line.quantity} onChange={(event) => update(index, "quantity", event.target.value)} /></label>
+          <label className="field-label text-xs">Precio unit.<input className="field" type="number" required min="0" step="0.01" value={line.unit_price} onChange={(event) => update(index, "unit_price", event.target.value)} /></label>
+          <label className="field-label text-xs">Costo unit.<input className="field" type="number" required min="0" step="0.01" value={line.unit_cost} onChange={(event) => update(index, "unit_cost", event.target.value)} /></label>
+          <Button variant="ghost" disabled={lines.length === 1} aria-label={`Quitar producto ${index + 1}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}>Quitar</Button>
+        </div>)}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button variant="outline" onClick={() => setLines([...lines, { ...emptyLine }])}>Agregar producto</Button>
+          <p className="text-sm">Total {usd(total)} · Costo {usd(cost)} · Margen {usd(total - cost)}{provider?.commission_pct ? ` antes de comisión (${number(provider.commission_pct, 2)}%)` : ""}</p>
+        </div>
+      </fieldset>
+      {error && <p role="alert" className="notice-error">{error}</p>}
+      <div className="flex justify-end gap-2"><Button variant="outline" onClick={onCancel}>Cancelar</Button>
+        <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar venta"}</Button></div>
+    </form>
+  </Card>;
+}
+
+function Providers({ providers, onSaved }: { providers: Provider[]; onSaved: () => void }) {
+  const [editing, setEditing] = useState<Provider | null>(null);
+  const [notice, setNotice] = useState<{ error: boolean; text: string }>();
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = JSON.stringify({ name: form.get("name"), commission_pct: Number(form.get("commission_pct")),
+      down_payment_pct: Number(form.get("down_payment_pct")), installments: Number(form.get("installments")), interval_days: Number(form.get("interval_days")) });
+    setBusy(true);
+    try {
+      await api(editing ? `/financiamiento/proveedores/${editing.id}` : "/financiamiento/proveedores", { method: editing ? "PUT" : "POST", body });
+      setNotice({ error: false, text: "Financiadora guardada." }); setEditing(null); onSaved();
+    } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
+  }
+  return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
+    <Card className="grid content-start gap-3"><h2>Financiadoras</h2>
+      {providers.length ? <ul className="grid gap-2">{providers.map((item) => <li key={item.id}>
+        <button type="button" onClick={() => { setEditing(item); setNotice(undefined); }}
+          className={cn("grid w-full gap-1 rounded-xl border border-line p-3 text-left hover:bg-canvas", editing?.id === item.id && "bg-brand-soft")}>
+          <strong>{item.name}</strong>
+          <small className="text-muted">Inicial {number(item.down_payment_pct, 2)}% · {item.installments} cuotas cada {item.interval_days} días · Comisión {number(item.commission_pct, 2)}%</small>
+        </button></li>)}</ul> : <p className="empty">Registra Cashea u otra app de financiamiento.</p>}
+    </Card>
+    <Card className="grid content-start gap-3"><h2>{editing ? `Editar ${editing.name}` : "Nueva financiadora"}</h2>
+      <form key={editing?.id ?? "new"} className="grid gap-3" onSubmit={submit}>
+        <label className="field-label">Nombre<input className="field" name="name" required minLength={2} maxLength={80} defaultValue={editing?.name} placeholder="Cashea" /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="field-label">Comisión (%)<input className="field" type="number" name="commission_pct" min="0" max="100" step="0.01" required defaultValue={editing?.commission_pct ?? 0} /></label>
+          <label className="field-label">Inicial (%)<input className="field" type="number" name="down_payment_pct" min="0" max="100" step="0.01" required defaultValue={editing?.down_payment_pct ?? 40} /></label>
+          <label className="field-label">Cuotas<input className="field" type="number" name="installments" min="1" max="24" required defaultValue={editing?.installments ?? 3} /></label>
+          <label className="field-label">Días entre cuotas<input className="field" type="number" name="interval_days" min="1" max="90" required defaultValue={editing?.interval_days ?? 14} /></label>
+        </div>
+        {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+        <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}
+          <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar"}</Button></div>
+      </form>
+    </Card>
+  </div>;
+}
+
+function Rates() {
+  const [rows, setRows] = useState<DataRow[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api<DataRow[]>("/financiamiento/tasas?days=90", { signal: controller.signal }).then(setRows)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, []);
+  return <Card className="grid gap-3"><div><h2>Tasas de cambio</h2>
+    <p className="text-sm text-muted">La tasa BCV se descarga de bcv.org.ve y la de Binance es la mediana de los anuncios de compra USDT/VES en Binance P2P. Se revisan cada hora.</p></div>
+    {error ? <p role="alert" className="notice-error">{error}</p> : !rows ? <KortexSpinner label="Cargando tasas…" />
+      : <DataTable rows={rows} initialRows={15} columns={[{ key: "date", label: "Fecha", display: "date" },
+        { key: "bcv", label: "BCV (Bs/USD)", display: "number" }, { key: "binance", label: "Binance P2P (Bs/USDT)", display: "number" }]} />}
+  </Card>;
 }
