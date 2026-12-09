@@ -1,0 +1,156 @@
+"""Cuentas por cobrar: saldo de cada nota de entrega, cobros en USD o Bs, antigüedad y estado de cuenta."""
+from collections import defaultdict
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, SalesDocument,
+                        SalesDocumentLine)
+from app.services.documents import DocumentError, label, totals
+
+ZERO = Decimal(0)
+CENT = Decimal("0.01")
+CASH_METHOD = "Contado"
+BUCKETS = ("Por vencer", "1–30 días", "31–60 días", "61–90 días", "+90 días")
+
+
+def cents(value: Decimal) -> Decimal:
+    return value.quantize(CENT, ROUND_HALF_UP)
+
+
+def ve(value: Decimal, places: int = 2) -> str:
+    return f"{value:,.{places}f}".translate(str.maketrans(",.", ".,"))
+
+
+def receipt(payment: Payment) -> str:
+    return f"REC-{payment.number:05d}"
+
+
+def bucket(days: int) -> str:
+    return BUCKETS[0] if days <= 0 else BUCKETS[1] if days <= 30 else BUCKETS[2] if days <= 60 else BUCKETS[3] if days <= 90 else BUCKETS[4]
+
+
+async def invoices(db: AsyncSession, tenant_id: UUID, today: date, customer_id: UUID | None = None, open_only: bool = True) -> list[dict]:
+    """Notas de entrega confirmadas a contado o crédito. Las financiadas las cobra la financiadora."""
+    query = select(SalesDocument, Customer.name).join(Customer, Customer.id == SalesDocument.customer_id).where(
+        SalesDocument.tenant_id == tenant_id, SalesDocument.kind == DocumentKind.INVOICE,
+        SalesDocument.status == DocumentStatus.CONFIRMED, SalesDocument.payment_method != PaymentMethod.FINANCED)
+    if customer_id:
+        query = query.where(SalesDocument.customer_id == customer_id)
+    documents = list(await db.execute(query))
+    if not documents:
+        return []
+    ids = [document.id for document, _ in documents]
+    lines = defaultdict(list)
+    for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_(ids))):
+        lines[line.document_id].append(line)
+    paid = dict((await db.execute(select(PaymentAllocation.document_id, func.sum(PaymentAllocation.amount_usd))
+                                  .where(PaymentAllocation.document_id.in_(ids)).group_by(PaymentAllocation.document_id))).all())
+    rows = []
+    for document, customer in documents:
+        total = totals(lines[document.id], document.igtf_applies, document.exchange_rate)["total"]
+        balance = total - paid.get(document.id, ZERO)
+        if open_only and balance <= 0:
+            continue
+        due = document.due_date or document.doc_date
+        rows.append({"id": document.id, "number": label(document), "customer_id": document.customer_id, "customer": customer,
+                     "doc_date": document.doc_date, "due_date": due, "payment_method": document.payment_method,
+                     "total": total, "paid": paid.get(document.id, ZERO), "balance": balance,
+                     "days_overdue": max((today - due).days, 0), "bucket": bucket((today - due).days)})
+    return sorted(rows, key=lambda row: (row["due_date"], row["number"]))
+
+
+def aging(rows: list[dict]) -> dict:
+    customers = {}
+    for row in rows:
+        item = customers.setdefault(row["customer_id"], {"customer_id": row["customer_id"], "customer": row["customer"],
+                                                         "balance": ZERO, "invoices": 0, **{name: ZERO for name in BUCKETS}})
+        item["balance"] += row["balance"]
+        item["invoices"] += 1
+        item[row["bucket"]] += row["balance"]
+    listing = sorted(customers.values(), key=lambda item: item["balance"], reverse=True)
+    return {"customers": listing, "totals": {name: sum((item[name] for item in listing), ZERO) for name in (*BUCKETS, "balance")}}
+
+
+async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID, paid_date: date, today: date, currency: str,
+                           amount: Decimal, rate: Decimal, method: str, reference: str | None = None, notes: str | None = None,
+                           allocations: list[tuple[UUID, Decimal]] | None = None) -> Payment:
+    """Registra el cobro y lo aplica. Sin `allocations`, paga primero lo que vence antes. Lo que sobra queda a favor del cliente."""
+    if amount <= 0 or rate <= 0:
+        raise DocumentError("El monto y la tasa deben ser mayores que cero.")
+    amount_usd = cents(amount if currency == "USD" else amount / rate)
+    pending = {row["id"]: row for row in await invoices(db, tenant_id, today, customer_id)}
+    if allocations is None:
+        allocations, left = [], amount_usd
+        for row in pending.values():
+            if left <= 0:
+                break
+            applied = min(left, row["balance"])
+            allocations.append((row["id"], applied))
+            left -= applied
+    for document_id, applied in allocations:
+        if document_id not in pending:
+            raise DocumentError("Una de las notas ya está pagada o no es de este cliente.")
+        if applied <= 0 or applied > pending[document_id]["balance"] + CENT / 2:
+            raise DocumentError(f"El abono a {pending[document_id]['number']} supera su saldo.")
+    if sum((applied for _, applied in allocations), ZERO) > amount_usd + CENT / 2:
+        raise DocumentError("Lo aplicado supera el monto cobrado.")
+    await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"pay:{tenant_id}"})
+    number = (await db.scalar(select(func.max(Payment.number)).where(Payment.tenant_id == tenant_id)) or 0) + 1
+    payment = Payment(tenant_id=tenant_id, number=number, customer_id=customer_id, paid_date=paid_date, currency=currency,
+                      amount=amount, exchange_rate=rate, amount_usd=amount_usd, method=method, reference=reference, notes=notes)
+    db.add(payment)
+    await db.flush()
+    db.add_all(PaymentAllocation(payment_id=payment.id, document_id=document_id, amount_usd=applied)
+               for document_id, applied in allocations)
+    return payment
+
+
+async def cancel_payment(db: AsyncSession, payment: Payment):
+    if payment.is_cancelled:
+        raise DocumentError(f"{receipt(payment)} ya está anulado.")
+    await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id == payment.id))
+    payment.is_cancelled = True
+
+
+async def release_invoice(db: AsyncSession, document: SalesDocument):
+    """Antes de anular una nota: anula su cobro automático de contado; cualquier otro cobro debe anularse a mano."""
+    payments = list(await db.scalars(select(Payment).join(PaymentAllocation, PaymentAllocation.payment_id == Payment.id)
+                                     .where(PaymentAllocation.document_id == document.id)))
+    for payment in payments:
+        shared = await db.scalar(select(func.count()).select_from(PaymentAllocation).where(
+            PaymentAllocation.payment_id == payment.id, PaymentAllocation.document_id != document.id))
+        if payment.method != CASH_METHOD or shared:
+            raise DocumentError(f"Primero anula el cobro {receipt(payment)} aplicado a {label(document)}.")
+        await cancel_payment(db, payment)
+
+
+async def statement(db: AsyncSession, tenant_id: UUID, customer_id: UUID, today: date) -> dict:
+    rows = await invoices(db, tenant_id, today, customer_id, open_only=False)
+    payments = list(await db.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.customer_id == customer_id,
+                                                          Payment.is_cancelled.is_(False))))
+    events = [{"date": row["doc_date"], "document": row["number"], "kind": "invoice", "detail": f"Vence {row['due_date']:%d/%m/%Y}",
+               "debit": row["total"], "credit": ZERO} for row in rows]
+    events += [{"date": item.paid_date, "document": receipt(item), "kind": "payment",
+                "detail": f"{item.method}{f' · {item.reference}' if item.reference else ''}"
+                          f"{'' if item.currency == 'USD' else f' · Bs {ve(item.amount)} a {ve(item.exchange_rate, 4)}'}",
+                "debit": ZERO, "credit": item.amount_usd} for item in payments]
+    events.sort(key=lambda event: (event["date"], event["kind"] == "payment", event["document"]))
+    balance = ZERO
+    for event in events:
+        balance += event["debit"] - event["credit"]
+        event["balance"] = balance
+    return {"events": events, "balance": balance, "open": [row for row in rows if row["balance"] > 0],
+            "credit": max(-balance, ZERO)}
+
+
+if __name__ == "__main__":  # autoprueba de la antigüedad
+    assert [bucket(days) for days in (-3, 0, 1, 30, 31, 90, 91)] == [BUCKETS[0], BUCKETS[0], BUCKETS[1], BUCKETS[1], BUCKETS[2], BUCKETS[3], BUCKETS[4]]
+    result = aging([{"customer_id": 1, "customer": "A", "balance": Decimal(10), "bucket": BUCKETS[1]},
+                    {"customer_id": 1, "customer": "A", "balance": Decimal(5), "bucket": BUCKETS[4]},
+                    {"customer_id": 2, "customer": "B", "balance": Decimal(20), "bucket": BUCKETS[0]}])
+    assert result["customers"][0]["customer"] == "B" and result["customers"][1]["balance"] == 15 and result["totals"]["balance"] == 35
+    print("ok")

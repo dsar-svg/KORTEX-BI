@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api } from "@/lib/api";
+import { Receivables } from "./cobros";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 
 type Kind = "quote" | "order" | "dispatch" | "invoice";
@@ -47,7 +48,7 @@ function preview(lines: Line[], igtf: boolean, rate: number): Totals {
 }
 
 export default function BillingPage() {
-  const [tab, setTab] = useState<Kind | "clientes">("quote");
+  const [tab, setTab] = useState<Kind | "clientes" | "cxc">("quote");
   const [rows, setRows] = useState<Row[]>();
   const [catalog, setCatalog] = useState<Catalog>();
   const [open, setOpen] = useState<string | "new" | null>(null);
@@ -64,7 +65,7 @@ export default function BillingPage() {
     return () => controller.abort();
   }, [version]);
   useEffect(() => {
-    if (tab === "clientes") return;
+    if (tab === "clientes" || tab === "cxc") return;
     const controller = new AbortController();
     setRows(undefined);
     api<Row[]>(`/facturacion/documentos?kind=${tab}`, { signal: controller.signal }).then(setRows)
@@ -74,12 +75,13 @@ export default function BillingPage() {
 
   return <main className="workspace grid gap-5">
     <nav aria-label="Documentos" className="flex flex-wrap gap-2">
-      {([...Object.keys(kinds), "clientes"] as (Kind | "clientes")[]).map((key) => <Button key={key} variant={tab === key ? "default" : "outline"}
-        aria-pressed={tab === key} onClick={() => { setTab(key); setOpen(null); }}>{key === "clientes" ? "Clientes" : kinds[key].plural}</Button>)}
+      {([...Object.keys(kinds), "cxc", "clientes"] as (Kind | "clientes" | "cxc")[]).map((key) => <Button key={key} variant={tab === key ? "default" : "outline"}
+        aria-pressed={tab === key} onClick={() => { setTab(key); setOpen(null); }}>{key === "clientes" ? "Clientes" : key === "cxc" ? "Cuentas por cobrar" : kinds[key].plural}</Button>)}
     </nav>
     {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={() => { setError(""); reload(); }}>Reintentar</Button></div>}
     {!catalog ? !error && <KortexSpinner label="Cargando facturación…" />
       : tab === "clientes" ? <Customers customers={catalog.customers} onSaved={reload} />
+      : tab === "cxc" ? <Receivables customers={catalog.customers} onOpen={(id) => { setTab("invoice"); setOpen(id); }} />
       : <>
         {open === "new" ? <Editor kind={tab} catalog={catalog} onClose={() => setOpen(null)} onSaved={(id) => { setOpen(id); reload(); }} />
           : open ? <Viewer id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind) setTab(kind); setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />

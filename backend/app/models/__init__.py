@@ -4,6 +4,7 @@ from app.models.financing import ExchangeRate, FinancedInstallment, FinancedSale
 from app.models.finance import FinancePayable, FinancePosition, InvoiceReceipt, InvoiceSettlement, VendorSettlement
 from app.models.operations import (Customer, DocumentKind, DocumentStatus, PaymentMethod, Product, SalesDocument,
                                      SalesDocumentLine, Stock, StockMove, Warehouse)
+from app.models.receivables import Payment, PaymentAllocation
 from app.models.notifications import NotificationDelivery, NotificationState
 from app.models.unified import InvoiceStatus, UnifiedInvoice, UnifiedInvoiceLine, UnifiedProduct, WarehouseStock
 
@@ -14,5 +15,5 @@ __all__ = [
     "NotificationDelivery", "NotificationState",
     "ExchangeRate", "FinancedInstallment", "FinancedSale", "FinancedSaleLine", "FinancingProvider",
     "Customer", "DocumentKind", "DocumentStatus", "PaymentMethod", "Product", "SalesDocument", "SalesDocumentLine",
-    "Stock", "StockMove", "Warehouse",
+    "Stock", "StockMove", "Warehouse", "Payment", "PaymentAllocation",
 ]

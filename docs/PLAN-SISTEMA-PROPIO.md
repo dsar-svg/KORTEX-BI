@@ -42,7 +42,7 @@ Pantallas:
 
 2. **Inventario**: productos, almacenes, entradas, salidas, traslados, ajustes y costo promedio.
 3. **Facturación**: notas de entrega en USD y Bs con tasa BCV, IVA e IGTF, series y anulaciones. Una venta financiada nace de una nota de entrega.
-4. **Cuentas por cobrar**: abonos, cobros parciales, antigüedad y estados de cuenta. Las cuotas de la Fase 1 pasan a ser cuentas por cobrar.
+4. **Cuentas por cobrar** (hecha): saldo por nota de entrega a crédito, cobros en USD o Bs con abonos parciales, antigüedad por cliente y estado de cuenta. Las notas de contado se cobran solas al confirmarlas. Las financiadas no entran: el cliente le paga a la financiadora, y sus cuotas se siguen en Ventas financiadas.
 5. **Cuentas por pagar**: compras, proveedores, vencimientos y pagos.
 6. **Comisiones**: por vendedor, sobre lo vendido o lo cobrado, con reglas por producto o categoría.
 7. **Fiscal**: integración con una imprenta digital autorizada (número de control y PDF fiscal).

@@ -115,6 +115,15 @@ async def confirm(db: AsyncSession, document: SalesDocument):
         } for line in lines], document.exchange_rate)
         document.financed_sale_id = sale.id
     document.status = DocumentStatus.CONFIRMED
+    if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CASH:
+        from app.services.receivables import CASH_METHOD, register_payment
+
+        await db.flush()
+        total = totals(lines, document.igtf_applies, document.exchange_rate)["total"]
+        divisas = document.igtf_applies  # con IGTF el cliente pagó en divisas; si no, en Bs
+        await register_payment(db, document.tenant_id, document.customer_id, document.doc_date, document.doc_date,
+                               "USD" if divisas else "VES", total if divisas else money(total * document.exchange_rate),
+                               document.exchange_rate, CASH_METHOD, label(document), allocations=[(document.id, total)])
 
 
 async def cancel(db: AsyncSession, document: SalesDocument):
@@ -124,6 +133,10 @@ async def cancel(db: AsyncSession, document: SalesDocument):
                                                        SalesDocument.status != DocumentStatus.CANCELLED).limit(1))
     if child is not None:
         raise DocumentError(f"Primero anula {label(child)}, que sale de este documento.")
+    if document.kind == DocumentKind.INVOICE:
+        from app.services.receivables import release_invoice
+
+        await release_invoice(db, document)
     moves = list(await db.scalars(select(StockMove).where(StockMove.document_id == document.id, StockMove.kind == "dispatch")))
     for move in moves:
         await move_stock(db, document.tenant_id, await db.get(Product, move.product_id), move.warehouse_id, -move.quantity,
