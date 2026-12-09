@@ -1,0 +1,132 @@
+# Estado actual de KÓRTEX
+
+Última actualización: 9 de diciembre de 2026. Último commit: `c1ba857` en `main`.
+
+Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
+
+## Puesta en marcha en otra PC
+
+Sigue "Inicio local" del [README](../README.md). En resumen:
+
+1. Levanta PostgreSQL en `127.0.0.1:5433` con `docker compose -f compose.dev.yaml up -d postgres`. También sirve una instancia propia con su `DATABASE_URL`.
+2. Crea `backend/.env` a partir de `backend/.env.example`. Genera `JWT_SECRET` y `ERP_FERNET_KEY` nuevos. El `.env` no está en el repo y no se debe subir.
+3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
+4. En `backend`, ejecuta:
+   - `python -m pip install -e .`
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0018`.
+   - `python seed.py`
+5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
+6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
+7. Abre http://localhost:3000/login. La cuenta demo local es `direccion@demo.kortex.invalid` con contraseña `Demo1234!`.
+8. Para el agente de IA, agrega `OPENAI_API_KEY` en `backend/.env`. Todavía no está configurada.
+
+Los datos de prueba que se cargaron a mano en la PC anterior no viajan con el repo: notas NE-00001 a NE-00012, recibos y traslados. En la PC nueva hay que crear datos nuevos desde la aplicación.
+
+Verificación rápida:
+
+- Backend:
+  - `python -m app.services.financing`
+  - `python -m app.services.documents`
+  - `python -c "import app.main"`
+- Frontend:
+  - `npx tsc --noEmit -p .`
+
+## Qué está hecho
+
+### Análisis (conectado a ERP: Odoo 17, o carga por Excel)
+
+- Dashboard, inventario, clientes, planificador de caja y agente de IA.
+- Sincronización automática por plan.
+
+### Operación (sistema propio, no depende del ERP)
+
+**Facturación** (`/facturacion`)
+- Flujo: cotización → pedido → nota de salida → nota de entrega.
+- La cotización solo genera pedidos.
+- Cada documento genera un solo hijo vigente de cada tipo. Para rehacerlo hay que anular el anterior.
+- Las notas de contado registran el cobro "Contado" al confirmarse.
+- Imprimir, PDF y Excel en todos los documentos. El PDF sale de jsPDF en el navegador. El Excel sale del backend, en `POST /facturacion/exportar`.
+- El documento abierto queda en la URL (`?doc=`).
+
+**Venta rápida** (`/facturacion/caja`)
+- Caja al detal: se escanea o busca el producto y se cobra.
+- Se maneja con teclado: flechas, Enter, Esc y Ctrl+Enter.
+- Controla la existencia del almacén elegido.
+- Calcula el vuelto.
+- Recuerda la última forma de pago usada.
+- Tiene "Tipo de venta": de contado o con una financiadora, como Cashea. Con financiadora:
+  - En caja solo se cobra la inicial, con forma de pago, banco y referencia.
+  - La venta financiada y su calendario se crean solos.
+  - No pasa por cuentas por cobrar.
+
+**Mayor y detal**
+- Cada producto tiene precio al detal y precio al mayor.
+- Cada cliente tiene una lista de precios.
+- Cada almacén es "al mayor" o "al detal". Hay traslados entre almacenes (`POST /almacen/traslados`).
+- Los almacenes existentes quedaron "al mayor". Hay que marcar cuál es el de detal.
+
+**Cuentas por cobrar** (`/cobranzas`)
+- Notas por cobrar con "Aplicar cobro": usa un cobro existente o registra uno nuevo.
+- Cobros con comprobante, banco y edición.
+- Antigüedad de saldos.
+- Estado de cuenta con impresión, PDF y Excel.
+
+**Ventas financiadas** (`/finanzas/ventas-financiadas`)
+- Las cuotas son fijas en USD. El cliente las paga en Bs a la tasa BCV del día de pago, como funciona Cashea.
+- Calendario: la inicial es la cuota 0 y las cuotas van cada 14 días, según la financiadora.
+- Al marcar una cuota cobrada se registran fecha, forma de pago, banco y referencia. Si los Bs se dejan vacíos, se calculan como USD × tasa BCV del día.
+- Cada venta muestra su estado: al día, atrasada (con cuotas vencidas) o saldada.
+- Cada venta muestra también el saldo por cobrar en USD y la pérdida frente al dólar Binance.
+- El cálculo de margen está en `margin()`, en `backend/app/services/financing.py`, y tiene una autoprueba.
+  - Con cuotas en USD no hay pérdida contra el BCV.
+  - La pérdida real es al cambiar los Bs al dólar Binance.
+  - El Excel `Diferencial_Cambiario_Venta_Cashea_100USD.xlsx` suponía cuotas fijas en Bs. Ese supuesto ya no aplica.
+
+**Productos y almacén** (`/almacen`)
+- Productos, existencias por almacén y movimientos.
+- Importación por Excel.
+
+## Migraciones recientes
+
+| Migración | Qué agrega |
+|---|---|
+| 0014 | Cobros: banco, comprobante |
+| 0015 | Precio al mayor y lista de precios del cliente |
+| 0016 | Canal del almacén: mayor o detal |
+| 0017 | Forma de pago, banco y referencia de cada cuota financiada |
+| 0018 | Monto en USD de cada cuota. Las cuotas existentes se convierten con la tasa del día de la venta |
+
+En el servidor hay que ejecutar `alembic upgrade head`.
+
+## Siguiente trabajo
+
+1. **Importador del reporte de Cashea.** Hace falta un Excel o reporte real del portal de comercios para conocer sus columnas. Lo que debe hacer:
+   - marcar las cuotas pagadas sin duplicarlas;
+   - registrar la liquidación y la comisión;
+   - listar lo que no pudo relacionar.
+2. **Modalidad Base o Exprés por financiadora.**
+   - En Base, el cliente le paga al comercio.
+   - En Exprés, Cashea liquida cada semana, descontando la comisión.
+   - Falta confirmar con el usuario cuál usa.
+3. **Pantalla "Cuotas por cobrar".**
+   - Muestra todas las cuotas pendientes ordenadas por vencimiento.
+   - Filtra por financiadora.
+   - Permite marcar en lote con un solo depósito.
+4. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
+5. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
+6. **Módulos aplazados:** cuentas por pagar (CxP), comisiones y la parte fiscal.
+
+## Detalles conocidos sin resolver
+
+- Las fechas aparecen en dos formatos distintos según la pantalla.
+- Falta ayuda del flujo, es decir, onboarding.
+- En `/cobranzas/notas`, la tabla se desplaza 14 px a lo ancho en un teléfono de 375 px.
+- En Ventas financiadas, la fila para cobrar una cuota es ancha y en pantallas pequeñas hay que desplazarse a lo ancho.
+- Nadie ha revisado todavía un PDF descargado.
+- El conector Galac sigue bloqueado: hace falta una PC con permisos de administrador. Ver [PENDIENTES.md](PENDIENTES.md).
+
+## Notas de trabajo
+
+- Los archivos de página (`page.tsx`) solo pueden exportar por defecto. Los componentes compartidos van en archivos hermanos, como `billing.tsx`, `quick-sale.tsx`, `receivables.tsx` y `warehouse.tsx`.
+- El frontend llama a la API a través del proxy de Next.js en `/api/[...path]`.
+- No se suben al repo `.claude/`, `backend/.env`, `frontend/.impeccable/` ni `KORTEX-Presentacion-comercial.pdf`.
