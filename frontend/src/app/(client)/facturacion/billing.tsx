@@ -1,0 +1,331 @@
+"use client";
+
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useSession } from "@/components/layout/session";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { KortexSpinner } from "@/components/ui/kortex-spinner";
+import { api } from "@/lib/api";
+import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+
+type Kind = "quote" | "order" | "dispatch" | "invoice";
+type Status = "draft" | "confirmed" | "cancelled";
+type Payment = "cash" | "credit" | "financed";
+type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; total: number; total_bs: number; cost?: number; margin?: number };
+type Row = Totals & { id: string; kind: Kind; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
+type Customer = { id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null };
+type Product = { id: string; sku: string; name: string; price: number; tax_rate: number; on_hand: number; stock: Record<string, number> };
+type Named = { id: string; name: string };
+type Line = { product_id: string; sku?: string; description: string; quantity: number; unit_price: number; discount_pct: number; tax_rate: number; unit_cost?: number };
+type Detail = Omit<Row, "customer"> & {
+  customer: Customer; warehouse: Named; due_date: string | null; salesperson: string | null; rate_source: "bcv" | "custom"; exchange_rate: number;
+  provider: Named | null; igtf_applies: boolean; notes: string | null; financed_sale_id: string | null; lines: Line[];
+  related: { id: string; kind: Kind; number: string; status: Status; relation: "source" | "child" }[];
+};
+type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: Named[] };
+
+const kinds: Record<Kind, { plural: string; single: string; next: Kind[] }> = {
+  quote: { plural: "Cotizaciones", single: "Cotización", next: ["order", "dispatch", "invoice"] },
+  order: { plural: "Pedidos", single: "Pedido", next: ["dispatch", "invoice"] },
+  dispatch: { plural: "Notas de salida", single: "Nota de salida", next: ["invoice"] },
+  invoice: { plural: "Notas de entrega", single: "Nota de entrega", next: [] },
+};
+const statusLabel: Record<Status, string> = { draft: "Borrador", confirmed: "Confirmado", cancelled: "Anulado" };
+const statusTone: Record<Status, string> = { draft: "bg-amber-soft text-amber", confirmed: "bg-teal-soft text-teal", cancelled: "bg-slate-100 text-muted" };
+const paymentLabel: Record<Payment, string> = { cash: "Contado", credit: "Crédito", financed: "Financiada" };
+const bs = (value: unknown) => `Bs ${number(value, 2)}`;
+
+function preview(lines: Line[], igtf: boolean, rate: number): Totals {
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const gross = lines.reduce((sum, line) => sum + line.quantity * line.unit_price, 0);
+  const net = lines.map((line) => line.quantity * line.unit_price * (1 - line.discount_pct / 100));
+  const subtotal = round(net.reduce((sum, value) => sum + value, 0));
+  const tax = round(net.reduce((sum, value, index) => sum + value * lines[index].tax_rate / 100, 0));
+  const igtfAmount = igtf ? round((subtotal + tax) * 0.03) : 0;
+  const total = subtotal + tax + igtfAmount;
+  return { gross: round(gross), discount: round(gross) - subtotal, subtotal, tax, igtf: igtfAmount, total, total_bs: round(total * rate) };
+}
+
+export const billingPaths: Record<Kind | "clientes", string> = { quote: "/facturacion", order: "/facturacion/pedidos", dispatch: "/facturacion/salidas",
+  invoice: "/facturacion/entregas", clientes: "/facturacion/clientes" };
+
+export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
+  const router = useRouter();
+  const [rows, setRows] = useState<Row[]>();
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [open, setOpen] = useState<string | "new" | null>(null);
+  const [version, setVersion] = useState(0);
+  const [error, setError] = useState("");
+  const reload = () => setVersion((value) => value + 1);
+  useEffect(() => {
+    const doc = new URLSearchParams(window.location.search).get("doc");
+    if (doc) setOpen(doc);
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    Promise.all([api<Customer[]>("/facturacion/clientes", { signal }), api<Product[]>("/almacen/productos", { signal }),
+      api<Named[]>("/almacen/almacenes", { signal }), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => [])])
+      .then(([customers, products, warehouses, providers]) => setCatalog({ customers, products, warehouses, providers }))
+      .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [version]);
+  useEffect(() => {
+    if (tab === "clientes") return;
+    const controller = new AbortController();
+    setRows(undefined);
+    api<Row[]>(`/facturacion/documentos?kind=${tab}`, { signal: controller.signal }).then(setRows)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [tab, version]);
+
+  return <main className="workspace grid gap-5">
+    {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={() => { setError(""); reload(); }}>Reintentar</Button></div>}
+    {!catalog ? !error && <KortexSpinner label="Cargando facturación…" />
+      : tab === "clientes" ? <Customers customers={catalog.customers} onSaved={reload} />
+      : <>
+        {open === "new" ? <Editor kind={tab} catalog={catalog} onClose={() => setOpen(null)} onSaved={(id) => { setOpen(id); reload(); }} />
+          : open ? <Viewer id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
+          : <Button className="justify-self-start" onClick={() => setOpen("new")}><span aria-hidden="true">＋</span> Nueva {kinds[tab].single.toLowerCase()}</Button>}
+        <Card className="grid gap-3"><h2>{kinds[tab].plural}</h2>
+          {!rows ? <KortexSpinner label="Cargando documentos…" /> : rows.length ? <div className="overflow-x-auto"><table className="data-table">
+            <thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Pago</th><th>Estado</th><th className="text-right">Total USD</th><th className="text-right">Total Bs</th></tr></thead>
+            <tbody>{rows.map((row) => <tr key={row.id} className={cn(open === row.id && "bg-brand-soft")}>
+              <td><button type="button" className="font-semibold text-primary hover:underline" onClick={() => setOpen(row.id)}>{row.number}</button></td>
+              <td className="whitespace-nowrap">{localDate(row.doc_date)}</td><td>{row.customer}</td><td>{paymentLabel[row.payment_method]}</td>
+              <td><span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", statusTone[row.status])}>{statusLabel[row.status]}</span></td>
+              <td className="text-right">{money(row.total)}</td><td className="text-right whitespace-nowrap">{bs(row.total_bs)}</td>
+            </tr>)}</tbody></table></div> : <p className="empty">Todavía no hay {kinds[tab].plural.toLowerCase()}.</p>}
+        </Card>
+      </>}
+  </main>;
+}
+
+function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
+  id: string; catalog: Catalog; version: number; onOpen: (id: string, kind?: Kind) => void; onChanged: () => void; onClose: () => void;
+}) {
+  const { can_view_margins } = useSession();
+  const [doc, setDoc] = useState<Detail>();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setEditing(false);
+    api<Detail>(`/facturacion/documentos/${id}`, { signal: controller.signal }).then(setDoc)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [id, version]);
+  async function act(path: string, body?: object, open?: Kind) {
+    setBusy(true); setError("");
+    try {
+      const result = await api<{ id: string }>(`/facturacion/documentos/${id}/${path}`, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+      onChanged();
+      if (open) onOpen(result.id, open);
+    } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+  }
+  if (!doc) return error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Cargando documento…" />;
+  if (editing) return <Editor kind={doc.kind} catalog={catalog} initial={doc} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />;
+  const draft = doc.status === "draft";
+  const moves = doc.kind === "dispatch" || (doc.kind === "invoice" && !doc.related.some((item) => item.kind === "dispatch" && item.relation === "source"));
+  return <Card className="print-area grid gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">{kinds[doc.kind].single} · sin validez fiscal</p>
+        <h2>{doc.number} <span className={cn("ml-2 rounded-full px-2 py-0.5 align-middle text-xs font-semibold", statusTone[doc.status])}>{statusLabel[doc.status]}</span></h2>
+        <p className="text-sm text-muted">{localDate(doc.doc_date)}{doc.due_date ? ` · vence ${localDate(doc.due_date)}` : ""} · {doc.warehouse.name}
+          {doc.salesperson ? ` · Vendedor: ${doc.salesperson}` : ""}</p>
+      </div>
+      <div className="flex flex-wrap gap-2 print:hidden">
+        {draft && <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>Editar</Button>}
+        {draft && <Button disabled={busy} onClick={() => act("confirmar")}>Confirmar{moves ? " y descontar inventario" : ""}</Button>}
+        {doc.status !== "cancelled" && kinds[doc.kind].next.map((kind) => <Button key={kind} variant="outline" disabled={busy}
+          onClick={() => act("convertir", { kind, rate_source: "bcv" }, kind)}>Crear {kinds[kind].single.toLowerCase()}</Button>)}
+        <Button variant="ghost" onClick={() => window.print()}>Imprimir</Button>
+        {doc.status !== "cancelled" && <Button variant="ghost" disabled={busy}
+          onClick={() => { if (confirm(`¿Anular ${doc.number}?${moves && !draft ? " La mercancía vuelve al inventario." : ""}`)) act("anular"); }}>Anular</Button>}
+        <Button variant="outline" onClick={onClose}>Cerrar</Button>
+      </div>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-3">
+      <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Cliente</p><strong>{doc.customer.name}</strong>
+        {doc.customer.tax_id && <p>RIF {doc.customer.tax_id}</p>}{doc.customer.address && <p className="text-muted">{doc.customer.address}</p>}</div>
+      <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Pago</p><strong>{paymentLabel[doc.payment_method]}{doc.provider ? ` · ${doc.provider.name}` : ""}</strong>
+        <p>Tasa {doc.rate_source === "bcv" ? "BCV" : "personalizada"}: {number(doc.exchange_rate, 4)} Bs/USD</p>{doc.igtf_applies && <p>Pago en divisas (IGTF 3 %)</p>}</div>
+      <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Documentos relacionados</p>
+        {doc.related.length ? doc.related.map((item) => <button key={item.id} type="button" className="block text-left text-primary hover:underline print:no-underline"
+          onClick={() => onOpen(item.id, item.kind)}>{item.relation === "source" ? "Viene de" : "Generó"} {item.number} ({statusLabel[item.status].toLowerCase()})</button>)
+          : <p className="text-muted">Ninguno</p>}
+        {doc.financed_sale_id && <a className="mt-1 block text-primary hover:underline" href="/finanzas/ventas-financiadas">Ver venta financiada</a>}</div>
+    </div>
+    {error && <p role="alert" className="notice-error">{error}</p>}
+    <div className="overflow-x-auto"><table className="data-table">
+      <thead><tr><th>SKU</th><th>Descripción</th><th className="text-right">Cantidad</th><th className="text-right">Precio</th><th className="text-right">Desc.</th>
+        <th className="text-right">IVA</th><th className="text-right">Importe</th>{can_view_margins && <th className="text-right print:hidden">Costo</th>}</tr></thead>
+      <tbody>{doc.lines.map((line, index) => <tr key={index}>
+        <td className="font-mono text-xs">{line.sku}</td><td>{line.description}</td><td className="text-right">{number(line.quantity, line.quantity % 1 ? 2 : 0)}</td>
+        <td className="text-right">{money(line.unit_price)}</td><td className="text-right">{line.discount_pct ? `${number(line.discount_pct, 2)}%` : "—"}</td>
+        <td className="text-right">{number(line.tax_rate, 0)}%</td><td className="text-right">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
+        {can_view_margins && <td className="text-right text-muted print:hidden">{money(line.unit_cost)}</td>}
+      </tr>)}</tbody></table></div>
+    <TotalsBox totals={doc} rate={doc.exchange_rate} margins={can_view_margins} />
+    {doc.notes && <p className="text-sm"><strong>Notas:</strong> {doc.notes}</p>}
+  </Card>;
+}
+
+function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; margins?: boolean }) {
+  const rows: [string, number][] = [["Subtotal", totals.gross], ...(totals.discount ? [["Descuento", -totals.discount] as [string, number]] : []),
+    ["Base imponible", totals.subtotal], ["IVA", totals.tax], ...(totals.igtf ? [["IGTF 3 %", totals.igtf] as [string, number]] : [])];
+  return <div className="flex flex-wrap items-end justify-between gap-4">
+    {margins && totals.margin != null ? <p className="text-sm text-muted print:hidden">Costo {money(totals.cost)} · Margen {money(totals.margin)}
+      {totals.subtotal ? ` (${number(100 * totals.margin / totals.subtotal, 1)}%)` : ""}</p> : <span />}
+    <dl className="grid min-w-64 gap-1 text-sm">
+      {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-6"><dt className="text-muted">{label}</dt><dd className="tabular-nums">{money(value)}</dd></div>)}
+      <div className="flex justify-between gap-6 border-t border-line pt-1 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{money(totals.total)}</dd></div>
+      <div className="flex justify-between gap-6 font-semibold text-primary"><dt>Total en Bs</dt><dd className="tabular-nums">{bs(totals.total_bs)}</dd></div>
+      <div className="text-right text-xs text-muted">Tasa {number(rate, 4)} Bs/USD</div>
+    </dl>
+  </div>;
+}
+
+function Editor({ kind, catalog, initial, onClose, onSaved }: {
+  kind: Kind; catalog: Catalog; initial?: Detail; onClose: () => void; onSaved: (id: string) => void;
+}) {
+  const [customerId, setCustomerId] = useState(initial?.customer.id ?? catalog.customers[0]?.id ?? "");
+  const [warehouseId, setWarehouseId] = useState(initial?.warehouse.id ?? catalog.warehouses[0]?.id ?? "");
+  const [docDate, setDocDate] = useState(initial?.doc_date ?? businessDate());
+  const [rateSource, setRateSource] = useState<"bcv" | "custom">(initial?.rate_source ?? "bcv");
+  const [customRate, setCustomRate] = useState(initial?.rate_source === "custom" ? String(initial.exchange_rate) : "");
+  const [bcv, setBcv] = useState<number | null>(null);
+  const [payment, setPayment] = useState<Payment>(initial?.payment_method ?? "cash");
+  const [providerId, setProviderId] = useState(initial?.provider?.id ?? catalog.providers[0]?.id ?? "");
+  const [igtf, setIgtf] = useState(initial?.igtf_applies ?? false);
+  const [lines, setLines] = useState<Line[]>(initial?.lines ?? []);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ bcv: number | null }>(`/facturacion/tasa?day=${docDate}`, { signal: controller.signal }).then((result) => setBcv(result.bcv)).catch(() => setBcv(null));
+    return () => controller.abort();
+  }, [docDate]);
+  const rate = rateSource === "bcv" ? bcv ?? 0 : Number(customRate) || 0;
+  const totals = useMemo(() => preview(lines, igtf, rate), [lines, igtf, rate]);
+  const matches = query.trim().length < 2 ? [] : catalog.products.filter((product) =>
+    `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8);
+  const warehouseName = catalog.warehouses.find((item) => item.id === warehouseId)?.name ?? "";
+  const update = (index: number, patch: Partial<Line>) => setLines(lines.map((line, position) => position === index ? { ...line, ...patch } : line));
+  if (!catalog.customers.length || !catalog.warehouses.length || !catalog.products.length) return <Card className="grid gap-2">
+    <h2>Faltan datos para facturar</h2>
+    <p className="text-sm text-muted">Necesitas al menos un cliente (pestaña Clientes) y productos con almacén (módulo Productos y almacén).</p>
+    <Button variant="outline" className="justify-self-start" onClick={onClose}>Volver</Button></Card>;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!lines.length) { setError("Agrega al menos un producto."); return; }
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setError("");
+    try {
+      const body = JSON.stringify({ kind, customer_id: customerId, warehouse_id: warehouseId, doc_date: docDate,
+        due_date: form.get("due_date") || null, salesperson: form.get("salesperson") || null, rate_source: rateSource,
+        exchange_rate: rateSource === "custom" ? Number(customRate) : null, payment_method: payment,
+        provider_id: payment === "financed" ? providerId : null, igtf_applies: igtf, notes: form.get("notes") || null,
+        lines: lines.map(({ product_id, description, quantity, unit_price, discount_pct, tax_rate }) => ({ product_id, description, quantity, unit_price, discount_pct, tax_rate })) });
+      const result = await api<{ id: string }>(initial ? `/facturacion/documentos/${initial.id}` : "/facturacion/documentos", { method: initial ? "PUT" : "POST", body });
+      onSaved(result.id);
+    } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+  }
+  return <Card className="grid gap-4">
+    <h2>{initial ? `Editar ${initial.number}` : `Nueva ${kinds[kind].single.toLowerCase()}`}</h2>
+    <form className="grid gap-4" onSubmit={submit}>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
+          {catalog.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}</option>)}</select></label>
+        <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
+          {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
+        <label className="field-label">Vence (opcional)<input className="field" type="date" name="due_date" defaultValue={initial?.due_date ?? ""} /></label>
+        <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
+        <label className="field-label">Tasa de cambio<select className="field" value={rateSource} onChange={(event) => setRateSource(event.target.value as "bcv" | "custom")}>
+          <option value="bcv">BCV del día {bcv ? `(${number(bcv, 4)})` : "(sin publicar)"}</option><option value="custom">Personalizada</option></select></label>
+        {rateSource === "custom" && <label className="field-label">Bs por USD<input className="field" type="number" min="0.000001" step="any" required value={customRate} onChange={(event) => setCustomRate(event.target.value)} /></label>}
+        <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
+          {(Object.keys(paymentLabel) as Payment[]).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
+        {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+          {catalog.providers.length ? catalog.providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
+        <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" className="size-5" checked={igtf} onChange={(event) => setIgtf(event.target.checked)} /> Pago en divisas (IGTF 3 %)</label>
+      </div>
+      <fieldset className="grid gap-3 rounded-xl border border-line p-3">
+        <legend className="px-2 font-semibold">Productos</legend>
+        <div className="relative">
+          <label className="field-label">Buscar producto por SKU o nombre<input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ej.: NEV-01 o nevera" /></label>
+          {matches.length > 0 && <ul className="absolute z-10 mt-1 grid w-full gap-0.5 rounded-xl border border-line bg-white p-1 shadow-lg">
+            {matches.map((product) => <li key={product.id}><button type="button" className="flex w-full justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-canvas"
+              onClick={() => { setLines([...lines, { product_id: product.id, sku: product.sku, description: product.name, quantity: 1, unit_price: product.price, discount_pct: 0, tax_rate: product.tax_rate }]); setQuery(""); }}>
+              <span><span className="font-mono text-xs">{product.sku}</span> · {product.name}</span>
+              <span className="text-muted">{money(product.price)} · {number(product.stock[warehouseName] ?? 0)} en {warehouseName}</span></button></li>)}
+          </ul>}
+        </div>
+        {lines.length ? <div className="overflow-x-auto"><table className="data-table">
+          <thead><tr><th>Producto</th><th className="text-right">Cantidad</th><th className="text-right">Precio USD</th><th className="text-right">Desc. %</th><th className="text-right">IVA %</th><th className="text-right">Importe</th><th><span className="sr-only">Quitar</span></th></tr></thead>
+          <tbody>{lines.map((line, index) => {
+            const stock = catalog.products.find((item) => item.id === line.product_id)?.stock[warehouseName] ?? 0;
+            return <tr key={index}>
+              <td><input className="field min-w-48" aria-label="Descripción" value={line.description} maxLength={200} onChange={(event) => update(index, { description: event.target.value })} />
+                <small className={cn("text-muted", kind !== "quote" && stock < line.quantity && "font-semibold text-crimson")}>{line.sku} · {number(stock)} en {warehouseName}</small></td>
+              <td><input className="field w-24 text-right" aria-label="Cantidad" type="number" min="0.0001" step="any" required value={line.quantity} onChange={(event) => update(index, { quantity: Number(event.target.value) })} /></td>
+              <td><input className="field w-28 text-right" aria-label="Precio" type="number" min="0" step="0.01" required value={line.unit_price} onChange={(event) => update(index, { unit_price: Number(event.target.value) })} /></td>
+              <td><input className="field w-20 text-right" aria-label="Descuento" type="number" min="0" max="100" step="0.01" value={line.discount_pct} onChange={(event) => update(index, { discount_pct: Number(event.target.value) })} /></td>
+              <td><select className="field w-20" aria-label="IVA" value={line.tax_rate} onChange={(event) => update(index, { tax_rate: Number(event.target.value) })}>
+                {[16, 8, 0].map((value) => <option key={value} value={value}>{value}</option>)}</select></td>
+              <td className="text-right">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
+              <td><Button variant="ghost" aria-label={`Quitar ${line.description}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}>Quitar</Button></td>
+            </tr>;
+          })}</tbody></table></div> : <p className="empty">Busca un producto para agregarlo.</p>}
+      </fieldset>
+      <label className="field-label">Notas (opcional)<textarea className="field" name="notes" rows={2} maxLength={1000} defaultValue={initial?.notes ?? ""} /></label>
+      <TotalsBox totals={totals} rate={rate} />
+      {error && <p role="alert" className="notice-error">{error}</p>}
+      <div className="flex justify-end gap-2"><Button variant="outline" onClick={onClose}>Cancelar</Button>
+        <Button type="submit" disabled={busy || !rate}>{busy ? "Guardando…" : "Guardar borrador"}</Button></div>
+    </form>
+  </Card>;
+}
+
+function Customers({ customers, onSaved }: { customers: Customer[]; onSaved: () => void }) {
+  const [editing, setEditing] = useState<Customer | null>(null);
+  const [notice, setNotice] = useState<{ error: boolean; text: string }>();
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    try {
+      await api(editing ? `/facturacion/clientes/${editing.id}` : "/facturacion/clientes", { method: editing ? "PUT" : "POST", body: JSON.stringify(form) });
+      setNotice({ error: false, text: "Cliente guardado." }); setEditing(null); onSaved();
+    } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
+  }
+  return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
+    <Card className="grid content-start gap-3"><h2>Clientes</h2>
+      {customers.length ? <div className="overflow-x-auto"><table className="data-table"><thead><tr><th>Nombre</th><th>RIF / CI</th><th>Teléfono</th><th>Correo</th></tr></thead>
+        <tbody>{customers.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft")}>
+          <td><button type="button" className="font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setNotice(undefined); }}>{item.name}</button></td>
+          <td>{item.tax_id ?? "—"}</td><td>{item.phone ?? "—"}</td><td>{item.email ?? "—"}</td></tr>)}</tbody></table></div>
+        : <p className="empty">Registra tu primer cliente.</p>}
+    </Card>
+    <Card className="grid content-start gap-3"><h2>{editing ? `Editar ${editing.name}` : "Nuevo cliente"}</h2>
+      <form key={editing?.id ?? "new"} className="grid gap-3" onSubmit={submit}>
+        <label className="field-label">Nombre o razón social<input className="field" name="name" required maxLength={200} defaultValue={editing?.name} /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="field-label">RIF o cédula<input className="field" name="tax_id" maxLength={30} defaultValue={editing?.tax_id ?? ""} placeholder="J-12345678-9" /></label>
+          <label className="field-label">Teléfono<input className="field" name="phone" maxLength={40} defaultValue={editing?.phone ?? ""} /></label>
+        </div>
+        <label className="field-label">Correo<input className="field" type="email" name="email" maxLength={200} defaultValue={editing?.email ?? ""} /></label>
+        <label className="field-label">Dirección<input className="field" name="address" maxLength={300} defaultValue={editing?.address ?? ""} /></label>
+        {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+        <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}
+          <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar cliente"}</Button></div>
+      </form>
+    </Card>
+  </div>;
+}

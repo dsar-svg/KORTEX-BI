@@ -88,6 +88,7 @@ export const routes: Record<Module, string> = {
 
 export const cashPlannerPath = `${routes.finanzas}/planificador`;
 export const financedSalesPath = `${routes.finanzas}/ventas-financiadas`;
+export const receivablesPath = "/cobranzas";
 
 export function landing(session: Session) {
   if (session.must_change_password) return "/cambiar-clave";

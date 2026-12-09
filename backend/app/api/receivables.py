@@ -1,18 +1,21 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.operations import module_access, owned
 from app.core.access import business_today
-from app.models import Customer, Payment, PaymentAllocation, SalesDocument
+from app.models import Customer, Payment, PaymentAllocation, PaymentAttachment, SalesDocument
 from app.services.documents import DocumentError, label
-from app.services.receivables import BUCKETS, aging, cancel_payment, invoices, receipt, ve, register_payment, statement
+from app.services.receipt_reader import FILE_TYPES, MAX_BYTES, ReaderError, read_receipt
+from app.services.receivables import (BUCKETS, aging, apply_credit, cancel_payment, edit_deadline, edit_payment, editable, invoices, receipt,
+                                      register_payment, statement, ve)
 
+BANK_METHODS = {"Pago móvil", "Transferencia Bs", "Punto de venta", "Zelle"}
 router = APIRouter(prefix="/cxc", tags=["cuentas por cobrar"])
 access = module_access("facturacion")
 
@@ -30,6 +33,7 @@ class PaymentIn(BaseModel):
     exchange_rate: Decimal = Field(gt=0, max_digits=20, decimal_places=6)
     method: str = Field(min_length=1, max_length=40)
     reference: str | None = Field(default=None, max_length=80)
+    bank: str | None = Field(default=None, max_length=80)
     notes: str | None = Field(default=None, max_length=500)
     allocations: list[AllocationIn] | None = None  # vacío: paga primero lo que vence antes
 
@@ -54,16 +58,18 @@ async def payments(ctx=Depends(access)):
     user, tenant, db = ctx
     items = list(await db.execute(select(Payment, Customer.name).join(Customer, Customer.id == Payment.customer_id)
                                   .where(Payment.tenant_id == tenant.id).order_by(Payment.number.desc()).limit(300)))
-    applied = {}
+    applied, used = {}, {}
     if items:
         for allocation, document in await db.execute(select(PaymentAllocation, SalesDocument).join(
                 SalesDocument, SalesDocument.id == PaymentAllocation.document_id)
                 .where(PaymentAllocation.payment_id.in_([payment.id for payment, _ in items]))):
             applied.setdefault(allocation.payment_id, []).append(f"{label(document)} (${ve(allocation.amount_usd)})")
+            used[allocation.payment_id] = used.get(allocation.payment_id, Decimal(0)) + allocation.amount_usd
     return [{"id": payment.id, "number": receipt(payment), "customer": customer, "paid_date": payment.paid_date,
              "currency": payment.currency, "amount": payment.amount, "exchange_rate": payment.exchange_rate,
-             "amount_usd": payment.amount_usd, "method": payment.method, "reference": payment.reference,
-             "is_cancelled": payment.is_cancelled, "applied": "Anulado" if payment.is_cancelled else ", ".join(applied.get(payment.id, [])) or "A favor del cliente"}
+             "amount_usd": payment.amount_usd, "method": payment.method, "reference": payment.reference, "bank": payment.bank,
+             "is_cancelled": payment.is_cancelled, "editable": editable(payment, datetime.now(UTC)), "customer_id": payment.customer_id,
+             "unapplied": Decimal(0) if payment.is_cancelled else payment.amount_usd - used.get(payment.id, Decimal(0)), "applied": "Anulado" if payment.is_cancelled else ", ".join(applied.get(payment.id, [])) or "A favor del cliente"}
             for payment, customer in items]
 
 
@@ -74,8 +80,7 @@ async def create_payment(body: PaymentIn, ctx=Depends(access)):
     try:
         payment = await register_payment(
             db, tenant.id, body.customer_id, body.paid_date, business_today(), body.currency, body.amount, body.exchange_rate,
-            body.method, body.reference, body.notes,
-            None if body.allocations is None else [(item.document_id, item.amount_usd) for item in body.allocations])
+            body.method, body.reference, body.notes, body.bank, allocations_of(body))
     except DocumentError as error:
         raise HTTPException(422, str(error)) from None
     await db.commit()
@@ -92,3 +97,98 @@ async def cancel(payment_id: UUID, ctx=Depends(access)):
         raise HTTPException(422, str(error)) from None
     await db.commit()
     return {"id": payment.id}
+
+
+def allocations_of(body: PaymentIn):
+    if body.method in BANK_METHODS and not (body.bank or "").strip():
+        raise HTTPException(422, "Indica el banco donde entró el pago.")
+    return None if body.allocations is None else [(item.document_id, item.amount_usd) for item in body.allocations]
+
+
+async def file_body(request: Request) -> tuple[bytes, str]:
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type not in FILE_TYPES:
+        raise HTTPException(415, "Sube una imagen (JPG, PNG o WEBP) o un PDF.")
+    content = await request.body()
+    if not content or len(content) > MAX_BYTES:
+        raise HTTPException(413, "El comprobante debe pesar menos de 5 MB.")
+    return content, content_type
+
+
+@router.post("/comprobantes/leer")
+async def read_voucher(request: Request, ctx=Depends(access)):
+    content, content_type = await file_body(request)
+    try:
+        return await read_receipt(content, content_type)
+    except ReaderError as error:
+        raise HTTPException(503, str(error)) from None
+
+
+@router.get("/cobros/{payment_id}")
+async def payment_detail(payment_id: UUID, ctx=Depends(access)):
+    user, tenant, db = ctx
+    payment = await owned(db, Payment, payment_id, tenant, "Cobro")
+    customer = await db.get(Customer, payment.customer_id)
+    rows = await db.execute(select(PaymentAllocation, SalesDocument).join(SalesDocument, SalesDocument.id == PaymentAllocation.document_id)
+                            .where(PaymentAllocation.payment_id == payment.id))
+    attachment = await db.execute(select(PaymentAttachment.filename).where(PaymentAttachment.payment_id == payment.id))
+    applied = [{"document_id": document.id, "number": label(document), "amount_usd": allocation.amount_usd} for allocation, document in rows]
+    return {"id": payment.id, "number": receipt(payment), "customer_id": payment.customer_id, "customer": customer.name,
+            "paid_date": payment.paid_date, "currency": payment.currency, "amount": payment.amount, "exchange_rate": payment.exchange_rate,
+            "amount_usd": payment.amount_usd, "method": payment.method, "reference": payment.reference, "notes": payment.notes, "bank": payment.bank,
+            "is_cancelled": payment.is_cancelled, "created_at": payment.created_at, "updated_at": payment.updated_at,
+            "editable": editable(payment, datetime.now(UTC)), "edit_deadline": edit_deadline(payment), "allocations": applied,
+            "unapplied": payment.amount_usd - sum((item["amount_usd"] for item in applied), Decimal(0)) if not payment.is_cancelled else Decimal(0),
+            "attachment": attachment.scalar()}
+
+
+@router.put("/cobros/{payment_id}")
+async def update_payment(payment_id: UUID, body: PaymentIn, ctx=Depends(access)):
+    user, tenant, db = ctx
+    payment = await owned(db, Payment, payment_id, tenant, "Cobro")
+    await owned(db, Customer, body.customer_id, tenant, "Cliente")
+    try:
+        await edit_payment(db, payment, datetime.now(UTC), business_today(), body.customer_id, body.paid_date, body.currency, body.amount,
+                           body.exchange_rate, body.method, body.reference, body.notes, body.bank, allocations_of(body))
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return {"id": payment.id, "number": receipt(payment), "amount_usd": payment.amount_usd}
+
+
+@router.put("/cobros/{payment_id}/comprobante", status_code=204)
+async def attach(payment_id: UUID, request: Request, filename: str = Query(default="comprobante", max_length=200), ctx=Depends(access)):
+    user, tenant, db = ctx
+    payment = await owned(db, Payment, payment_id, tenant, "Cobro")
+    if payment.is_cancelled:
+        raise HTTPException(422, "El cobro está anulado.")
+    content, content_type = await file_body(request)
+    attachment = await db.get(PaymentAttachment, payment.id) or PaymentAttachment(payment_id=payment.id)
+    attachment.filename, attachment.content_type, attachment.content = filename, content_type, content
+    attachment.uploaded_at = datetime.now(UTC)
+    db.add(attachment)
+    await db.commit()
+
+
+@router.get("/cobros/{payment_id}/comprobante")
+async def voucher(payment_id: UUID, ctx=Depends(access)):
+    user, tenant, db = ctx
+    await owned(db, Payment, payment_id, tenant, "Cobro")
+    attachment = await db.get(PaymentAttachment, payment_id)
+    if attachment is None:
+        raise HTTPException(404, "Este cobro no tiene comprobante.")
+    # inline para verlo en el navegador; nosniff para que no se interprete como otra cosa
+    return Response(attachment.content, media_type=attachment.content_type, headers={
+        "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+@router.post("/cobros/{payment_id}/aplicar")
+async def apply(payment_id: UUID, body: AllocationIn, ctx=Depends(access)):
+    user, tenant, db = ctx
+    payment = await owned(db, Payment, payment_id, tenant, "Cobro")
+    try:
+        await apply_credit(db, payment, body.document_id, body.amount_usd, business_today())
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from None
+    await db.commit()
+    return {"id": payment.id, "number": receipt(payment)}

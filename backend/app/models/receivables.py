@@ -24,9 +24,11 @@ class Payment(Identity, TenantScoped, Base):
     amount_usd: Mapped[Decimal] = mapped_column(MONEY)
     method: Mapped[str] = mapped_column(sa.String(40))
     reference: Mapped[str | None] = mapped_column(sa.String(80))
+    bank: Mapped[str | None] = mapped_column(sa.String(80))  # banco o cuenta donde entró el dinero
     notes: Mapped[str | None] = mapped_column(sa.String(500))
     is_cancelled: Mapped[bool] = mapped_column(server_default=sa.false())
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class PaymentAllocation(Base):
@@ -35,3 +37,14 @@ class PaymentAllocation(Base):
     payment_id: Mapped[UUID] = mapped_column(sa.ForeignKey("payments.id", ondelete="CASCADE"), primary_key=True)
     document_id: Mapped[UUID] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="RESTRICT"), primary_key=True, index=True)
     amount_usd: Mapped[Decimal] = mapped_column(MONEY)
+
+
+class PaymentAttachment(Base):
+    """Comprobante del cobro (imagen o PDF). Se guarda en la base: son pocos y pequeños."""
+    __tablename__ = "payment_attachments"
+
+    payment_id: Mapped[UUID] = mapped_column(sa.ForeignKey("payments.id", ondelete="CASCADE"), primary_key=True)
+    filename: Mapped[str] = mapped_column(sa.String(200))
+    content_type: Mapped[str] = mapped_column(sa.String(80))
+    content: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    uploaded_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())

@@ -1,6 +1,6 @@
 """Cuentas por cobrar: saldo de cada nota de entrega, cobros en USD o Bs, antigüedad y estado de cuenta."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -14,6 +14,7 @@ from app.services.documents import DocumentError, label, totals
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
 CASH_METHOD = "Contado"
+EDIT_WINDOW = timedelta(hours=72)  # después solo se puede anular, para que el registro no cambie a escondidas
 BUCKETS = ("Por vencer", "1–30 días", "31–60 días", "61–90 días", "+90 días")
 
 
@@ -75,13 +76,9 @@ def aging(rows: list[dict]) -> dict:
     return {"customers": listing, "totals": {name: sum((item[name] for item in listing), ZERO) for name in (*BUCKETS, "balance")}}
 
 
-async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID, paid_date: date, today: date, currency: str,
-                           amount: Decimal, rate: Decimal, method: str, reference: str | None = None, notes: str | None = None,
-                           allocations: list[tuple[UUID, Decimal]] | None = None) -> Payment:
-    """Registra el cobro y lo aplica. Sin `allocations`, paga primero lo que vence antes. Lo que sobra queda a favor del cliente."""
-    if amount <= 0 or rate <= 0:
-        raise DocumentError("El monto y la tasa deben ser mayores que cero.")
-    amount_usd = cents(amount if currency == "USD" else amount / rate)
+async def plan_allocations(db: AsyncSession, tenant_id: UUID, customer_id: UUID, today: date, amount_usd: Decimal,
+                           allocations: list[tuple[UUID, Decimal]] | None) -> list[tuple[UUID, Decimal]]:
+    """Valida los abonos. Sin `allocations`, paga primero lo que vence antes. Lo que sobra queda a favor del cliente."""
     pending = {row["id"]: row for row in await invoices(db, tenant_id, today, customer_id)}
     if allocations is None:
         allocations, left = [], amount_usd
@@ -98,15 +95,70 @@ async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID,
             raise DocumentError(f"El abono a {pending[document_id]['number']} supera su saldo.")
     if sum((applied for _, applied in allocations), ZERO) > amount_usd + CENT / 2:
         raise DocumentError("Lo aplicado supera el monto cobrado.")
+    return allocations
+
+
+def usd_of(currency: str, amount: Decimal, rate: Decimal) -> Decimal:
+    if amount <= 0 or rate <= 0:
+        raise DocumentError("El monto y la tasa deben ser mayores que cero.")
+    return cents(amount if currency == "USD" else amount / rate)
+
+
+async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID, paid_date: date, today: date, currency: str,
+                           amount: Decimal, rate: Decimal, method: str, reference: str | None = None, notes: str | None = None,
+                           bank: str | None = None, allocations: list[tuple[UUID, Decimal]] | None = None) -> Payment:
+    amount_usd = usd_of(currency, amount, rate)
+    allocations = await plan_allocations(db, tenant_id, customer_id, today, amount_usd, allocations)
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"pay:{tenant_id}"})
     number = (await db.scalar(select(func.max(Payment.number)).where(Payment.tenant_id == tenant_id)) or 0) + 1
     payment = Payment(tenant_id=tenant_id, number=number, customer_id=customer_id, paid_date=paid_date, currency=currency,
-                      amount=amount, exchange_rate=rate, amount_usd=amount_usd, method=method, reference=reference, notes=notes)
+                      amount=amount, exchange_rate=rate, amount_usd=amount_usd, method=method, reference=reference, notes=notes, bank=bank)
     db.add(payment)
     await db.flush()
     db.add_all(PaymentAllocation(payment_id=payment.id, document_id=document_id, amount_usd=applied)
                for document_id, applied in allocations)
     return payment
+
+
+def edit_deadline(payment: Payment) -> datetime:
+    return payment.created_at + EDIT_WINDOW
+
+
+def editable(payment: Payment, now: datetime) -> bool:
+    return not payment.is_cancelled and payment.method != CASH_METHOD and now <= edit_deadline(payment)
+
+
+async def edit_payment(db: AsyncSession, payment: Payment, now: datetime, today: date, customer_id: UUID, paid_date: date,
+                       currency: str, amount: Decimal, rate: Decimal, method: str, reference: str | None, notes: str | None,
+                       bank: str | None, allocations: list[tuple[UUID, Decimal]] | None):
+    """Corrige un cobro reciente: se quitan sus abonos y se vuelven a aplicar con los datos nuevos."""
+    if not editable(payment, now):
+        raise DocumentError(f"{receipt(payment)} ya no se puede editar. Anúlalo y registra un cobro nuevo.")
+    amount_usd = usd_of(currency, amount, rate)
+    await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id == payment.id))
+    await db.flush()
+    allocations = await plan_allocations(db, payment.tenant_id, customer_id, today, amount_usd, allocations)
+    payment.customer_id, payment.paid_date, payment.currency, payment.amount = customer_id, paid_date, currency, amount
+    payment.exchange_rate, payment.amount_usd, payment.method = rate, amount_usd, method
+    payment.reference, payment.notes, payment.bank, payment.updated_at = reference, notes, bank, now
+    db.add_all(PaymentAllocation(payment_id=payment.id, document_id=document_id, amount_usd=applied)
+               for document_id, applied in allocations)
+
+
+async def apply_credit(db: AsyncSession, payment: Payment, document_id: UUID, amount_usd: Decimal, today: date):
+    """Aplica a una nota el saldo que un cobro dejó a favor del cliente. No cambia el cobro: por eso no tiene plazo."""
+    if payment.is_cancelled:
+        raise DocumentError(f"{receipt(payment)} está anulado.")
+    used = await db.scalar(select(func.coalesce(func.sum(PaymentAllocation.amount_usd), 0)).where(PaymentAllocation.payment_id == payment.id))
+    if amount_usd <= 0 or amount_usd > payment.amount_usd - used + CENT / 2:
+        raise DocumentError(f"{receipt(payment)} solo tiene {ve(payment.amount_usd - used)} USD sin aplicar.")
+    (document_id, amount_usd), = await plan_allocations(db, payment.tenant_id, payment.customer_id, today, amount_usd,
+                                                        [(document_id, amount_usd)])
+    current = await db.get(PaymentAllocation, (payment.id, document_id))
+    if current:
+        current.amount_usd += amount_usd
+    else:
+        db.add(PaymentAllocation(payment_id=payment.id, document_id=document_id, amount_usd=amount_usd))
 
 
 async def cancel_payment(db: AsyncSession, payment: Payment):
@@ -135,7 +187,7 @@ async def statement(db: AsyncSession, tenant_id: UUID, customer_id: UUID, today:
     events = [{"date": row["doc_date"], "document": row["number"], "kind": "invoice", "detail": f"Vence {row['due_date']:%d/%m/%Y}",
                "debit": row["total"], "credit": ZERO} for row in rows]
     events += [{"date": item.paid_date, "document": receipt(item), "kind": "payment",
-                "detail": f"{item.method}{f' · {item.reference}' if item.reference else ''}"
+                "detail": f"{item.method}{f' · {item.bank}' if item.bank else ''}{f' · {item.reference}' if item.reference else ''}"
                           f"{'' if item.currency == 'USD' else f' · Bs {ve(item.amount)} a {ve(item.exchange_rate, 4)}'}",
                 "debit": ZERO, "credit": item.amount_usd} for item in payments]
     events.sort(key=lambda event: (event["date"], event["kind"] == "payment", event["document"]))

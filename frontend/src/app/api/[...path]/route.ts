@@ -75,7 +75,7 @@ async function proxy(request: NextRequest, context: Context) {
       });
       return response;
     }
-    const responseHeaders = new Headers({ "Content-Type": upstream.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store" });
+    const responseHeaders = new Headers({ "Content-Type": upstream.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     const disposition = upstream.headers.get("Content-Disposition");
     if (disposition) responseHeaders.set("Content-Disposition", disposition);
     return new NextResponse(upstream.body, {
