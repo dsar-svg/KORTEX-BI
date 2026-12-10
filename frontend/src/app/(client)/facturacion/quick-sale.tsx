@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
+import { GettingStarted } from "../migracion/getting-started";
 import { api } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../cobranzas/receivables";
@@ -17,6 +18,7 @@ type Provider = { id: string; name: string; down_payment_pct: number; installmen
 
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
+const STORE_KEY = "kortex-caja-almacen";  // y el almacén de esta caja
 
 // Caja al detal: buscar o escanear, cobrar y listo. Crea la nota de entrega confirmada, descuenta inventario y registra el cobro.
 export function QuickSale() {
@@ -61,7 +63,8 @@ export function QuickSale() {
         setProducts(productList.filter((item) => item.is_active !== false)); setCustomers(customerList); // La caja vende del inventario al detal; si aún no hay almacén al detal, deja elegir cualquiera.
         const retail = warehouseList.filter((item) => item.channel === "retail");
         setWarehouses(retail.length ? retail : warehouseList);
-        setWarehouseId((retail[0] ?? warehouseList[0])?.id ?? ""); setRate(today.bcv);
+        const saved = localStorage.getItem(STORE_KEY);
+        setWarehouseId((warehouseList.find((item) => item.id === saved) ?? retail[0] ?? warehouseList[0])?.id ?? ""); setRate(today.bcv);
       })
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
@@ -143,14 +146,15 @@ export function QuickSale() {
 
   if (!products) return <main className="workspace">{error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Abriendo caja…" />}</main>;
   return <main className="workspace grid gap-5 xl:grid-cols-[3fr_2fr]">
+    <GettingStarted key={done?.id} className="xl:col-span-2" />
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2>Venta rápida</h2>
-        <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
+        <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => { setWarehouseId(event.target.value); localStorage.setItem(STORE_KEY, event.target.value); }}>
           {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       </div>
       <div className="relative">
-        <label className="field-label">Producto o código<input ref={search} autoFocus className="field" value={query} placeholder="Escanea o escribe SKU o nombre y pulsa Enter"
+        <label className="field-label">Producto o código<input ref={search} autoFocus className="field" value={query} placeholder="Escanea o escribe SKU o nombre"
           role="combobox" aria-expanded={matches.length > 0 && !notice} aria-controls="quick-sale-options" aria-autocomplete="list"
           aria-activedescendant={matches[active] ? `quick-option-${matches[active].id}` : undefined}
           aria-describedby="quick-sale-notice"
@@ -162,19 +166,20 @@ export function QuickSale() {
             <span><b>{product.sku}</b> · {product.name}</span>
             <span className={cn("whitespace-nowrap", available(product) <= 0 ? "font-semibold text-crimson" : "text-muted")}>
               {money(priceFor(product, customer))} · {available(product) > 0 ? `${number(available(product))} disp.` : "agotado"}</span></li>)}</ul>}
-        <p id="quick-sale-notice" role={notice ? "alert" : undefined} className={cn("mt-1 text-xs", notice ? "font-semibold text-crimson" : "text-muted")}>
+        <p id="quick-sale-notice" role={notice ? "alert" : undefined} className={cn("mt-1 text-xs", notice ? "font-semibold text-crimson" : "text-muted max-sm:hidden")}>
           {notice || "↑ ↓ para elegir · Enter para agregar · Esc para limpiar · Ctrl+Enter para cobrar"}</p>
       </div>
-      {items.length ? <div className="overflow-x-auto"><table className="data-table">
-        <thead><tr><th>Producto</th><th className="text-right">Cant.</th><th className="text-right">Precio</th><th className="text-right">Con IVA</th><th><span className="sr-only">Quitar</span></th></tr></thead>
-        <tbody>{items.map((item, index) => <tr key={item.product.id}>
-          <td><b>{item.product.sku}</b> · {item.product.name}
+      {items.length ? <div className="overflow-x-auto"><table className="data-table max-sm:block">
+        <thead className="max-sm:hidden"><tr><th>Producto</th><th className="text-right">Cant.</th><th className="text-right">Precio</th><th className="text-right">Con IVA</th><th><span className="sr-only">Quitar</span></th></tr></thead>
+        <tbody className="max-sm:block">{items.map((item, index) => <tr key={item.product.id}
+          className="max-sm:mb-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto] max-sm:items-end max-sm:gap-2 max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:p-2 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0">
+          <td className="max-sm:col-span-3"><b>{item.product.sku}</b> · {item.product.name}
             {item.quantity > available(item.product) && <small className="block font-semibold text-crimson">Solo hay {number(available(item.product))} en {warehouseName}</small>}</td>
-          <td className="text-right"><input className="field w-20 text-right" type="number" min="0.01" max={available(item.product)} step="any" aria-label={`Cantidad de ${item.product.name}`} value={item.quantity}
+          <td data-label="Cantidad" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-20 text-right max-sm:w-full" type="number" min="0.01" max={available(item.product)} step="any" aria-label={`Cantidad de ${item.product.name}`} value={item.quantity}
             onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, quantity: Number(event.target.value) } : row))} /></td>
-          <td className="text-right"><input className="field w-24 text-right" type="number" min="0" step="0.01" aria-label={`Precio de ${item.product.name}`} value={item.manual ? item.unit_price : item.unit_price.toFixed(2)}
+          <td data-label="Precio" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-24 text-right max-sm:w-full" type="number" min="0" step="0.01" aria-label={`Precio de ${item.product.name}`} value={item.manual ? item.unit_price : item.unit_price.toFixed(2)}
             onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, unit_price: Number(event.target.value), manual: true } : row))} /></td>
-          <td className="text-right whitespace-nowrap">{money(item.quantity * item.unit_price * (1 + item.product.tax_rate / 100))}</td>
+          <td className="text-right whitespace-nowrap max-sm:order-last max-sm:col-span-2 max-sm:text-left max-sm:font-semibold">{money(item.quantity * item.unit_price * (1 + item.product.tax_rate / 100))}</td>
           <td><Button variant="ghost" aria-label={`Quitar ${item.product.name}`} onClick={() => setItems(items.filter((_, at) => at !== index))}>✕</Button></td>
         </tr>)}</tbody></table></div> : <p className="empty">Escanea o busca un producto para empezar.</p>}
     </Card>

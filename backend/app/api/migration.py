@@ -4,12 +4,12 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module
 from app.core.db import get_db
-from app.models import (Customer, DocumentKind, DocumentStatus, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
+from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
                         User, Warehouse)
 from app.services import migration
 from app.services.documents import DocumentError, move_stock, next_number
@@ -67,6 +67,8 @@ async def import_products(db, tenant, user, content):
             product.wholesale_price = row.wholesale_price
         if row.tax_rate is not None:
             product.tax_rate = row.tax_rate
+        if row.min_stock is not None:
+            product.min_stock = row.min_stock
         if user.can_view_margins:
             product.unit_cost = row.cost
         await db.flush()
@@ -170,7 +172,12 @@ async def summary(context=Depends(access)):
     """Lo que ya hay cargado, para que la pantalla diga qué falta migrar."""
     _, tenant, db = context
     count = lambda model, *where: db.scalar(select(func.count()).select_from(model).where(model.tenant_id == tenant.id, *where))  # noqa: E731
-    return {"products": await count(Product, Product.sku != OPENING_SKU), "customers": await count(Customer),
-            "warehouses": await count(Warehouse),
+    real_sales = (SalesDocument.kind == DocumentKind.INVOICE, SalesDocument.status == DocumentStatus.CONFIRMED,
+                  or_(SalesDocument.notes.is_(None), SalesDocument.notes.not_like("Saldo inicial · %")))
+    return {"products": await count(Product, Product.sku != OPENING_SKU),
+            "customers": await count(Customer, Customer.name != "Consumidor final"),
+            "warehouses": await count(Warehouse), "retail_warehouses": await count(Warehouse, Warehouse.channel == "retail"),
+            "providers": await count(FinancingProvider), "sales": await count(SalesDocument, *real_sales),
+            "rate_today": (await RateBook.load(db)).get("bcv", business_today()) is not None,
             "opening_balances": await count(SalesDocument, SalesDocument.notes.like("Saldo inicial · %"),
                                             SalesDocument.status == DocumentStatus.CONFIRMED)}

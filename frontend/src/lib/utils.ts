@@ -7,10 +7,12 @@ export function cn(...inputs: ClassValue[]) {
 
 export function money(value: unknown, currency = "USD", compact = false) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-  return new Intl.NumberFormat("es-VE", {
+  const amount = Number(value);
+  // es-VE escribe «$-50,00»; el signo va delante: «-$50,00».
+  return (amount < 0 ? "-" : "") + new Intl.NumberFormat("es-VE", {
     style: "currency", currency, currencyDisplay: currency === "USD" ? "narrowSymbol" : "code", notation: compact ? "compact" : "standard",
     maximumFractionDigits: compact ? 1 : 2, minimumFractionDigits: compact ? 0 : 2,
-  }).format(Number(value));
+  }).format(Math.abs(amount));
 }
 
 export function number(value: unknown, digits = 0) {

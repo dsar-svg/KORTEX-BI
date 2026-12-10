@@ -30,6 +30,14 @@ def receipt(payment: Payment) -> str:
     return f"REC-{payment.number:05d}"
 
 
+MONTHS = ("ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic.")
+
+
+def short_date(day: date) -> str:
+    """Igual que las fechas de la pantalla («15 oct. 2026»), para no mezclar formatos en el estado de cuenta."""
+    return f"{day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
 def bucket(days: int) -> str:
     return BUCKETS[0] if days <= 0 else BUCKETS[1] if days <= 30 else BUCKETS[2] if days <= 60 else BUCKETS[3] if days <= 90 else BUCKETS[4]
 
@@ -184,7 +192,7 @@ async def statement(db: AsyncSession, tenant_id: UUID, customer_id: UUID, today:
     rows = await invoices(db, tenant_id, today, customer_id, open_only=False)
     payments = list(await db.scalars(select(Payment).where(Payment.tenant_id == tenant_id, Payment.customer_id == customer_id,
                                                           Payment.is_cancelled.is_(False))))
-    events = [{"date": row["doc_date"], "document": row["number"], "kind": "invoice", "detail": f"Vence {row['due_date']:%d/%m/%Y}",
+    events = [{"date": row["doc_date"], "document": row["number"], "kind": "invoice", "detail": f"Vence {short_date(row['due_date'])}",
                "debit": row["total"], "credit": ZERO} for row in rows]
     events += [{"date": item.paid_date, "document": receipt(item), "kind": "payment",
                 "detail": f"{item.method}{f' · {item.bank}' if item.bank else ''}{f' · {item.reference}' if item.reference else ''}"

@@ -35,7 +35,8 @@ const operationEntries: Entry[] = [
     { href: receivablesPath, label: "Resumen" }, { href: `${receivablesPath}/notas`, label: "Notas por cobrar" },
     { href: `${receivablesPath}/cobros`, label: "Cobros" }, { href: `${receivablesPath}/estado`, label: "Estado de cuenta" }] },
   { href: financedSalesPath, label: "Ventas financiadas", icon: "calendar", module: "finanzas", sections: [
-    { href: financedSalesPath, label: "Ventas" }, { href: `${financedSalesPath}/productos`, label: "Por producto" },
+    { href: financedSalesPath, label: "Ventas" }, { href: `${financedSalesPath}/cuotas`, label: "Cuotas por cobrar" },
+    { href: `${financedSalesPath}/productos`, label: "Por producto" },
     { href: `${financedSalesPath}/financiadoras`, label: "Financiadoras" }, { href: `${financedSalesPath}/tasas`, label: "Tasas de cambio" },
     { href: `${financedSalesPath}/simulador`, label: "Simulador de caja" }] },
   { href: routes.almacen, label: labels.almacen, icon: "box", module: "almacen", sections: [

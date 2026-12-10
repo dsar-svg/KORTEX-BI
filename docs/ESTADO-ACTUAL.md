@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0019`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0020`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -23,6 +23,9 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 Los datos de prueba que se cargaron a mano en la PC anterior no viajan con el repo: notas NE-00001 a NE-00012, recibos y traslados. En la PC nueva hay que crear datos nuevos desde la aplicación.
 
 Verificación rápida:
+
+- Prueba de punta a punta de Operación (80 comprobaciones), con la API y el frontend corriendo:
+  - `python scripts/smoke_operations.py` desde `backend`. Crea sus propios productos y clientes, así se puede repetir.
 
 - Backend:
   - `python -m app.services.financing`
@@ -75,6 +78,10 @@ Verificación rápida:
   - La venta rápida no revisa el límite, porque se cobra en el acto.
 - Al facturar, debajo del cliente se ve lo que debe y su crédito disponible.
 
+**Primeros pasos**
+- Lista guiada para una empresa nueva, arriba de Venta rápida, Cotizaciones y Migración inicial: almacenes, productos, tasa BCV y primera venta (clientes, saldos y financiadora son opcionales).
+- Desaparece sola cuando lo necesario está hecho, y se puede ocultar.
+
 **Migración inicial** (`/migracion`)
 - Pensada para traer los datos de Treinta u otro sistema. Tres pasos: productos con existencia, clientes y saldos por cobrar.
 - Lee las columnas por nombre, con sinónimos, en cualquier orden; el encabezado puede estar en las primeras 10 filas.
@@ -96,6 +103,7 @@ Verificación rápida:
 - Al marcar una cuota cobrada se registran fecha, forma de pago, banco y referencia. Si los Bs se dejan vacíos, se calculan como USD × tasa BCV del día.
 - Cada venta muestra su estado: al día, atrasada (con cuotas vencidas) o saldada.
 - Cada venta muestra también el saldo por cobrar en USD y la pérdida frente al dólar Binance.
+- «Cuotas por cobrar»: todas las cuotas pendientes por vencimiento, filtro por financiadora y cobro de varias cuotas con un solo depósito.
 - El cálculo de margen está en `margin()`, en `backend/app/services/financing.py`, y tiene una autoprueba.
   - Con cuotas en USD no hay pérdida contra el BCV.
   - La pérdida real es al cambiar los Bs al dólar Binance.
@@ -104,6 +112,9 @@ Verificación rápida:
 **Productos y almacén** (`/almacen`)
 - Productos, existencias por almacén y movimientos.
 - Ingreso (compra, recalcula el costo promedio), egreso (consumo, merma, daño) y ajuste por conteo (+ o −).
+- Existencia mínima por producto: aviso de productos por reponer y filtros (por reponer, sin existencia, inactivos).
+- Conteo físico: «Cargar por Excel» descarga el inventario actual; se corrige lo contado y al subirlo se ajusta solo la diferencia.
+  Usa el mismo lector que la migración inicial.
 - Traslados entre almacenes. Ninguna salida deja existencia negativa.
 - Importación por Excel.
 
@@ -117,8 +128,9 @@ Verificación rápida:
 | 0017 | Forma de pago, banco y referencia de cada cuota financiada |
 | 0018 | Monto en USD de cada cuota. Las cuotas existentes se convierten con la tasa del día de la venta |
 | 0019 | Ficha de cliente: contacto, límite y días de crédito, notas y estado activo |
+| 0020 | Existencia mínima por producto |
 
-En el servidor hay que ejecutar `alembic upgrade head`.
+En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
 ## Siguiente trabajo
 
@@ -130,22 +142,15 @@ En el servidor hay que ejecutar `alembic upgrade head`.
    - En Base, el cliente le paga al comercio.
    - En Exprés, Cashea liquida cada semana, descontando la comisión.
    - Falta confirmar con el usuario cuál usa.
-3. **Pantalla "Cuotas por cobrar".**
-   - Muestra todas las cuotas pendientes ordenadas por vencimiento.
-   - Filtra por financiadora.
-   - Permite marcar en lote con un solo depósito.
-4. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
-5. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
-6. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
-7. **Módulos aplazados:** cuentas por pagar (CxP) con proveedores y compras, gastos, comisiones y la parte fiscal.
+3. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
+4. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
+5. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
+6. **Módulos aplazados:** cuentas por pagar (CxP) con proveedores y compras, gastos, comisiones y la parte fiscal.
 
 ## Detalles conocidos sin resolver
 
-- Las fechas aparecen en dos formatos distintos según la pantalla.
-- Falta ayuda del flujo, es decir, onboarding.
-- En `/cobranzas/notas`, la tabla se desplaza 14 px a lo ancho en un teléfono de 375 px.
-- En Ventas financiadas, la fila para cobrar una cuota es ancha y en pantallas pequeñas hay que desplazarse a lo ancho.
-- Nadie ha revisado todavía un PDF descargado.
+- Las 18 pantallas de Operación se revisaron en 375 px y 1280 px sin desbordes. Las líneas de documentos y de venta rápida se ven como tarjetas en el teléfono.
+- Se revisaron los PDF de una nota de entrega y de un estado de cuenta: se ven bien. Las fechas del estado de cuenta usan el mismo formato que la pantalla.
 - El conector Galac sigue bloqueado: hace falta una PC con permisos de administrador. Ver [PENDIENTES.md](PENDIENTES.md).
 
 ## Notas de trabajo

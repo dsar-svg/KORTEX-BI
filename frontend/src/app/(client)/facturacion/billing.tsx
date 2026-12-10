@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { DocumentActions } from "@/components/ui/document-actions";
 import type { Printable } from "@/lib/printable";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
+import { GettingStarted } from "../migracion/getting-started";
 import { api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { Customers } from "./customers";
@@ -100,6 +101,7 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
   }, [tab, version]);
 
   return <main className="workspace grid gap-5">
+    {tab === "quote" && !open && <GettingStarted />}
     {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={() => { setError(""); reload(); }}>Reintentar</Button></div>}
     {!catalog ? !error && <KortexSpinner label="Cargando facturación…" />
       : tab === "clientes" ? <Customers customers={catalog.customers} onSaved={reload} />
@@ -239,12 +241,12 @@ function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; ma
 function Editor({ kind, catalog, initial, onClose, onSaved }: {
   kind: Kind; catalog: Catalog; initial?: Detail; onClose: () => void; onSaved: (id: string) => void;
 }) {
-  const [customerId, setCustomerId] = useState(initial?.customer.id ?? catalog.customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState(initial?.customer.id ?? "");
   const storeFor = (id: string) => {
     const channel = catalog.customers.find((item) => item.id === id)?.price_list ?? "retail";
     return (catalog.warehouses.find((item) => item.channel === channel) ?? catalog.warehouses[0])?.id ?? "";
   };
-  const [warehouseId, setWarehouseId] = useState(initial?.warehouse.id ?? storeFor(initial?.customer.id ?? catalog.customers[0]?.id ?? ""));
+  const [warehouseId, setWarehouseId] = useState(initial?.warehouse.id ?? storeFor(""));
   const [docDate, setDocDate] = useState(initial?.doc_date ?? businessDate());
   const [rateSource, setRateSource] = useState<"bcv" | "custom">(initial?.rate_source ?? "bcv");
   const [customRate, setCustomRate] = useState(initial?.rate_source === "custom" ? String(initial.exchange_rate) : "");
@@ -291,24 +293,37 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
     <h2>{initial ? `Editar ${initial.number}` : newLabel(kind)}</h2>
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setWarehouseId(storeFor(event.target.value)); }}>
+        <label className="field-label">Cliente<select className="field" required value={customerId} onChange={(event) => {
+          const next = catalog.customers.find((item) => item.id === event.target.value);
+          // Los precios siguen la lista del cliente (mayor o detal), salvo los que se editaron a mano.
+          setLines(lines.map((line) => {
+            const product = catalog.products.find((item) => item.id === line.product_id);
+            return product && line.unit_price === priceFor(product, customer) ? { ...line, unit_price: priceFor(product, next) } : line;
+          }));
+          setCustomerId(event.target.value); setWarehouseId(storeFor(event.target.value)); }}>
+          {!customerId && <option value="" disabled>Elige un cliente</option>}
           {catalog.customers.filter((item) => item.is_active !== false || item.id === customerId).map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select>
           {customer && (payment === "credit" || Number(customer.balance) > 0) && <small className={cn("text-xs", customer.available_credit != null && Number(customer.available_credit) < totals.total && "font-semibold text-crimson")}>
             Debe {money(customer.balance ?? 0)}{Number(customer.overdue) > 0 ? ` (vencido ${money(customer.overdue)})` : ""} · {customer.credit_limit == null ? "sin límite" : `disponible ${money(customer.available_credit)}`}{customer.credit_days ? ` · ${customer.credit_days} días` : ""}</small>}</label>
         <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
           {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.channel ? ` · ${item.channel === "retail" ? "detal" : "mayor"}` : ""}</option>)}</select></label>
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
-        <label className="field-label">Vence (opcional)<input className="field" type="date" name="due_date" defaultValue={initial?.due_date ?? ""} />
-          {payment === "credit" && customer?.credit_days ? <small className="text-xs text-muted">Vacío: {customer.credit_days} días desde la fecha</small> : null}</label>
-        <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
-        <label className="field-label">Tasa de cambio<select className="field" value={rateSource} onChange={(event) => setRateSource(event.target.value as "bcv" | "custom")}>
-          <option value="bcv">BCV del día {bcv ? `(${number(bcv, 4)})` : "(sin publicar)"}</option><option value="custom">Personalizada</option></select></label>
-        {rateSource === "custom" && <label className="field-label">Bs por USD<input className="field" type="number" min="0.000001" step="any" required value={customRate} onChange={(event) => setCustomRate(event.target.value)} /></label>}
         <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
           {(Object.keys(paymentLabel) as Payment[]).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
         {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => setProviderId(event.target.value)}>
           {catalog.providers.length ? catalog.providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
+        {payment === "credit" && <label className="field-label">Vence<input className="field" type="date" name="due_date" min={docDate} defaultValue={initial?.due_date ?? ""} />
+          <small className="text-xs text-muted">{customer?.credit_days ? `Vacío: ${customer.credit_days} días desde la fecha` : "Vacío: el mismo día"}</small></label>}
         <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" className="size-5" checked={igtf} onChange={(event) => setIgtf(event.target.checked)} /> Pago en divisas (IGTF 3 %)</label>
+        <details className="sm:col-span-2 xl:col-span-4" open={Boolean(initial?.salesperson) || rateSource === "custom"}>
+          <summary className="cursor-pointer text-sm font-semibold text-primary">Más opciones: vendedor y tasa ({rateSource === "bcv" ? `BCV ${bcv ? number(bcv, 4) : "sin publicar"}` : "personalizada"})</summary>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
+            <label className="field-label">Tasa de cambio<select className="field" value={rateSource} onChange={(event) => setRateSource(event.target.value as "bcv" | "custom")}>
+              <option value="bcv">BCV del día {bcv ? `(${number(bcv, 4)})` : "(sin publicar)"}</option><option value="custom">Personalizada</option></select></label>
+            {rateSource === "custom" && <label className="field-label">Bs por USD<input className="field" type="number" min="0.000001" step="any" required value={customRate} onChange={(event) => setCustomRate(event.target.value)} /></label>}
+          </div>
+        </details>
       </div>
       <fieldset className="grid gap-3 rounded-xl border border-line p-3">
         <legend className="px-2 font-semibold">Productos</legend>
@@ -321,20 +336,20 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
               <span className="text-muted">{money(priceFor(product, catalog.customers.find((item) => item.id === customerId)))} · {number(product.stock[warehouseName] ?? 0)} en {warehouseName}</span></button></li>)}
           </ul>}
         </div>
-        {lines.length ? <div className="overflow-x-auto"><table className="data-table">
-          <thead><tr><th>Producto</th><th className="text-right">Cantidad</th><th className="text-right">Precio USD</th><th className="text-right">Desc. %</th><th className="text-right">IVA %</th><th className="text-right">Importe</th><th><span className="sr-only">Quitar</span></th></tr></thead>
+        {lines.length ? <div className="overflow-x-auto"><table className="data-table max-sm:block">
+          <thead className="max-sm:hidden"><tr><th>Producto</th><th className="text-right">Cantidad</th><th className="text-right">Precio USD</th><th className="text-right">Desc. %</th><th className="text-right">IVA %</th><th className="text-right">Importe</th><th><span className="sr-only">Quitar</span></th></tr></thead>
           <tbody>{lines.map((line, index) => {
             const stock = catalog.products.find((item) => item.id === line.product_id)?.stock[warehouseName] ?? 0;
-            return <tr key={index}>
-              <td><input className="field min-w-48" aria-label="Descripción" value={line.description} maxLength={200} onChange={(event) => update(index, { description: event.target.value })} />
+            return <tr key={index} className="max-sm:mb-3 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 max-sm:rounded-xl max-sm:border max-sm:border-line max-sm:p-2 max-sm:[&>td]:border-0 max-sm:[&>td]:p-0">
+              <td className="max-sm:col-span-2"><input className="field min-w-48 max-sm:min-w-0 max-sm:w-full" aria-label="Descripción" value={line.description} maxLength={200} onChange={(event) => update(index, { description: event.target.value })} />
                 <small className={cn("text-muted", kind !== "quote" && stock < line.quantity && "font-semibold text-crimson")}>{line.sku} · {number(stock)} en {warehouseName}</small></td>
-              <td><input className="field w-24 text-right" aria-label="Cantidad" type="number" min="0.0001" step="any" required value={line.quantity} onChange={(event) => update(index, { quantity: Number(event.target.value) })} /></td>
-              <td><input className="field w-28 text-right" aria-label="Precio" type="number" min="0" step="0.01" required value={line.unit_price} onChange={(event) => update(index, { unit_price: Number(event.target.value) })} /></td>
-              <td><input className="field w-20 text-right" aria-label="Descuento" type="number" min="0" max="100" step="0.01" value={line.discount_pct} onChange={(event) => update(index, { discount_pct: Number(event.target.value) })} /></td>
-              <td><select className="field w-20" aria-label="IVA" value={line.tax_rate} onChange={(event) => update(index, { tax_rate: Number(event.target.value) })}>
+              <td data-label="Cantidad" className="max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-24 text-right max-sm:w-full" aria-label="Cantidad" type="number" min="0.0001" step="any" required value={line.quantity} onChange={(event) => update(index, { quantity: Number(event.target.value) })} /></td>
+              <td data-label="Precio USD" className="max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-28 text-right max-sm:w-full" aria-label="Precio" type="number" min="0" step="0.01" required value={line.unit_price} onChange={(event) => update(index, { unit_price: Number(event.target.value) })} /></td>
+              <td data-label="Desc. %" className="max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-20 text-right max-sm:w-full" aria-label="Descuento" type="number" min="0" max="100" step="0.01" value={line.discount_pct} onChange={(event) => update(index, { discount_pct: Number(event.target.value) })} /></td>
+              <td data-label="IVA %" className="max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><select className="field w-20 max-sm:w-full" aria-label="IVA" value={line.tax_rate} onChange={(event) => update(index, { tax_rate: Number(event.target.value) })}>
                 {[16, 8, 0].map((value) => <option key={value} value={value}>{value}</option>)}</select></td>
-              <td className="text-right">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
-              <td><Button variant="ghost" aria-label={`Quitar ${line.description}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}>Quitar</Button></td>
+              <td className="text-right max-sm:self-center max-sm:text-left max-sm:font-semibold">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
+              <td className="max-sm:text-right"><Button variant="ghost" aria-label={`Quitar ${line.description}`} onClick={() => setLines(lines.filter((_, position) => position !== index))}>Quitar</Button></td>
             </tr>;
           })}</tbody></table></div> : <p className="empty">Busca un producto para agregarlo.</p>}
       </fieldset>

@@ -37,7 +37,7 @@ type Listing = {
   sales: Summary[]; totals: { price: number; expected_margin: number; exchange_loss_binance: number; pending_usd: number };
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
 };
-export type Tab = "ventas" | "productos" | "financiadoras" | "tasas" | "simulador";
+export type Tab = "ventas" | "cuotas" | "productos" | "financiadoras" | "tasas" | "simulador";
 
 const bs = (value: unknown) => value == null ? "—" : `Bs ${number(value, 2)}`;
 const pct = (value: unknown) => value == null ? "—" : `${number(100 * Number(value), 2)}%`;
@@ -73,6 +73,7 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
       : tab === "tasas" ? <Rates />
       : !listing || !providers ? (!error && <KortexSpinner label="Cargando ventas financiadas…" />)
       : tab === "financiadoras" ? <Providers providers={providers} onSaved={reload} />
+      : tab === "cuotas" ? <PendingInstallments rates={listing.rates} />
       : tab === "productos" ? <Card className="grid gap-3"><div><h2>Pérdida de margen por producto</h2>
           <p className="text-sm text-muted">Pérdida frente al dólar Binance repartida según el peso de cada producto en la venta. Últimos 90 días.</p></div>
           <DataTable rows={listing.by_product} columns={[{ key: "product", label: "Producto" }, { key: "sku", label: "SKU", display: "sku" },
@@ -110,12 +111,88 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
   </main>;
 }
 
+type Pending = { id: string; sale_id: string; number: number; due_date: string; amount_usd: number; customer_name: string; reference: string | null;
+  provider: string; days_overdue: number };
+
+function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
+  const [rows, setRows] = useState<Pending[]>();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [provider, setProvider] = useState("");
+  const [method, setMethod] = useState("Pago móvil");
+  const [notice, setNotice] = useState<{ error: boolean; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Pending[]>("/financiamiento/cuotas", { signal: controller.signal }).then(setRows)
+      .catch((reason: Error) => { if (!controller.signal.aborted) setNotice({ error: true, text: reason.message }); });
+    return () => controller.abort();
+  }, [version]);
+  if (!rows) return notice ? <p role="alert" className="notice-error">{notice.text}</p> : <KortexSpinner label="Cargando cuotas…" />;
+  const providers = [...new Set(rows.map((row) => row.provider))];
+  const visible = rows.filter((row) => !provider || row.provider === provider);
+  const chosen = visible.filter((row) => picked.has(row.id));
+  const total = chosen.reduce((sum, row) => sum + Number(row.amount_usd), 0);
+  const overdue = visible.filter((row) => row.days_overdue > 0);
+  const toggle = (id: string) => setPicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const text = (name: string) => String(form.get(name) ?? "").trim() || null;
+    setBusy(true); setNotice(undefined);
+    try {
+      const result = await api<{ paid: number; total_bs: number; total_usd: number }>("/financiamiento/cuotas/cobrar", { method: "POST", body: JSON.stringify({
+        ids: chosen.map((row) => row.id), paid_date: form.get("paid_date"), payment_method: method,
+        bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") }) });
+      setNotice({ error: false, text: `${result.paid} ${result.paid === 1 ? "cuota cobrada" : "cuotas cobradas"}: ${usd(result.total_usd)} (${bs(result.total_bs)}).` });
+      setPicked(new Set()); setVersion((value) => value + 1);
+    } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
+  }
+  return <Card className="grid gap-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2>Cuotas por cobrar</h2>
+        <p className="text-sm text-muted">{visible.length} pendientes por {usd(visible.reduce((sum, row) => sum + Number(row.amount_usd), 0))}
+          {overdue.length > 0 && <> · <span className="font-semibold text-crimson">{overdue.length} vencidas por {usd(overdue.reduce((sum, row) => sum + Number(row.amount_usd), 0))}</span></>}</p></div>
+      {providers.length > 1 && <select className="field w-auto" aria-label="Financiadora" value={provider} onChange={(event) => { setProvider(event.target.value); setPicked(new Set()); }}>
+        <option value="">Todas las financiadoras</option>{providers.map((name) => <option key={name}>{name}</option>)}</select>}
+    </div>
+    {chosen.length > 0 && <form className="grid gap-3 rounded-xl border border-line p-3" onSubmit={submit}>
+      <p className="font-semibold">Cobrar {chosen.length} {chosen.length === 1 ? "cuota" : "cuotas"} por {usd(total)}{rates.bcv ? ` (hoy ${bs(total * rates.bcv)})` : ""}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required max={businessDate()} defaultValue={businessDate()} /></label>
+        <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
+          {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
+        {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-batch-banks" required />
+          <datalist id="kortex-batch-banks">{banksVe.map((value) => <option key={value} value={value} />)}</datalist></label>}
+        <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
+        <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Marcar cobradas"}</Button>
+      </div>
+      <p className="text-xs text-muted">Cada cuota se cobra por su monto en USD a la tasa BCV de la fecha elegida.</p>
+    </form>}
+    {visible.length ? <div className="overflow-x-auto"><table className="data-table">
+      <thead><tr><th><input type="checkbox" className="size-5" aria-label="Elegir todas" checked={chosen.length === visible.length}
+        onChange={(event) => setPicked(new Set(event.target.checked ? visible.map((row) => row.id) : []))} /></th>
+        <th>Vence</th><th>Cliente</th><th>Cuota</th><th>Financiadora</th><th className="text-right">USD</th><th className="text-right">Bs hoy</th></tr></thead>
+      <tbody>{visible.map((row) => <tr key={row.id} className={cn(picked.has(row.id) && "bg-brand-soft")}>
+        <td><input type="checkbox" className="size-5" aria-label={`Elegir cuota de ${row.customer_name}`} checked={picked.has(row.id)} onChange={() => toggle(row.id)} /></td>
+        <td className={cn("whitespace-nowrap", row.days_overdue > 0 && "font-semibold text-crimson")}>{localDate(row.due_date)}
+          {row.days_overdue > 0 && <small className="block">{row.days_overdue} {row.days_overdue === 1 ? "día" : "días"} de atraso</small>}</td>
+        <td>{row.customer_name}{row.reference && <small className="block text-muted">{row.reference}</small>}</td>
+        <td>{row.number === 0 ? "Inicial" : row.number}</td><td>{row.provider}</td>
+        <td className="text-right">{usd(row.amount_usd)}</td><td className="text-right whitespace-nowrap">{rates.bcv ? bs(row.amount_usd * rates.bcv) : "—"}</td>
+      </tr>)}</tbody></table></div> : <p className="empty">No hay cuotas pendientes.</p>}
+    {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+  </Card>;
+}
+
 function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: number; onChanged: () => void; onClose: () => void }) {
   const [sale, setSale] = useState<Detail>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState<string | null>(null);  // cuota que se está cobrando: el formulario va arriba de la tabla
   useEffect(() => {
     const controller = new AbortController();
+    setPaying(null);
     api<Detail>(`/financiamiento/ventas/${id}`, { signal: controller.signal }).then(setSale)
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
@@ -144,10 +221,19 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
       </div>
     </div>
-    <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{stats.map(([label, value, hint]) => <div key={label} className="rounded-xl bg-canvas p-3">
+    <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(([label, value, hint]) => <div key={label} className="rounded-xl bg-canvas p-3">
       <dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd>{hint && <dd className="text-xs text-muted">{hint}</dd>}
     </div>)}</dl>
     {error && <p role="alert" className="notice-error">{error}</p>}
+    {(() => {
+      const item = sale.installments.find((row) => row.id === paying && !row.paid_date);
+      return item && <div className="grid gap-2 rounded-xl border border-line p-3">
+        <div className="flex items-center justify-between gap-2"><p className="font-semibold">Cobrar {item.number === 0 ? "la inicial" : `la cuota ${item.number}`}: {usd(item.amount_usd)}</p>
+          <Button variant="ghost" onClick={() => setPaying(null)}>Cancelar</Button></div>
+        <PayForm key={item.id} item={item} saleDate={sale.sale_date} busy={busy}
+          onPay={(payment) => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify(payment) }))} />
+      </div>;
+    })()}
     <div className="overflow-x-auto"><table className="data-table">
       <thead><tr><th>Cuota</th><th>Vence</th><th className="text-right">USD</th><th>Cobro</th><th className="text-right">Tasa BCV</th><th className="text-right">USD (BCV)</th>
         <th className="text-right">Faltó</th><th className="text-right">Margen acum. BCV</th><th className="text-right">Tasa Binance</th><th className="text-right">USD (Binance)</th>
@@ -165,8 +251,8 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
           <td className="text-right">{number(item.binance_rate, 2)}</td><td className="text-right">{usd(item.usd_binance)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
           <td><Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button></td>
-        </> : <td colSpan={9}><PayForm item={item} saleDate={sale.sale_date} busy={busy}
-          onPay={(payment) => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify(payment) }))} /></td>}
+        </> : <><td><Button variant={paying === item.id ? "default" : "outline"} disabled={busy} onClick={() => setPaying(item.id)}>Cobrar</Button></td>
+          <td colSpan={8} className="text-sm text-muted">Pendiente</td></>}
       </tr>)}</tbody>
     </table></div>
     <p className="text-xs text-muted">Cada cuota se fija en USD y el cliente la paga en Bs a la tasa BCV del día de pago, así que con el BCV no se pierde. La pérdida real es al cambiar esos Bs al dólar Binance. Si un día no tiene tasa publicada (fin de semana o feriado), se usa la última vigente.</p>

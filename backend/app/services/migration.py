@@ -25,6 +25,7 @@ COLUMNS = {
         "tax_rate": ("iva", "iva %", "impuesto", "alicuota"),
         "stock": ("existencia", "cantidad", "stock", "inventario", "unidades", "cantidad disponible"),
         "warehouse": ("almacen", "bodega", "deposito", "sucursal", "tienda"),
+        "min_stock": ("stock minimo", "existencia minima", "minimo", "punto de reorden"),
     },
     "clientes": {
         "name": ("nombre", "cliente", "razon social", "nombre del cliente", "nombre completo"),
@@ -62,6 +63,7 @@ class ProductRow:
     wholesale_price: Decimal | None
     tax_rate: Decimal | None
     stock: dict[str, Decimal] = field(default_factory=dict)
+    min_stock: Decimal | None = None
 
 
 @dataclass
@@ -155,9 +157,10 @@ def products(content: bytes) -> list[ProductRow]:
         tax_rate = None if tax in (None, "") else number(tax, where)
         if tax_rate is not None and 0 < tax_rate < 1:
             tax_rate *= 100  # 0,16 en vez de 16
+        minimum = row.get("min_stock")
         result[sku] = ProductRow(sku, name, text(row.get("category")) or "Sin categoría", number(row.get("cost"), where),
                                  number(row.get("price"), where), None if wholesale in (None, "") else number(wholesale, where),
-                                 tax_rate, {warehouse: stock})
+                                 tax_rate, {warehouse: stock}, None if minimum in (None, "") else number(minimum, where))
     return list(result.values())
 
 
@@ -196,9 +199,9 @@ def balances(content: bytes) -> list[BalanceRow]:
     return result
 
 
+PRODUCT_HEADERS = ("SKU", "Producto", "Categoría", "Costo", "Precio", "Precio mayor", "IVA", "Existencia", "Almacén", "Stock mínimo")
 TEMPLATES = {
-    "productos": (("SKU", "Producto", "Categoría", "Costo", "Precio", "Precio mayor", "IVA", "Existencia", "Almacén"),
-                  ("A-104", "Harina PAN 1 kg", "Víveres", 0.85, 1.20, 1.05, 0, 340, "Principal")),
+    "productos": (PRODUCT_HEADERS, ("A-104", "Harina PAN 1 kg", "Víveres", 0.85, 1.20, 1.05, 0, 340, "Principal", 50)),
     "clientes": (("Nombre", "RIF/Cédula", "Teléfono", "Correo", "Dirección", "Contacto", "Lista de precios", "Límite de crédito",
                   "Días de crédito", "Notas"),
                  ("Bodega Central", "J-12345678-9", "0414-1234567", "compras@bodega.com", "Av. Principal, Valencia", "Ana Pérez",
@@ -220,6 +223,19 @@ def template(kind: str) -> bytes:
     return output.getvalue()
 
 
+def inventory_book(rows: list[tuple]) -> bytes:
+    """El inventario actual en el mismo formato de la plantilla: se corrige el conteo y se vuelve a subir."""
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Productos"
+    sheet.append(PRODUCT_HEADERS)
+    for row in rows:
+        sheet.append(row)
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
 def workbook(rows: list[tuple]) -> bytes:
     book = Workbook()
     for row in rows:
@@ -230,7 +246,8 @@ def workbook(rows: list[tuple]) -> bytes:
 
 
 if __name__ == "__main__":  # autoprueba con las plantillas y un archivo estilo Treinta (encabezado en la fila 3, sin SKU)
-    assert products(template("productos"))[0].wholesale_price == Decimal("1.05")
+    assert products(template("productos"))[0].wholesale_price == Decimal("1.05") and products(template("productos"))[0].min_stock == 50
+    assert products(inventory_book([("X-1", "Uno", "Cat", 1, 2, None, 16, 3, "Principal", None)]))[0].stock == {"Principal": 3}
     client = customers(template("clientes"))[0]
     assert client.price_list == "wholesale" and client.credit_days == 15 and client.credit_limit == 500 and client.tax_id == "J-12345678-9"
     assert balances(template("saldos"))[0].balance == Decimal("120.5")

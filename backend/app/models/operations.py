@@ -53,6 +53,7 @@ class Product(Identity, TenantScoped, Base):
     wholesale_price: Mapped[Decimal | None] = mapped_column(MONEY)  # vacío: se usa el precio al detal
     tax_rate: Mapped[Decimal] = mapped_column(PCT, server_default="16")
     is_active: Mapped[bool] = mapped_column(server_default=sa.true())
+    min_stock: Mapped[Decimal | None] = mapped_column(MONEY)  # aviso de reposición; vacío = sin aviso
 
 
 class Stock(Base):

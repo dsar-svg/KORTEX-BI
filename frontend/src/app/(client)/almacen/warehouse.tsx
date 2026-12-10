@@ -10,7 +10,8 @@ import { SolarIcon } from "@/components/ui/solar-icon";
 import { api, type DataRow } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 
-type Product = { id: string; sku: string; name: string; category: string; price: number; wholesale_price: number | null; tax_rate: number; is_active: boolean; unit_cost?: number; stock: Record<string, number>; on_hand: number };
+type Product = { id: string; sku: string; name: string; category: string; price: number; wholesale_price: number | null; tax_rate: number; is_active: boolean; unit_cost?: number; stock: Record<string, number>; on_hand: number; min_stock: number | null };
+const low = (item: Product) => item.min_stock != null && Number(item.on_hand) <= Number(item.min_stock);
 type Warehouse = { id: string; name: string; channel: "wholesale" | "retail" };
 const channelLabel = { wholesale: "Mayor", retail: "Detal" } as const;
 export type Tab = "productos" | "movimientos" | "importar";
@@ -44,9 +45,12 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   const [panel, setPanel] = useState<"producto" | "ajuste" | "traslado" | "almacen">("producto");
   const [kind, setKind] = useState("entry");
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "low" | "empty" | "inactive">("all");
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
   const [busy, setBusy] = useState(false);
-  const visible = products.filter((item) => `${item.sku} ${item.name} ${item.category}`.toLowerCase().includes(query.toLowerCase()));
+  const lowCount = products.filter((item) => item.is_active && low(item)).length;
+  const visible = products.filter((item) => `${item.sku} ${item.name} ${item.category}`.toLowerCase().includes(query.toLowerCase())
+    && (filter === "all" ? true : filter === "low" ? item.is_active && low(item) : filter === "empty" ? item.is_active && Number(item.on_hand) <= 0 : !item.is_active));
   async function send(path: string, method: string, body: object, done: string) {
     setBusy(true);
     try {
@@ -58,7 +62,8 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const body = { sku: form.get("sku"), name: form.get("name"), category: form.get("category") || "Sin categoría", price: Number(form.get("price")), wholesale_price: form.get("wholesale_price") ? Number(form.get("wholesale_price")) : null,
-      unit_cost: Number(form.get("unit_cost") ?? editing?.unit_cost ?? 0), tax_rate: Number(form.get("tax_rate")), is_active: form.has("is_active") };
+      unit_cost: Number(form.get("unit_cost") ?? editing?.unit_cost ?? 0), tax_rate: Number(form.get("tax_rate")), is_active: form.has("is_active"),
+      min_stock: form.get("min_stock") ? Number(form.get("min_stock")) : null };
     void send(editing ? `/almacen/productos/${editing.id}` : "/almacen/productos", editing ? "PUT" : "POST", body, "Producto guardado.");
   }
   function submitAdjustment(event: FormEvent<HTMLFormElement>) {
@@ -79,7 +84,12 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>Productos ({products.length})</h2>
-        <input className="field max-w-64" aria-label="Buscar producto" placeholder="Buscar por SKU, nombre o categoría" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+        <div className="flex flex-wrap gap-2">
+          <input className="field max-w-64" aria-label="Buscar producto" placeholder="Buscar por SKU, nombre o categoría" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <select className="field w-auto" aria-label="Filtrar productos" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+            <option value="all">Todos</option><option value="low">Por reponer</option><option value="empty">Sin existencia</option><option value="inactive">Inactivos</option></select></div></div>
+      {lowCount > 0 && filter !== "low" && <button type="button" className="notice-error text-left" onClick={() => setFilter("low")}>
+        {lowCount === 1 ? "1 producto está" : `${lowCount} productos están`} en su existencia mínima o por debajo. Ver cuáles reponer.</button>}
       {visible.length ? <div className="overflow-x-auto"><table className="data-table">
         <thead><tr><th>SKU</th><th>Producto</th><th className="text-right">Detal</th><th className="text-right">Mayor</th>{can_view_margins && <th className="text-right">Costo prom.</th>}<th className="text-right">IVA</th>
           {warehouses.map((item) => <th key={item.id} className="text-right">{item.name}<span className="block text-xs font-normal text-muted">{channelLabel[item.channel]}</span></th>)}
@@ -87,7 +97,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
         <tbody>{visible.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft", !item.is_active && "opacity-60")}>
           <td className="whitespace-nowrap font-mono text-xs">{item.sku}</td>
           <td><button type="button" className="text-left font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setPanel("producto"); setNotice(undefined); }}>{item.name}</button>
-            <small className="block text-muted">{item.category}</small></td>
+            <small className="block text-muted">{item.category}{low(item) && item.is_active && <span className="font-semibold text-crimson"> · reponer (mín. {number(item.min_stock)})</span>}</small></td>
           <td className="text-right">{money(item.price)}</td><td className="text-right">{item.wholesale_price != null ? money(item.wholesale_price) : "—"}</td>{can_view_margins && <td className="text-right">{money(item.unit_cost)}</td>}
           <td className="text-right">{number(item.tax_rate)}%</td>
           {warehouses.map((store) => <td key={store.id} className="text-right">{number(item.stock[store.name] ?? 0, (item.stock[store.name] ?? 0) % 1 ? 2 : 0)}</td>)}
@@ -111,6 +121,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           <label className="field-label">Precio mayor USD<input className="field" type="number" name="wholesale_price" min="0" step="0.01" placeholder="Igual al detal" defaultValue={editing?.wholesale_price ?? ""} /></label>
           {can_view_margins && <label className="field-label">Costo USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" required defaultValue={editing?.unit_cost ?? ""} /></label>}
           <label className="field-label">IVA %<select className="field" name="tax_rate" defaultValue={editing?.tax_rate ?? 16}>{[16, 8, 0].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+          <label className="field-label">Existencia mínima<input className="field" type="number" name="min_stock" min="0" step="any" placeholder="Sin aviso" defaultValue={editing?.min_stock ?? ""} /></label>
         </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-5" name="is_active" defaultChecked={editing?.is_active ?? true} /> Activo para la venta</label>
         <p className="text-xs text-muted">La existencia no se edita aquí: usa «Ingreso o egreso» o la carga por Excel, para que quede el movimiento.</p>
@@ -171,12 +182,14 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   </div>;
 }
 
+const caracasDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Caracas" });
+
 function Moves({ version }: { version: number }) {
   const [rows, setRows] = useState<DataRow[]>();
   useEffect(() => {
     const controller = new AbortController();
     api<DataRow[]>("/almacen/movimientos", { signal: controller.signal })
-      .then((items) => setRows(items.map((row) => ({ ...row, kind: moveLabels[String(row.kind)] ?? row.kind, date: String(row.date).slice(0, 10) }))))
+      .then((items) => setRows(items.map((row) => ({ ...row, kind: moveLabels[String(row.kind)] ?? row.kind, date: caracasDay.format(new Date(String(row.date))) }))))  // el día en Venezuela, no en UTC
       .catch(() => setRows([]));
     return () => controller.abort();
   }, [version]);
@@ -194,22 +207,22 @@ function Import({ onDone }: { onDone: () => void }) {
   async function upload(file: File) {
     setBusy(true); setNotice(undefined);
     try {
-      const result = await api<{ products: number; created: number; updated: number }>("/almacen/importar", {
+      const result = await api<{ products: number; created: number; updated: number; stock_changes: number }>("/almacen/importar", {
         method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
-      setNotice({ error: false, text: `Listo: ${result.products} productos (${result.created} nuevos y ${result.updated} actualizados).` });
+      setNotice({ error: false, text: `Listo: ${result.products} productos (${result.created} nuevos y ${result.updated} actualizados), ${result.stock_changes} existencias ajustadas.` });
       onDone();
     } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
   }
   return <Card className="grid max-w-2xl gap-4">
-    <h2>Cargar inventario por Excel</h2>
+    <h2>Cargar inventario o conteo físico por Excel</h2>
     <ol className="grid list-decimal gap-1 pl-5 text-sm text-muted">
-      <li>Descarga la plantilla y llena la hoja «Inventario»: SKU, Producto, Categoría, Costo, Precio, Existencia y Almacén.</li>
-      <li>Si un producto está en varios almacenes, usa una fila por almacén.</li>
-      <li>Al subirlo, la existencia de cada almacén queda igual a la del archivo y se registra el movimiento.</li>
+      <li>Descarga el inventario actual (o la plantilla vacía, si aún no tienes productos).</li>
+      <li>Corrige lo que haga falta: la existencia contada, precios, existencia mínima o productos nuevos. Si un producto está en varios almacenes, va una fila por almacén.</li>
+      <li>Súbelo: la existencia de cada almacén queda igual a la del archivo y cada diferencia queda como movimiento.</li>
     </ol>
     <div className="flex flex-wrap gap-3">
       <a className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2 text-sm font-semibold" href="/api/almacen/plantilla" download>
-        <SolarIcon name="download" /> Descargar plantilla</a>
+        <SolarIcon name="download" /> Descargar inventario actual</a>
       <label className={cn("inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white", busy && "opacity-60")}>
         <SolarIcon name="archive" />{busy ? "Cargando…" : "Subir Excel"}
         <input type="file" accept=".xlsx" className="sr-only" disabled={busy}

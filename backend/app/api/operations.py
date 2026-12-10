@@ -16,7 +16,8 @@ from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
 from app.services.documents import DocumentError, cancel, confirm, convert, label, lines_of, move_stock, next_number, totals
-from app.services.excel_import import parse_inventory, template
+from app.api.migration import import_products
+from app.services import migration
 from app.services.exchange_rates import RateBook
 from app.services.receivables import invoices as receivable_rows
 
@@ -62,6 +63,7 @@ class ProductIn(BaseModel):
     wholesale_price: Decimal | None = Field(default=None, ge=0)
     tax_rate: Decimal = Field(default=Decimal(16), ge=0, le=100)
     is_active: bool = True
+    min_stock: Decimal | None = Field(default=None, ge=0)
 
 
 class WarehouseIn(BaseModel):
@@ -87,7 +89,7 @@ class AdjustmentIn(BaseModel):
 
 
 def product_data(product: Product, stock: dict, margins: bool):
-    data = {key: getattr(product, key) for key in ("id", "sku", "name", "category", "price", "wholesale_price", "tax_rate", "is_active")}
+    data = {key: getattr(product, key) for key in ("id", "sku", "name", "category", "price", "wholesale_price", "tax_rate", "is_active", "min_stock")}
     data["stock"] = stock
     data["on_hand"] = sum(stock.values(), Decimal(0))
     if margins:
@@ -214,8 +216,23 @@ async def moves(product_id: UUID | None = None, context=Depends(stock_access)):
 
 
 @stock_router.get("/plantilla")
-async def inventory_template(_=Depends(stock_access)):
-    return Response(template(), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="plantilla-inventario.xlsx"'})
+async def inventory_template(context=Depends(stock_access)):
+    """Inventario actual (o la plantilla vacía) para el conteo físico: se corrige la existencia y se vuelve a subir."""
+    user, tenant, db = context
+    names = {item.id: item.name for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
+    items = list(await db.scalars(select(Product).where(Product.tenant_id == tenant.id, Product.sku != "SALDO-INICIAL").order_by(Product.name)))
+    if not items:
+        return Response(migration.template("productos"), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="plantilla-inventario.xlsx"'})
+    stock = defaultdict(dict)
+    for row in await db.scalars(select(Stock).where(Stock.product_id.in_([item.id for item in items]))):
+        stock[row.product_id][names.get(row.warehouse_id, "Principal")] = row.quantity
+    rows = []
+    for item in items:
+        for store, quantity in (stock[item.id] or {next(iter(names.values()), "Principal"): Decimal(0)}).items():
+            rows.append((item.sku, item.name, item.category, item.unit_cost if user.can_view_margins else None, item.price,
+                         item.wholesale_price, item.tax_rate, quantity, store, item.min_stock))
+    return Response(migration.inventory_book(rows), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="inventario-{business_today():%Y-%m-%d}.xlsx"'})
 
 
 @stock_router.post("/importar")
@@ -226,36 +243,12 @@ async def import_inventory(request: Request, context=Depends(stock_access)):
     if len(content) > 20 * 1024 * 1024:
         raise HTTPException(413, "El archivo supera 20 MB.")
     try:
-        rows = parse_inventory(content)
-    except ValueError as error:
+        result = await import_products(db, tenant, user, content)
+    except (ValueError, DocumentError) as error:
+        await db.rollback()
         raise HTTPException(422, str(error)) from None
-    stores = {item.name: item for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
-    existing = {item.sku: item for item in await db.scalars(select(Product).where(Product.tenant_id == tenant.id))}
-    created = 0
-    for row in rows:
-        product = existing.get(row.sku)
-        if product is None:
-            product = Product(tenant_id=tenant.id, sku=row.sku, unit_cost=row.cost_price)
-            db.add(product)
-            created += 1
-        product.name, product.category, product.price = row.name, row.category, row.sale_price
-        if user.can_view_margins:
-            product.unit_cost = row.cost_price
-        await db.flush()
-        for name, quantity in row.stock.items():
-            if name not in stores:
-                stores[name] = Warehouse(tenant_id=tenant.id, name=name)
-                db.add(stores[name])
-                await db.flush()
-            current = await db.scalar(select(Stock.quantity).where(Stock.product_id == product.id, Stock.warehouse_id == stores[name].id)) or 0
-            if quantity != current:
-                try:
-                    await move_stock(db, tenant.id, product, stores[name].id, quantity - current, product.unit_cost, "import",
-                                     note="Carga por Excel")
-                except DocumentError as error:
-                    raise HTTPException(422, str(error)) from None
     await db.commit()
-    return {"products": len(rows), "created": created, "updated": len(rows) - created}
+    return {"products": result["rows"], "created": result["created"], "updated": result["updated"], "stock_changes": result["stock_changes"]}
 
 
 # ---------- Facturación ----------
@@ -441,6 +434,8 @@ async def document_detail(document_id: UUID, context=Depends(sales_access)):
 
 
 async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession):
+    if payload.due_date and payload.due_date < payload.doc_date:
+        raise HTTPException(422, "La fecha de vencimiento no puede ser anterior a la fecha del documento.")
     await owned(db, Customer, payload.customer_id, tenant, "Cliente")
     await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
     if payload.payment_method == PaymentMethod.FINANCED:

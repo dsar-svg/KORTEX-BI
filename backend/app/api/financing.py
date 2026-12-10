@@ -212,6 +212,16 @@ async def delete_sale(sale_id: UUID, context=Depends(access)):
     await db.commit()
 
 
+def mark_paid(item: FinancedInstallment, sale: FinancedSale, payload: PaymentIn, book: RateBook):
+    if payload.paid_date < sale.sale_date or payload.paid_date > business_today():
+        raise HTTPException(422, f"La fecha de cobro debe estar entre la venta ({sale.sale_date:%d/%m/%Y}) y hoy.")
+    rate = book.get("bcv", payload.paid_date)
+    if rate is None:
+        raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
+    item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or (item.amount_usd * rate).quantize(Decimal("0.01"))
+    item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
+
+
 @router.patch("/cuotas/{installment_id}")
 async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depends(access)):
     _, tenant, db = context
@@ -222,15 +232,47 @@ async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depe
     if payload.paid_date is None:
         item.paid_date = item.paid_bs = item.payment_method = item.bank = item.reference = None
     else:
-        if payload.paid_date < sale.sale_date or payload.paid_date > business_today():
-            raise HTTPException(422, "La fecha de cobro debe estar entre la venta y hoy.")
-        rate = (await RateBook.load(db)).get("bcv", payload.paid_date)
-        if rate is None:
-            raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
-        item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or (item.amount_usd * rate).quantize(Decimal("0.01"))
-        item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
+        mark_paid(item, sale, payload, await RateBook.load(db))
     await db.commit()
     return {"id": item.id}
+
+
+@router.get("/cuotas")
+async def pending_installments(context=Depends(access)):
+    """Todas las cuotas sin cobrar, de la más vencida a la más lejana."""
+    _, tenant, db = context
+    today = business_today()
+    names = {item.id: item.name for item in await db.scalars(select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
+    rows = await db.execute(select(FinancedInstallment, FinancedSale).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
+                            .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.paid_date.is_(None))
+                            .order_by(FinancedInstallment.due_date, FinancedSale.customer_name))
+    return [{"id": item.id, "sale_id": sale.id, "number": item.number, "due_date": item.due_date, "amount_usd": item.amount_usd,
+             "customer_name": sale.customer_name, "reference": sale.reference, "provider": names.get(sale.provider_id, "—"),
+             "sale_date": sale.sale_date, "days_overdue": max((today - item.due_date).days, 0)} for item, sale in rows]
+
+
+class BatchPaymentIn(PaymentIn):
+    ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+@router.post("/cuotas/cobrar")
+async def pay_many(payload: BatchPaymentIn, context=Depends(access)):
+    """Un solo depósito que cubre varias cuotas: cada una se cobra por su monto en USD a la tasa BCV del día."""
+    _, tenant, db = context
+    if payload.paid_date is None:
+        raise HTTPException(422, "Indica la fecha de cobro.")
+    payload.paid_bs = None  # el monto en Bs sale de cada cuota
+    rows = list(await db.execute(select(FinancedInstallment, FinancedSale).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
+                                 .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.id.in_(payload.ids))))
+    if len(rows) != len(set(payload.ids)):
+        raise HTTPException(404, "Alguna cuota no existe.")
+    book = await RateBook.load(db)
+    for item, sale in rows:
+        if item.paid_date is None:
+            mark_paid(item, sale, payload, book)
+    await db.commit()
+    return {"paid": len(rows), "total_bs": sum((item.paid_bs for item, _ in rows), Decimal(0)),
+            "total_usd": sum((item.amount_usd for item, _ in rows), Decimal(0))}
 
 
 @router.get("/tasas")

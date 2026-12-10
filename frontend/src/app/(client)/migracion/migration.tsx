@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { downloadExcel } from "@/lib/excel-download";
 import { money, number } from "@/lib/utils";
+import { GettingStarted } from "./getting-started";
 
 type Kind = "productos" | "clientes" | "saldos";
 type Summary = { products: number; customers: number; warehouses: number; opening_balances: number };
@@ -58,6 +59,7 @@ export function MigrationPage() {
     saldos: `${number(summary.opening_balances)} saldos iniciales`,
   } : { productos: "", clientes: "", saldos: "" };
   return <main className="workspace grid max-w-4xl gap-5">
+    <GettingStarted key={version} />
     <Card className="grid gap-2">
       <h2>Migración inicial</h2>
       <p className="text-sm text-muted">Trae lo que tienes en tu sistema actual (Treinta, otro programa o un Excel propio) en tres pasos, en este orden.
