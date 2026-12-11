@@ -73,6 +73,9 @@ def build(doc: dict) -> bytes:
         longest = max((len(str(cell.value or "")) for cell in sheet[get_column_letter(index)][header - 1:]), default=10)
         sheet.column_dimensions[get_column_letter(index)].width = min(max(12, longest + 2), 60)
     output = BytesIO()
+    from app.services.migration import as_text
+
+    as_text(sheet)  # descripciones y notas que empiezan con «=» no deben volverse fórmulas
     book.save(output)
     return output.getvalue()
 

@@ -96,7 +96,7 @@ class Customer(Identity, TenantScoped, Base):
 
 class SalesDocument(Identity, TenantScoped, Base):
     __tablename__ = "sales_documents"
-    __table_args__ = (sa.UniqueConstraint("tenant_id", "kind", "number"),)
+    __table_args__ = (sa.UniqueConstraint("tenant_id", "kind", "number"), sa.UniqueConstraint("tenant_id", "client_ref"))
 
     kind: Mapped[DocumentKind] = mapped_column(enum_column(DocumentKind, "document_kind"))
     number: Mapped[int]
@@ -115,6 +115,8 @@ class SalesDocument(Identity, TenantScoped, Base):
     is_fiscal: Mapped[bool] = mapped_column(server_default=sa.false())
     financed_sale_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(sa.String(1000))
+    opening_ref: Mapped[str | None] = mapped_column(sa.String(300))  # saldo inicial migrado: documento de origen
+    client_ref: Mapped[str | None] = mapped_column(sa.String(64))  # intento de venta rápida: un reintento devuelve la misma venta
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
 

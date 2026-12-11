@@ -15,7 +15,7 @@ import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 type View = "resumen" | "notas" | "cobros" | "estado";
 type Open = { id: string; number: string; customer_id: string; customer: string; doc_date: string; due_date: string; total: number; paid: number; balance: number; days_overdue: number; bucket: string };
 type Aging = Record<string, number | string> & { customer_id: string; customer: string; balance: number; invoices: number };
-type Summary = { buckets: string[]; customers: Aging[]; totals: Record<string, number>; invoices: Open[] };
+type Summary = { buckets: string[]; customers: Aging[]; totals: Record<string, number>; invoices: Open[]; month_collected: { amount_usd: number; count: number } };
 type Receipt = { id: string; number: string; customer: string; paid_date: string; currency: "USD" | "VES"; amount: number; exchange_rate: number; amount_usd: number; method: string; reference: string | null; bank: string | null; is_cancelled: boolean; editable: boolean; applied: string;
   customer_id: string; unapplied: number };
 type Detail = Omit<Receipt, "applied"> & { customer_id: string; notes: string | null; created_at: string; updated_at: string | null; edit_deadline: string;
@@ -108,14 +108,12 @@ export function ReceivablesPage({ view }: { view: View }) {
 
 function Overview({ data, receipts, onCustomer }: { data: Summary; receipts: Receipt[]; onCustomer: (id: string) => void }) {
   const overdue = data.totals.balance - (data.totals[data.buckets[0]] ?? 0);
-  const month = businessDate().slice(0, 7);
-  const collected = receipts.filter((item) => !item.is_cancelled && item.paid_date.startsWith(month));
   return <>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Metric label="Por cobrar" value={money(data.totals.balance)} detail={`${data.invoices.length} ${data.invoices.length === 1 ? "nota" : "notas"} de ${data.customers.length} ${data.customers.length === 1 ? "cliente" : "clientes"}`} icon="wallet-money" />
       <Metric label="Vencido" value={money(overdue)} detail={data.totals.balance ? `${number(100 * overdue / data.totals.balance, 1)}% del total` : "Nada pendiente"} icon="alarm" tone={overdue > 0 ? "red" : "teal"} />
       <Metric label="Por vencer" value={money(data.totals[data.buckets[0]] ?? 0)} detail="Aún dentro del plazo" icon="clock-circle" tone="teal" />
-      <Metric label="Cobrado este mes" value={money(collected.reduce((sum, item) => sum + item.amount_usd, 0))} detail={`${collected.length} cobros`} icon="check-circle" tone="amber" />
+      <Metric label="Cobrado este mes" value={money(data.month_collected.amount_usd)} detail={`${data.month_collected.count} ${data.month_collected.count === 1 ? "cobro" : "cobros"}`} icon="check-circle" tone="amber" />
     </div>
     <Card className="grid gap-3"><h2>Antigüedad por cliente</h2>
       <p className="text-sm text-muted">Pulsa un cliente para ver su estado de cuenta.</p>

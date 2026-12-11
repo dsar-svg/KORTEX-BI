@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0020`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0021`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -129,6 +129,7 @@ Verificación rápida:
 | 0018 | Monto en USD de cada cuota. Las cuotas existentes se convierten con la tasa del día de la venta |
 | 0019 | Ficha de cliente: contacto, límite y días de crédito, notas y estado activo |
 | 0020 | Existencia mínima por producto |
+| 0021 | Vínculo fijo del cobro automático con su nota, referencia de los saldos iniciales e identificador de intento de la venta rápida |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -158,3 +159,25 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 - Los archivos de página (`page.tsx`) solo pueden exportar por defecto. Los componentes compartidos van en archivos hermanos, como `billing.tsx`, `quick-sale.tsx`, `receivables.tsx` y `warehouse.tsx`.
 - El frontend llama a la API a través del proxy de Next.js en `/api/[...path]`.
 - No se suben al repo `.claude/`, `backend/.env`, `frontend/.impeccable/` ni `KORTEX-Presentacion-comercial.pdf`.
+
+## Revisión independiente (diciembre 2026)
+
+Codex revisó los módulos de Operación en cinco rondas (25, 14, 14, 8 y 8 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
+
+- El proxy del portal del cliente bloqueaba en producción todas las rutas de Operación.
+- Operaciones simultáneas: un bloqueo por empresa serializa inventario, documentos, cobros e importaciones.
+- Un pedido se despacha por nota de salida o se entrega directo, nunca ambos.
+- El cobro automático (contado o venta rápida) queda enlazado a su nota y se anula con ella.
+- No se anula una venta financiada con cuotas cobradas sin deshacerlas antes.
+- La venta rápida no se repite si se pierde la respuesta.
+
+Decisiones que siguen vigentes:
+
+- El bloqueo por empresa hace una operación a la vez por empresa; basta para una pyme.
+- La página del BCV se lee sin verificar su certificado, porque su cadena está incompleta. Una tasa automática se rechaza si varía más de 25 %, si es inválida o si su fecha está a más de 4 días, y nunca sobrescribe una tasa guardada.
+
+Pendientes menores:
+
+- Registrar la moneda en que se pagó la inicial de una venta financiada.
+- Una consulta de financiadoras para quien tiene facturación pero no finanzas.
+- Proteger la caja si la tasa cambia entre que se abre la pantalla y se cobra.

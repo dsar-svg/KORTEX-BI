@@ -15,7 +15,8 @@ from app.core.access import business_today, current_user, require_module
 from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
-from app.services.documents import DocumentError, cancel, confirm, convert, label, lines_of, move_stock, next_number, totals
+from app.services.documents import (DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, label, lines_of,
+                                    lock_tenant, money, move_stock, next_number, totals)
 from app.api.migration import import_products
 from app.services import migration
 from app.services.exchange_rates import RateBook
@@ -104,9 +105,20 @@ async def warehouses(context=Depends(stock_access)):
         select(Warehouse).where(Warehouse.tenant_id == tenant.id).order_by(Warehouse.name))]
 
 
+async def same_store_name(db: AsyncSession, tenant: Tenant, name: str, exclude: UUID | None = None):
+    """«Depósito» y «deposito» son el mismo almacén para el importador: no se permiten dos así."""
+    from app.services.excel_import import key
+
+    for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id)):
+        if item.id != exclude and key(item.name) == key(name):
+            raise HTTPException(409, f"Ya existe el almacén «{item.name}», que se escribe casi igual.")
+
+
 @stock_router.post("/almacenes")
 async def create_warehouse(payload: WarehouseIn, context=Depends(stock_access)):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)
+    await same_store_name(db, tenant, payload.name)
     item = Warehouse(tenant_id=tenant.id, name=payload.name.strip(), channel=payload.channel)
     db.add(item)
     await commit(db, "Ya existe un almacén con ese nombre.")
@@ -116,7 +128,9 @@ async def create_warehouse(payload: WarehouseIn, context=Depends(stock_access)):
 @stock_router.put("/almacenes/{warehouse_id}")
 async def update_warehouse(warehouse_id: UUID, payload: WarehouseIn, context=Depends(stock_access)):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)
     item = await owned(db, Warehouse, warehouse_id, tenant, "Almacén")
+    await same_store_name(db, tenant, payload.name, exclude=item.id)
     item.name, item.channel = payload.name.strip(), payload.channel
     await commit(db, "Ya existe un almacén con ese nombre.")
     return {"id": item.id, "name": item.name, "channel": item.channel}
@@ -132,9 +146,9 @@ async def transfer(payload: TransferIn, context=Depends(stock_access)):
     source = await owned(db, Warehouse, payload.from_warehouse_id, tenant, "Almacén")
     target = await owned(db, Warehouse, payload.to_warehouse_id, tenant, "Almacén")
     try:
-        await move_stock(db, tenant.id, product, source.id, -payload.quantity, product.unit_cost, "transfer",
+        await move_stock(db, tenant.id, product, source.id, -payload.quantity, None, "transfer",
                          note=payload.note or f"Traslado a {target.name}")
-        await move_stock(db, tenant.id, product, target.id, payload.quantity, product.unit_cost, "transfer",
+        await move_stock(db, tenant.id, product, target.id, payload.quantity, None, "transfer",
                          note=payload.note or f"Traslado desde {source.name}")
     except DocumentError as error:
         await db.rollback()
@@ -166,14 +180,16 @@ async def create_product(payload: ProductIn, context=Depends(stock_access)):
 @stock_router.put("/productos/{product_id}")
 async def update_product(product_id: UUID, payload: ProductIn, context=Depends(stock_access)):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)  # se lee después del bloqueo: el costo que se compara es el vigente
     return await store_product(await owned(db, Product, product_id, tenant, "Producto"), payload, context)
 
 
 async def store_product(product: Product, payload: ProductIn, context):
     user, tenant, db = context
+    await lock_tenant(db, tenant.id)  # una corrección de costo no se cruza con un ingreso en curso
     values = payload.model_dump()
-    if not user.can_view_margins and product.id is not None:
-        values.pop("unit_cost")  # sin permiso de márgenes no se ve ni se cambia el costo
+    if not user.can_view_margins:
+        values.pop("unit_cost")  # sin permiso de márgenes no se ve ni se fija el costo: el producto nuevo empieza en 0
     for key, value in values.items():
         setattr(product, key, value.strip() if isinstance(value, str) else value)
     product.tenant_id = tenant.id
@@ -191,7 +207,7 @@ async def adjust(payload: AdjustmentIn, context=Depends(stock_access)):
         raise HTTPException(422, f"{'El ingreso' if payload.kind == 'entry' else 'El egreso'} debe ser una cantidad positiva.")
     if payload.quantity == 0:
         raise HTTPException(422, "Indica una cantidad distinta de cero.")
-    cost = payload.unit_cost if payload.kind == "entry" and payload.unit_cost is not None and user.can_view_margins else product.unit_cost
+    cost = payload.unit_cost if payload.kind == "entry" and payload.unit_cost is not None and user.can_view_margins else None
     quantity = -payload.quantity if payload.kind == "exit" else payload.quantity
     try:
         await move_stock(db, tenant.id, product, payload.warehouse_id, quantity, cost, payload.kind, note=payload.note)
@@ -357,11 +373,13 @@ async def create_customer(payload: CustomerIn, context=Depends(sales_access)):
 @sales_router.put("/clientes/{customer_id}")
 async def update_customer(customer_id: UUID, payload: CustomerIn, context=Depends(sales_access)):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)
     return await store_customer(await owned(db, Customer, customer_id, tenant, "Cliente"), payload, context)
 
 
 async def store_customer(item: Customer, payload: CustomerIn, context):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)  # no se cruza con una importación de clientes o saldos
     for key, value in payload.model_dump().items():
         setattr(item, key, (value.strip() or None) if isinstance(value, str) else value)
     item.tenant_id = tenant.id
@@ -433,7 +451,7 @@ async def document_detail(document_id: UUID, context=Depends(sales_access)):
     }
 
 
-async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession):
+async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession, costs: dict | None = None):
     if payload.due_date and payload.due_date < payload.doc_date:
         raise HTTPException(422, "La fecha de vencimiento no puede ser anterior a la fecha del documento.")
     await owned(db, Customer, payload.customer_id, tenant, "Cliente")
@@ -456,7 +474,7 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
         description=(line.description or "").strip() or products[line.product_id].name, quantity=line.quantity,
         unit_price=line.unit_price, discount_pct=line.discount_pct,
         tax_rate=products[line.product_id].tax_rate if line.tax_rate is None else line.tax_rate,
-        unit_cost=products[line.product_id].unit_cost) for index, line in enumerate(payload.lines))
+        unit_cost=(costs or {}).get(line.product_id, products[line.product_id].unit_cost)) for index, line in enumerate(payload.lines))
 
 
 @sales_router.post("/documentos")
@@ -474,11 +492,21 @@ async def create_document(payload: DocumentIn, context=Depends(sales_access)):
 async def update_document(document_id: UUID, payload: DocumentIn, context=Depends(sales_access)):
     _, tenant, db = context
     document = await owned(db, SalesDocument, document_id, tenant, "Documento")
+    await lock_tenant(db, tenant.id)
+    await db.refresh(document)
     if document.status != DocumentStatus.DRAFT:
         raise HTTPException(409, "Solo se editan documentos en borrador.")
     if payload.kind != document.kind:
         raise HTTPException(422, "No se puede cambiar el tipo de documento: conviértelo.")
-    await fill(document, payload, tenant, db)
+    if document.kind == DocumentKind.INVOICE:
+        try:  # la mercancía ya salió con la nota de salida: la entrega debe llevar lo mismo
+            await check_matches_dispatch(db, document, payload.warehouse_id, [(line.product_id, line.quantity) for line in payload.lines])
+        except DocumentError as error:
+            raise HTTPException(422, str(error)) from None
+    dispatch = await confirmed_dispatch(db, document) if document.kind == DocumentKind.INVOICE else None
+    # con salida confirmada, el costo es el que tenía la mercancía al salir, no el promedio de hoy
+    costs = {line.product_id: line.unit_cost for line in await lines_of(db, dispatch.id)} if dispatch else None
+    await fill(document, payload, tenant, db, costs)
     await db.commit()
     return {"id": document.id}
 
@@ -585,14 +613,29 @@ class QuickSaleIn(BaseModel):
     bank: str | None = Field(default=None, max_length=80)
     reference: str | None = Field(default=None, max_length=80)
     provider_id: UUID | None = None  # venta por app de financiamiento (Cashea, etc.): no se cobra aquí
+    attempt_id: str | None = Field(default=None, min_length=8, max_length=64)  # lo genera la caja; un reintento no duplica
 
 
 @sales_router.post("/venta-rapida")
 async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     """Venta al detal en un paso: nota de entrega confirmada, inventario descontado y cobro registrado."""
-    from app.services.receivables import register_payment
+    from app.services.receivables import register_payment, till_note
 
     user, tenant, db = context
+    await lock_tenant(db, tenant.id)  # siempre antes que el bloqueo de numeración, como en convertir e importar
+    if payload.attempt_id:  # la respuesta pudo perderse tras el commit: el mismo intento devuelve la venta ya hecha
+        done = await db.scalar(select(SalesDocument).where(SalesDocument.tenant_id == tenant.id, SalesDocument.client_ref == payload.attempt_id))
+        if done is not None:
+            sent = sorted((line.product_id, line.quantity.normalize()) for line in payload.lines)
+            saved = sorted((line.product_id, line.quantity.normalize()) for line in await lines_of(db, done.id))
+            if done.warehouse_id != payload.warehouse_id or sent != saved:
+                raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros productos. Revisa esa nota antes de cobrar de nuevo.")
+            from app.models import Payment
+
+            total = totals(await lines_of(db, done.id), done.igtf_applies, done.exchange_rate)["total"]
+            payment = await db.scalar(select(Payment.id).where(Payment.source_document_id == done.id))
+            return {"id": done.id, "number": label(done), "total": total, "total_bs": money(total * done.exchange_rate),
+                    "payment_id": payment, "financed_sale_id": done.financed_sale_id}
     if payload.customer_id:
         customer = await owned(db, Customer, payload.customer_id, tenant, "Cliente")
     else:
@@ -607,8 +650,6 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
     elif not payload.method:
         raise HTTPException(422, "Elige la forma de pago.")
-    if financed and payload.method is None and (await db.get(FinancingProvider, payload.provider_id)).down_payment_pct > 0:
-        raise HTTPException(422, "Elige la forma de pago de la inicial.")
     products = {item.id: item for item in await db.scalars(select(Product).where(
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
@@ -620,7 +661,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                              warehouse_id=payload.warehouse_id, doc_date=today,
                              rate_source="bcv", exchange_rate=await resolve_rate(db, "bcv", None, today),
                              payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
-                             provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD")
+                             provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD",
+                             client_ref=payload.attempt_id)
     db.add(document)
     await db.flush()
     db.add_all(SalesDocumentLine(
@@ -636,20 +678,23 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         await db.flush()
         total = totals(await lines_of(db, document.id), document.igtf_applies, document.exchange_rate)["total"]
         payment = None
-        if financed and payload.method:  # la inicial se cobra en caja: queda pagada con su forma de pago
+        if financed:  # la inicial se cobra en caja: queda pagada con su forma de pago
             down = await db.scalar(select(FinancedInstallment).where(
                 FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.number == 0))
+            if down is not None and not payload.method:  # solo se pide si la inicial redondeada es mayor que cero
+                raise DocumentError("Elige la forma de pago de la inicial.")
             if down is not None:
                 down.paid_date, down.paid_bs = today, down.amount_bs
                 down.payment_method, down.bank, down.reference = payload.method, payload.bank, payload.reference
         if not financed:  # la financiada genera su calendario de cuotas en Ventas financiadas al confirmarse
-            amount = total if payload.currency == "USD" else (total * document.exchange_rate).quantize(Decimal("0.01"))
+            amount = total if payload.currency == "USD" else money(total * document.exchange_rate)
             payment = await register_payment(db, tenant.id, customer.id, today, today, payload.currency, amount, document.exchange_rate,
-                                             payload.method, payload.reference, bank=payload.bank, allocations=[(document.id, total)])
+                                             payload.method, payload.reference, notes=till_note(document), bank=payload.bank,
+                                             allocations=[(document.id, total)], source_document_id=document.id)
             document.payment_method = PaymentMethod.CASH  # se confirma como crédito para no generar el cobro "Contado" genérico; ya quedó pagada
     except DocumentError as error:
         await db.rollback()
         raise HTTPException(422, str(error)) from None
     await db.commit()
-    return {"id": document.id, "number": label(document), "total": total, "total_bs": (total * document.exchange_rate).quantize(Decimal("0.01")),
+    return {"id": document.id, "number": label(document), "total": total, "total_bs": money(total * document.exchange_rate),
             "payment_id": payment and payment.id, "financed_sale_id": document.financed_sale_id}

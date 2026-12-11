@@ -4,7 +4,7 @@ import logging
 import re
 import ssl
 from bisect import bisect_right
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from statistics import median
 
@@ -60,8 +60,11 @@ async def fetch_binance(client: httpx.AsyncClient) -> Decimal:
     return parse_binance(response.json())
 
 
-async def save(db: AsyncSession, source: str, day: date, rate: Decimal):
+async def save(db: AsyncSession, source: str, day: date, rate: Decimal, overwrite: bool = True):
     statement = insert(ExchangeRate).values(source=source, rate_date=day, rate=rate)
+    if not overwrite:  # la descarga automática nunca cambia una tasa ya guardada (por ejemplo, una cargada a mano)
+        await db.execute(statement.on_conflict_do_nothing())
+        return
     await db.execute(statement.on_conflict_do_update(
         index_elements=["source", "rate_date"], set_={"rate": statement.excluded.rate, "fetched_at": statement.excluded.fetched_at}))
 
@@ -81,7 +84,16 @@ async def refresh_rates() -> dict[str, str]:
                     day, rate = await fetch_bcv(client)
                 else:
                     day, rate = today, await fetch_binance(client)
-                await save(db, source, day, rate)
+                rate = rate.quantize(Decimal("0.000001")) if rate.is_finite() else rate  # la precisión de la columna
+                # el BCV publica con «fecha valor» del siguiente día hábil: se admiten hasta 4 días adelante (fin de semana y feriado)
+                if day > today + timedelta(days=4) or not rate.is_finite() or rate <= 0 or rate >= Decimal("1e14"):
+                    raise ValueError(f"tasa {rate} del {day:%d/%m/%Y} no válida")
+                last = await db.scalar(select(ExchangeRate.rate).where(ExchangeRate.source == source, ExchangeRate.rate_date <= day)
+                                       .order_by(ExchangeRate.rate_date.desc()).limit(1))
+                if last and abs(rate / last - 1) > Decimal("0.25"):
+                    # el BCV se lee sin verificar su certificado: una tasa fuera de rango no se publica sin revisión
+                    raise ValueError(f"la tasa {rate} varía más de 25 % frente a la anterior ({last}); cárgala a mano si es correcta")
+                await save(db, source, day, rate, overwrite=False)
                 result[source] = f"{rate} ({day:%d/%m/%Y})"
             except Exception as error:  # una fuente caída no debe frenar la otra
                 log.warning("No se pudo descargar la tasa %s: %s", source, error)

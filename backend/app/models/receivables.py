@@ -27,6 +27,8 @@ class Payment(Identity, TenantScoped, Base):
     bank: Mapped[str | None] = mapped_column(sa.String(80))  # banco o cuenta donde entró el dinero
     notes: Mapped[str | None] = mapped_column(sa.String(500))
     is_cancelled: Mapped[bool] = mapped_column(server_default=sa.false())
+    # Cobro automático (contado o venta rápida): se anula con su nota. No se puede editar desde la API.
+    source_document_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
     updated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 

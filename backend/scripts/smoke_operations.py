@@ -199,6 +199,52 @@ for row in rows[1:]:
 counted = ok(c.post("/almacen/importar", content=xlsx(rows), headers={"Content-Type": "application/octet-stream"}), "subir el conteo físico")
 check("el conteo ajusta solo la diferencia", stock(pid)[MAYOR] == 8 and counted.get("stock_changes", 0) >= 1, (stock(pid), counted))
 
+print("Casos de la revisión independiente")
+order2 = ok(c.post("/facturacion/documentos", json={"kind": "order", "customer_id": retail["id"], "warehouse_id": mayor, "doc_date": TODAY,
+                                                    "payment_method": "cash", "lines": [{"product_id": pid, "quantity": 1, "unit_price": 20}]}), "pedido nuevo")
+ok(c.post(f"/facturacion/documentos/{order2['id']}/convertir", json={"kind": "invoice"}), "pedido → entrega directa")
+refused(c.post(f"/facturacion/documentos/{order2['id']}/convertir", json={"kind": "dispatch"}), "ya entregado: no admite nota de salida")
+till = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}], "currency": "USD",
+                                                    "method": "Zelle", "bank": "Chase"}), "venta rápida para anular")
+ok(c.post(f"/facturacion/documentos/{till['id']}/anular"), "anular venta rápida sin anular el cobro a mano")
+receipt_row = next(row for row in c.get("/cxc/cobros").json() if row["id"] == till["payment_id"])
+check("su cobro de caja queda anulado", receipt_row["is_cancelled"], receipt_row)
+if providers:
+    refused(c.delete(f"/financiamiento/ventas/{financed['financed_sale_id']}"), "no se borra una venta financiada que viene de una nota")
+    if float(providers[0]["down_payment_pct"]) > 0:
+        refused(c.post(f"/facturacion/documentos/{financed['id']}/anular"), "no se anula una venta financiada con la inicial cobrada")
+credit_note = ok(c.post("/facturacion/documentos", json={"kind": "invoice", "customer_id": retail["id"], "warehouse_id": mayor, "doc_date": TODAY,
+                                                         "payment_method": "credit", "lines": [{"product_id": pid, "quantity": 1, "unit_price": 20}]}),
+                 "nota a crédito")
+ok(c.post(f"/facturacion/documentos/{credit_note['id']}/confirmar"), "confirmar nota a crédito")
+refused(c.post("/cxc/cobros", json={"customer_id": retail["id"], "paid_date": TODAY, "currency": "USD", "amount": 10, "exchange_rate": rate,
+                                    "method": "Zelle", "allocations": [{"document_id": credit_note["id"], "amount_usd": 5},
+                                                                       {"document_id": credit_note["id"], "amount_usd": 5}]}),
+        "nota repetida en un cobro rechazada")
+before = stock(pid)
+ok(c.post("/almacen/importar", content=xlsx([("SKU", "Producto", "Precio"), (f"S-{RUN}", f"Producto {RUN}", 21)]),
+          headers={"Content-Type": "application/octet-stream"}), "importar solo precios")
+item = next(row for row in c.get("/almacen/productos").json() if row["id"] == pid)
+check("importar solo precios no toca existencia ni costo", stock(pid) == before and item["price"] == 21 and item["unit_cost"] == 13,
+      (before, stock(pid), item.get("unit_cost")))
+attempt = f"intento-{RUN}"
+first = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}], "currency": "USD",
+                                                     "method": "Efectivo USD", "attempt_id": attempt}), "venta rápida con intento")
+level = stock(pid)
+again = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}], "currency": "USD",
+                                                     "method": "Efectivo USD", "attempt_id": attempt}), "reintento de la misma venta")
+check("el reintento devuelve la misma venta sin descontar otra vez", again.get("id") == first.get("id") and stock(pid) == level, (first, again))
+refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 2}], "currency": "USD",
+                                                  "method": "Efectivo USD", "attempt_id": attempt}), "mismo intento con otro carrito rechazado")
+refused(c.post("/almacen/almacenes", json={"name": MAYOR.upper()}), "almacén que solo cambia mayúsculas rechazado")
+before = stock(pid)
+ok(c.post("/almacen/importar", content=xlsx([("SKU", "Producto", "Precio", "Existencia", "Almacén"),
+                                             (f"S-{RUN}", f"Producto {RUN}", 21, 1, MAYOR), (f"S-{RUN}", f"Producto {RUN}", 21, 2, MAYOR.upper())]),
+          headers={"Content-Type": "application/octet-stream"}), "importar el mismo almacén escrito distinto")
+check("filas del mismo almacén suman en un solo destino", stock(pid)[MAYOR] == 3, (before, stock(pid)))
+refused(c.post("/almacen/importar", content=xlsx([("Producto", "Precio"), ("Negativo", -1)]),
+               headers={"Content-Type": "application/octet-stream"}), "precio negativo rechazado")
+
 print("Migración inicial")
 result = ok(c.post("/migracion/productos", content=xlsx([("Nombre del producto", "Precio de venta", "Costo", "Cantidad", "Almacén"),
                                                           (f"Migrado {RUN}", "1,50", "1,10", 7, MAYOR)]),

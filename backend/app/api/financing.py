@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access import business_today, current_user, require_module, require_superadmin
 from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider, Role,
-                        Tenant, User)
+                        SalesDocument, Tenant, User)
+from app.services.documents import label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
 
@@ -123,7 +124,8 @@ async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
 
 
 def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
-    price = sum((line.quantity * line.unit_price for line in lines), Decimal(0))
+    # El principal es la suma del calendario (sale del total redondeado de la nota); sin cuotas, la suma de las líneas.
+    price = sum((item.amount_usd for item in installments), Decimal(0)) or sum((line.quantity * line.unit_price for line in lines), Decimal(0))
     cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
     plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs) for item in installments]
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
@@ -208,6 +210,10 @@ async def create_sale(payload: SaleIn, context=Depends(access)):
 @router.delete("/ventas/{sale_id}", status_code=204)
 async def delete_sale(sale_id: UUID, context=Depends(access)):
     _, tenant, db = context
+    await lock_tenant(db, tenant.id)  # mismo bloqueo que los cobros de cuotas
+    source = await db.scalar(select(SalesDocument).where(SalesDocument.financed_sale_id == sale_id, SalesDocument.tenant_id == tenant.id))
+    if source is not None:  # la venta salió de una nota de entrega: se anula desde ahí para devolver inventario e inicial
+        raise HTTPException(409, f"Esta venta viene de {label(source)}. Anula esa nota de entrega en Facturación.")
     await db.execute(delete(FinancedSale).where(FinancedSale.id == sale_id, FinancedSale.tenant_id == tenant.id))
     await db.commit()
 
@@ -218,17 +224,20 @@ def mark_paid(item: FinancedInstallment, sale: FinancedSale, payload: PaymentIn,
     rate = book.get("bcv", payload.paid_date)
     if rate is None:
         raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
-    item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or (item.amount_usd * rate).quantize(Decimal("0.01"))
+    item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or money(item.amount_usd * rate)
     item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
 
 
 @router.patch("/cuotas/{installment_id}")
 async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depends(access)):
     _, tenant, db = context
-    item = await db.get(FinancedInstallment, installment_id)
+    await lock_tenant(db, tenant.id)  # antes de leer: la cuota pudo cobrarse o borrarse mientras tanto
+    item = await db.get(FinancedInstallment, installment_id, populate_existing=True)
     sale = await db.get(FinancedSale, item.sale_id) if item else None
     if sale is None or sale.tenant_id != tenant.id:
         raise HTTPException(404, "Cuota no encontrada.")
+    if payload.paid_date is not None and item.paid_date is not None:
+        raise HTTPException(409, f"Esa cuota ya se cobró el {item.paid_date:%d/%m/%Y}. Deshaz ese cobro si hay que corregirlo.")
     if payload.paid_date is None:
         item.paid_date = item.paid_bs = item.payment_method = item.bank = item.reference = None
     else:
@@ -262,17 +271,21 @@ async def pay_many(payload: BatchPaymentIn, context=Depends(access)):
     if payload.paid_date is None:
         raise HTTPException(422, "Indica la fecha de cobro.")
     payload.paid_bs = None  # el monto en Bs sale de cada cuota
+    await lock_tenant(db, tenant.id)
     rows = list(await db.execute(select(FinancedInstallment, FinancedSale).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
                                  .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.id.in_(payload.ids))))
     if len(rows) != len(set(payload.ids)):
         raise HTTPException(404, "Alguna cuota no existe.")
     book = await RateBook.load(db)
+    paid = []
     for item, sale in rows:
-        if item.paid_date is None:
+        await db.refresh(item)
+        if item.paid_date is None:  # otra persona pudo cobrarla mientras tanto: no se cuenta dos veces
             mark_paid(item, sale, payload, book)
+            paid.append(item)
     await db.commit()
-    return {"paid": len(rows), "total_bs": sum((item.paid_bs for item, _ in rows), Decimal(0)),
-            "total_usd": sum((item.amount_usd for item, _ in rows), Decimal(0))}
+    return {"paid": len(paid), "already_paid": len(rows) - len(paid), "total_bs": sum((item.paid_bs for item in paid), Decimal(0)),
+            "total_usd": sum((item.amount_usd for item in paid), Decimal(0))}
 
 
 @router.get("/tasas")
@@ -287,6 +300,11 @@ async def rates(days: int = 60, user: User = Depends(current_user), db: AsyncSes
 
 @router.post("/tasas")
 async def set_rate(payload: RateIn, _: User = Depends(require_superadmin), db: AsyncSession = Depends(get_db)):
+    payload.rate = payload.rate.quantize(Decimal("0.000001"))  # la precisión con que se guarda
+    if payload.rate <= 0 or payload.rate >= Decimal("1e14"):
+        raise HTTPException(422, "La tasa debe ser mayor que cero a seis decimales.")
+    if payload.rate_date > business_today() + timedelta(days=4):
+        raise HTTPException(422, "La fecha de la tasa no puede estar a más de 4 días.")
     await save(db, payload.source, payload.rate_date, payload.rate)
     await db.commit()
     return payload

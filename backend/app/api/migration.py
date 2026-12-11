@@ -12,7 +12,7 @@ from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
                         User, Warehouse)
 from app.services import migration
-from app.services.documents import DocumentError, move_stock, next_number
+from app.services.documents import DocumentError, lock_tenant, move_stock, next_number
 from app.services.excel_import import key
 from app.services.exchange_rates import RateBook
 
@@ -52,15 +52,38 @@ async def import_file(kind: Kind, request: Request, context=Depends(access)):
 
 async def import_products(db, tenant, user, content):
     rows = migration.products(content)
-    stores = {key(item.name): item for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id))}
+    await lock_tenant(db, tenant.id)  # la existencia se lee ya bloqueada
+    stores, twins = {}, set()
+    for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id)):
+        if key(item.name) in stores:
+            twins.add(key(item.name))  # almacenes viejos que solo se distinguen por tildes o mayúsculas
+        stores[key(item.name)] = item
     existing = {item.sku: item for item in await db.scalars(select(Product).where(Product.tenant_id == tenant.id))}
-    by_name = {key(item.name): item for item in existing.values()}
+    named: dict[str, list] = {}
+    for item in existing.values():
+        named.setdefault(key(item.name), []).append(item)
+    cost_allowed = user.can_view_margins
+    reserved = set(existing) | {row.sku for row in rows if row.coded}  # ningún código generado pisa uno del archivo
     created = moved = 0
-    for row in rows:
-        product = existing.get(row.sku) or by_name.get(key(row.name))  # sin código en el archivo: se busca por nombre
+    # 1) Cada fila se resuelve a su producto y almacén reales antes de tocar existencias: así dos filas del mismo producto
+    #    (con y sin código, o «Principal» y «PRINCIPAL») suman en un solo destino y su costo se valida una vez.
+    plan: dict = {}
+    # Primero las filas con código: así una fila sin código se resuelve contra ellas por nombre y no crea un duplicado.
+    for row in sorted(rows, key=lambda item: not item.coded):
+        if row.coded:
+            product = existing.get(row.sku)
+        else:
+            same = named.get(key(row.name), [])
+            if len(same) > 1:
+                raise ValueError(f"Hay {len(same)} productos llamados «{row.name}». Agrega su código (SKU) en el archivo.")
+            product = same[0] if same else None
         if product is None:
-            product = Product(tenant_id=tenant.id, sku=row.sku, unit_cost=row.cost)
+            sku = row.sku if row.coded else migration.sku_for(row.name, reserved)
+            reserved.add(sku)
+            product = Product(tenant_id=tenant.id, sku=sku, unit_cost=row.cost if cost_allowed and row.cost is not None else 0)
             db.add(product)
+            existing[sku] = product
+            named.setdefault(key(row.name), []).append(product)
             created += 1
         product.name, product.category, product.price = row.name, row.category, row.price
         if row.wholesale_price is not None:
@@ -69,24 +92,42 @@ async def import_products(db, tenant, user, content):
             product.tax_rate = row.tax_rate
         if row.min_stock is not None:
             product.min_stock = row.min_stock
-        if user.can_view_margins:
-            product.unit_cost = row.cost
-        await db.flush()
+        entry = plan.setdefault(id(product), {"product": product, "cost": None, "stock": {}})
+        incoming = row.cost if cost_allowed and row.cost is not None else None
+        if incoming is not None:
+            if entry["cost"] is not None and entry["cost"] != incoming:
+                raise ValueError(f"{product.sku} aparece con costos distintos ({entry['cost']} y {incoming}). Usa un solo costo.")
+            entry["cost"] = incoming
         for name, quantity in row.stock.items():
+            if key(name) in twins:
+                raise ValueError(f"Hay varios almacenes que se escriben como «{name}». Renómbralos para distinguirlos antes de importar.")
             store = stores.get(key(name))
             if store is None:
                 store = stores[key(name)] = Warehouse(tenant_id=tenant.id, name=name)
                 db.add(store)
-                await db.flush()
+            entry["stock"][key(name)] = entry["stock"].get(key(name), Decimal(0)) + quantity
+    await db.flush()
+    # 2) Una diferencia por producto y almacén. Orden fijo para que el costo no dependa del orden de las filas: primero
+    #    entra lo nuevo (al costo del archivo, promediado con todo lo que había) y luego sale lo que sobra.
+    for entry in plan.values():
+        product, targets = entry["product"], []
+        for store_key, quantity in entry["stock"].items():
+            store = stores[store_key]
             current = await db.scalar(select(Stock.quantity).where(Stock.product_id == product.id, Stock.warehouse_id == store.id)) or 0
             if quantity != current:  # la existencia queda igual a la del archivo
-                await move_stock(db, tenant.id, product, store.id, quantity - current, product.unit_cost, "import", note="Migración inicial")
-                moved += 1
+                targets.append((store, quantity - current))
+        for store, delta in sorted(targets, key=lambda item: item[1] < 0):
+            await move_stock(db, tenant.id, product, store.id, delta, entry["cost"] if delta > 0 else None,
+                             "import", note="Migración inicial")
+            moved += 1
+        # Sin mercancía nueva el costo del archivo no cambia el promedio: así repetir la misma carga no altera nada.
+        # El costo se corrige desde la ficha del producto.
     return {"rows": len(rows), "created": created, "updated": len(rows) - created, "stock_changes": moved}
 
 
 async def import_customers(db, tenant, user, content):
     rows = migration.customers(content)
+    await lock_tenant(db, tenant.id)  # antes de leer los clientes existentes
     existing = list(await db.scalars(select(Customer).where(Customer.tenant_id == tenant.id)))
     by_tax = {key(item.tax_id): item for item in existing if item.tax_id}
     by_name = {key(item.name): item for item in existing}
@@ -120,6 +161,7 @@ async def opening_product(db, tenant) -> Product:
 async def import_balances(db, tenant, user, content):
     """Cada saldo queda como una nota de entrega a crédito ya confirmada, sin mover inventario, para cobrarla en Cuentas por cobrar."""
     rows = migration.balances(content)
+    await lock_tenant(db, tenant.id)  # antes de leer clientes, almacén y saldos ya cargados: dos cargas no duplican nada
     today = business_today()
     book = await RateBook.load(db)
     customers = list(await db.scalars(select(Customer).where(Customer.tenant_id == tenant.id)))
@@ -131,8 +173,10 @@ async def import_balances(db, tenant, user, content):
         db.add(warehouse)
         await db.flush()
     product = await opening_product(db, tenant)
-    done = set(await db.scalars(select(SalesDocument.notes).where(SalesDocument.tenant_id == tenant.id,
-                                                                  SalesDocument.notes.like("Saldo inicial · %"))))
+    # Clave estable: cliente + documento de origen, guardada aparte de las notas (que se pueden editar).
+    done = set((await db.execute(select(SalesDocument.customer_id, SalesDocument.opening_ref).where(
+        SalesDocument.tenant_id == tenant.id, SalesDocument.opening_ref.is_not(None),
+        SalesDocument.status != DocumentStatus.CANCELLED))).all())
     created = skipped = new_customers = 0
     total = Decimal(0)
     for row in rows:
@@ -141,13 +185,20 @@ async def import_balances(db, tenant, user, content):
             customer = by_name[key(row.customer)] = Customer(tenant_id=tenant.id, name=row.customer, tax_id=row.tax_id)
             db.add(customer)
             await db.flush()
+            if row.tax_id:
+                by_tax[key(row.tax_id)] = customer
             new_customers += 1
-        note = f"Saldo inicial · {row.document} · {customer.name}"[:1000]
-        if note in done:  # volver a subir el mismo archivo no duplica saldos
+        reference = row.document
+        note = f"Saldo inicial · {reference} · {customer.name}"[:1000]
+        if (customer.id, reference) in done:  # volver a subir el mismo archivo no duplica saldos
             skipped += 1
             continue
         issued = row.doc_date or today
-        rate = book.get("bcv", issued) or book.get("bcv", today)
+        rate = book.get("bcv", issued)
+        if rate is None and row.currency == "VES":
+            raise ValueError(f"{row.document} ({row.customer}): no hay tasa BCV del {issued:%d/%m/%Y} para pasar Bs a USD. "
+                             "Escribe ese saldo en USD o carga la tasa de esa fecha.")
+        rate = rate or book.get("bcv", today)
         if rate is None:
             raise ValueError("No hay tasa BCV cargada. Actualízala en Ventas financiadas → Tasas antes de importar saldos.")
         amount = row.balance if row.currency == "USD" else (row.balance / rate).quantize(Decimal("0.01"))
@@ -155,12 +206,12 @@ async def import_balances(db, tenant, user, content):
             tenant_id=tenant.id, kind=DocumentKind.INVOICE, number=await next_number(db, tenant.id, DocumentKind.INVOICE),
             status=DocumentStatus.CONFIRMED, customer_id=customer.id, warehouse_id=warehouse.id, doc_date=issued,
             due_date=row.due_date or issued + timedelta(days=customer.credit_days or 0), rate_source="bcv", exchange_rate=rate,
-            payment_method=PaymentMethod.CREDIT, notes=note)
+            payment_method=PaymentMethod.CREDIT, notes=note, opening_ref=reference)
         db.add(document)
         await db.flush()
-        db.add(SalesDocumentLine(document_id=document.id, position=0, product_id=product.id, description=f"Saldo inicial {row.document}",
+        db.add(SalesDocumentLine(document_id=document.id, position=0, product_id=product.id, description=f"Saldo inicial {reference}"[:200],
                                  quantity=1, unit_price=amount, discount_pct=0, tax_rate=0, unit_cost=0))
-        done.add(note)
+        done.add((customer.id, reference))
         created += 1
         total += amount
     await db.flush()

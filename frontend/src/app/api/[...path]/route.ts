@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings"]);
+// Operación (almacen, facturacion, cxc, financiamiento, migracion) también vive en el portal del cliente.
+const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings", "almacen", "facturacion", "cxc", "financiamiento", "migracion"]);
 type Context = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: Context) {

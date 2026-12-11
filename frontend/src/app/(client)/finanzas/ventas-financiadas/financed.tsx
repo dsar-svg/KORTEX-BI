@@ -141,10 +141,11 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
     const text = (name: string) => String(form.get(name) ?? "").trim() || null;
     setBusy(true); setNotice(undefined);
     try {
-      const result = await api<{ paid: number; total_bs: number; total_usd: number }>("/financiamiento/cuotas/cobrar", { method: "POST", body: JSON.stringify({
+      const result = await api<{ paid: number; already_paid: number; total_bs: number; total_usd: number }>("/financiamiento/cuotas/cobrar", { method: "POST", body: JSON.stringify({
         ids: chosen.map((row) => row.id), paid_date: form.get("paid_date"), payment_method: method,
         bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") }) });
-      setNotice({ error: false, text: `${result.paid} ${result.paid === 1 ? "cuota cobrada" : "cuotas cobradas"}: ${usd(result.total_usd)} (${bs(result.total_bs)}).` });
+      setNotice({ error: false, text: `${result.paid} ${result.paid === 1 ? "cuota cobrada" : "cuotas cobradas"}: ${usd(result.total_usd)} (${bs(result.total_bs)}).`
+        + (result.already_paid ? ` ${result.already_paid} ya estaban cobradas por otra persona.` : "") });
       setPicked(new Set()); setVersion((value) => value + 1);
     } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
   }

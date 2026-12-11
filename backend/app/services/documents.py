@@ -24,6 +24,13 @@ class DocumentError(ValueError):
     pass
 
 
+async def lock_tenant(db: AsyncSession, tenant_id: UUID):
+    """Un solo cambio de inventario, documentos o cobros a la vez por empresa, hasta el commit.
+
+    shortcut: serializa toda la operación de la empresa; basta para pymes, pasar a bloqueos por documento/producto si hay mucha concurrencia."""
+    await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"ops:{tenant_id}"})
+
+
 def money(value: Decimal) -> Decimal:
     return value.quantize(CENT, ROUND_HALF_UP)
 
@@ -54,8 +61,17 @@ async def next_number(db: AsyncSession, tenant_id: UUID, kind: DocumentKind) -> 
 
 
 async def move_stock(db: AsyncSession, tenant_id: UUID, product: Product, warehouse_id: UUID, quantity: Decimal,
-                     unit_cost: Decimal, kind: str, document_id: UUID | None = None, note: str | None = None):
-    """Suma `quantity` (negativa para salidas) a la existencia. Las entradas recalculan el costo promedio."""
+                     unit_cost: Decimal | None, kind: str, document_id: UUID | None = None, note: str | None = None):
+    """Suma `quantity` (negativa para salidas) a la existencia. Las entradas recalculan el costo promedio.
+    `unit_cost` vacío usa el costo promedio vigente, leído ya con el bloqueo."""
+    await lock_tenant(db, tenant_id)
+    fresh = db.info.setdefault("cost_refreshed", set())
+    if product.id is not None and product.id not in fresh and product in db and product not in db.new:
+        await db.refresh(product, ["unit_cost"])  # costo vigente tras el bloqueo; después se usan los promedios de esta transacción
+    if product.id is not None:
+        fresh.add(product.id)
+    if unit_cost is None:
+        unit_cost = product.unit_cost
     statement = insert(Stock).values(product_id=product.id, warehouse_id=warehouse_id, quantity=0)
     await db.execute(statement.on_conflict_do_nothing())
     stock = await db.scalar(select(Stock).where(Stock.product_id == product.id, Stock.warehouse_id == warehouse_id)
@@ -77,24 +93,44 @@ async def lines_of(db: AsyncSession, document_id: UUID) -> list[SalesDocumentLin
                                  .order_by(SalesDocumentLine.position)))
 
 
-async def dispatched_before(db: AsyncSession, document: SalesDocument) -> bool:
+async def confirmed_dispatch(db: AsyncSession, document: SalesDocument) -> SalesDocument | None:
+    """La nota de salida confirmada de la que viene esta nota, si la hay: con ella ya salió la mercancía."""
     source_id, depth = document.source_id, 0
     while source_id and depth < 10:
         source = await db.get(SalesDocument, source_id)
         if source is None:
-            return False
+            return None
         if source.kind == DocumentKind.DISPATCH and source.status == DocumentStatus.CONFIRMED:
-            return True
+            return source
         source_id, depth = source.source_id, depth + 1
-    return False
+    return None
+
+
+async def dispatched_before(db: AsyncSession, document: SalesDocument) -> bool:
+    return await confirmed_dispatch(db, document) is not None
+
+
+async def check_matches_dispatch(db: AsyncSession, document: SalesDocument, warehouse_id: UUID, lines: list[tuple[UUID, Decimal]]):
+    """Una entrega que viene de una salida confirmada lleva exactamente lo que salió y del mismo almacén."""
+    dispatch = await confirmed_dispatch(db, document)
+    if dispatch is None:
+        return
+    shipped = sorted((line.product_id, line.quantity.normalize()) for line in await lines_of(db, dispatch.id))
+    if warehouse_id != dispatch.warehouse_id or shipped != sorted((product, Decimal(quantity).normalize()) for product, quantity in lines):
+        raise DocumentError(f"Esta nota viene de {label(dispatch)}: debe llevar los mismos productos, cantidades y almacén. "
+                            "Para cambiarlos, anula y rehaz la nota de salida.")
 
 
 async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool = True):
+    await lock_tenant(db, document.tenant_id)
+    await db.refresh(document)
     if document.status != DocumentStatus.DRAFT:
         raise DocumentError(f"{label(document)} ya está {'confirmado' if document.status == DocumentStatus.CONFIRMED else 'anulado'}.")
     lines = await lines_of(db, document.id)
     if not lines:
         raise DocumentError("El documento no tiene productos.")
+    if document.payment_method == PaymentMethod.FINANCED:
+        document.igtf_applies = False  # la financiadora cobra las cuotas; el total financiado no lleva IGTF
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CREDIT:
         customer = await db.get(Customer, document.customer_id)
         if document.due_date is None and customer.credit_days:
@@ -107,12 +143,24 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
             if owed + amount > customer.credit_limit:
                 raise DocumentError(f"{customer.name} supera su límite de crédito de ${customer.credit_limit:,.2f}: debe ${owed:,.2f} "
                                     f"y esta nota suma ${amount:,.2f}. Cobra antes o sube el límite en su ficha.")
+    source = await db.get(SalesDocument, document.source_id) if document.source_id else None
+    if source is not None and source.kind == DocumentKind.ORDER and document.kind in {DocumentKind.DISPATCH, DocumentKind.INVOICE}:
+        # documentos de antes de la regla «salida o entrega directa»: el pedido no puede descontar por las dos vías
+        other = DocumentKind.INVOICE if document.kind == DocumentKind.DISPATCH else DocumentKind.DISPATCH
+        sibling = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == source.id, SalesDocument.kind == other,
+                                                             SalesDocument.status != DocumentStatus.CANCELLED,
+                                                             SalesDocument.id != document.id).limit(1))
+        if sibling is not None:
+            raise DocumentError(f"{label(source)} también tiene {label(sibling)}. Anula uno de los dos: el pedido se despacha por nota "
+                                "de salida o se entrega directo, no ambos.")
+    if document.kind == DocumentKind.INVOICE:
+        await check_matches_dispatch(db, document, document.warehouse_id, [(line.product_id, line.quantity) for line in lines])
     moves_stock = document.kind == DocumentKind.DISPATCH or (
         document.kind == DocumentKind.INVOICE and not await dispatched_before(db, document))
     if moves_stock:
         for line in lines:
             product = await db.get(Product, line.product_id)
-            await move_stock(db, document.tenant_id, product, document.warehouse_id, -line.quantity, product.unit_cost,
+            await move_stock(db, document.tenant_id, product, document.warehouse_id, -line.quantity, None,
                              "dispatch", document.id, label(document))
             line.unit_cost = product.unit_cost
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.FINANCED:
@@ -122,10 +170,13 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
         customer = await db.get(Customer, document.customer_id)
         products = {item.id: item for item in await db.scalars(select(Product).where(Product.id.in_([line.product_id for line in lines])))}
         # La venta financiada usa precios netos con IVA: es lo que el cliente paga en cuotas.
-        sale = await create_financed_sale(db, document.tenant_id, provider, customer.name, label(document), document.doc_date, [{
+        try:
+            sale = await create_financed_sale(db, document.tenant_id, provider, customer.name, label(document), document.doc_date, [{
             "sku": products[line.product_id].sku, "product_name": line.description, "quantity": line.quantity,
             "unit_price": line.unit_price * (1 - line.discount_pct / 100) * (1 + line.tax_rate / 100), "unit_cost": line.unit_cost,
-        } for line in lines], document.exchange_rate)
+        } for line in lines], document.exchange_rate, total=totals(lines, False, document.exchange_rate)["total"])
+        except ValueError as error:
+            raise DocumentError(str(error)) from None
         document.financed_sale_id = sale.id
     document.status = DocumentStatus.CONFIRMED
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CASH:
@@ -136,16 +187,27 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
         divisas = document.igtf_applies  # con IGTF el cliente pagó en divisas; si no, en Bs
         await register_payment(db, document.tenant_id, document.customer_id, document.doc_date, document.doc_date,
                                "USD" if divisas else "VES", total if divisas else money(total * document.exchange_rate),
-                               document.exchange_rate, CASH_METHOD, label(document), allocations=[(document.id, total)])
+                               document.exchange_rate, CASH_METHOD, label(document), allocations=[(document.id, total)],
+                               source_document_id=document.id)
 
 
 async def cancel(db: AsyncSession, document: SalesDocument):
+    await lock_tenant(db, document.tenant_id)
+    await db.refresh(document)
     if document.status == DocumentStatus.CANCELLED:
         raise DocumentError(f"{label(document)} ya está anulado.")
     child = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == document.id,
                                                        SalesDocument.status != DocumentStatus.CANCELLED).limit(1))
     if child is not None:
         raise DocumentError(f"Primero anula {label(child)}, que sale de este documento.")
+    if document.financed_sale_id:
+        from app.models import FinancedInstallment
+
+        paid = await db.scalar(select(func.count()).select_from(FinancedInstallment).where(
+            FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.paid_date.is_not(None)))
+        if paid:  # no se borran cobros sin dejar rastro: primero se deshacen, a la vista, en Ventas financiadas
+            raise DocumentError(f"{label(document)} tiene {paid} {'cuota cobrada' if paid == 1 else 'cuotas cobradas'} (incluida la inicial, si se cobró). "
+                                "Deshaz esos cobros en Ventas financiadas y luego anula la nota.")
     if document.kind == DocumentKind.INVOICE:
         from app.services.receivables import release_invoice
 
@@ -161,8 +223,18 @@ async def cancel(db: AsyncSession, document: SalesDocument):
 
 
 async def convert(db: AsyncSession, source: SalesDocument, kind: DocumentKind, rate: Decimal, rate_source: str, doc_date) -> SalesDocument:
+    await lock_tenant(db, source.tenant_id)
+    await db.refresh(source)
     if kind not in NEXT[source.kind]:
         raise DocumentError(f"{label(source)} no se puede convertir en ese documento.")
+    if source.kind == DocumentKind.ORDER:  # un pedido se despacha por nota de salida o se entrega directo, nunca ambos
+        other = DocumentKind.DISPATCH if kind == DocumentKind.INVOICE else DocumentKind.INVOICE
+        sibling = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == source.id, SalesDocument.kind == other,
+                                                             SalesDocument.status != DocumentStatus.CANCELLED).limit(1))
+        if sibling is not None:
+            raise DocumentError(f"{label(source)} ya tiene {label(sibling)}. "
+                                + ("Haz la nota de entrega desde esa nota de salida." if other == DocumentKind.DISPATCH
+                                   else "Anúlala primero si quieres despacharlo con nota de salida."))
     if source.status == DocumentStatus.CANCELLED:
         raise DocumentError(f"{label(source)} está anulado.")
     # Un documento genera a lo sumo uno vigente de cada tipo: así no se duplican ventas ni salidas de inventario.

@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from app.services.excel_import import day, key, number, open_book
 
@@ -58,12 +58,13 @@ class ProductRow:
     sku: str
     name: str
     category: str
-    cost: Decimal
+    cost: Decimal | None  # vacío: se conserva el costo actual
     price: Decimal
     wholesale_price: Decimal | None
     tax_rate: Decimal | None
-    stock: dict[str, Decimal] = field(default_factory=dict)
+    stock: dict[str, Decimal] = field(default_factory=dict)  # sin columna o celda vacía: no se toca la existencia
     min_stock: Decimal | None = None
+    coded: bool = True  # el archivo trae el código; si no, se busca por nombre
 
 
 @dataclass
@@ -138,29 +139,52 @@ def sku_for(name: str, used: set[str]) -> str:
     return sku
 
 
+def amount(value, where: str, label: str, required: bool = False) -> Decimal | None:
+    """Número no negativo; vacío devuelve None (o error si es obligatorio)."""
+    if value in (None, "") or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise ValueError(f"{where}: falta {label}.")
+        return None
+    result = number(value, f"{where}, {label}")
+    if not result.is_finite():
+        raise ValueError(f"{where}: {label} «{value}» no es un número.")
+    if result < 0 or result > Decimal("1e12"):
+        raise ValueError(f"{where}: {label} no puede ser negativo ni tan grande ({value}).")
+    return result
+
+
 def products(content: bytes) -> list[ProductRow]:
+    rows = list(table(content, "productos"))
+    explicit = {text(row.get("sku")) for _, row in rows} - {None}  # los códigos del archivo se reservan antes de generar otros
     result: dict[str, ProductRow] = {}
-    for line, row in table(content, "productos"):
+    for line, row in rows:
         where = f"Fila {line}"
         name = text(row.get("name"))
         if not name:
             raise ValueError(f"{where}: falta el nombre del producto.")
-        sku = text(row.get("sku")) or next((item.sku for item in result.values() if key(item.name) == key(name)), None) \
-            or sku_for(name, set(result))
-        warehouse = text(row.get("warehouse")) or "Principal"
-        stock = number(row.get("stock"), where)
-        if sku in result:  # el mismo producto en otro almacén suma existencia
-            result[sku].stock[warehouse] = result[sku].stock.get(warehouse, Decimal(0)) + stock
-            continue
-        wholesale = row.get("wholesale_price")
-        tax = row.get("tax_rate")
-        tax_rate = None if tax in (None, "") else number(tax, where)
+        # Cada fila se valida completa, aunque sea otro almacén del mismo producto.
+        price = amount(row.get("price"), where, "el precio", required=True)
+        cost, wholesale = amount(row.get("cost"), where, "el costo"), amount(row.get("wholesale_price"), where, "el precio mayor")
+        minimum = amount(row.get("min_stock"), where, "el stock mínimo")
+        stock = amount(row.get("stock"), where, "la existencia")
+        tax_rate = amount(row.get("tax_rate"), where, "el IVA")
         if tax_rate is not None and 0 < tax_rate < 1:
             tax_rate *= 100  # 0,16 en vez de 16
-        minimum = row.get("min_stock")
-        result[sku] = ProductRow(sku, name, text(row.get("category")) or "Sin categoría", number(row.get("cost"), where),
-                                 number(row.get("price"), where), None if wholesale in (None, "") else number(wholesale, where),
-                                 tax_rate, {warehouse: stock}, None if minimum in (None, "") else number(minimum, where))
+        if tax_rate is not None and tax_rate > 100:
+            raise ValueError(f"{where}: el IVA debe estar entre 0 y 100.")
+        code = text(row.get("sku"))
+        sku = code or next((item.sku for item in result.values() if not item.coded and key(item.name) == key(name)), None) \
+            or sku_for(name, set(result) | explicit)
+        warehouse = text(row.get("warehouse")) or "Principal"
+        if sku in result:  # el mismo producto en otro almacén suma existencia
+            if cost is not None and result[sku].cost is not None and cost != result[sku].cost:
+                raise ValueError(f"{where}: {sku} tiene costos distintos en el archivo ({result[sku].cost} y {cost}). Usa un solo costo.")
+            result[sku].cost = result[sku].cost if result[sku].cost is not None else cost
+            if stock is not None:
+                result[sku].stock[warehouse] = result[sku].stock.get(warehouse, Decimal(0)) + stock
+            continue
+        result[sku] = ProductRow(sku, name, text(row.get("category")) or "Sin categoría", cost, price, wholesale, tax_rate,
+                                 {} if stock is None else {warehouse: stock}, minimum, coded=code is not None)
     return list(result.values())
 
 
@@ -173,12 +197,12 @@ def customers(content: bytes) -> list[CustomerRow]:
             continue
         kind = key(row.get("price_list"))
         days = re.search(r"\d+", text(row.get("credit_days")) or "")  # "15", 15 o "Crédito 15 días"
-        limit = row.get("credit_limit")
+        limit = amount(row.get("credit_limit"), where, "el límite de crédito")
         result[key(name)] = CustomerRow(
             name=name, tax_id=text(row.get("tax_id")), phone=text(row.get("phone")), email=text(row.get("email")),
             address=text(row.get("address")), contact_name=text(row.get("contact_name")),
             price_list="wholesale" if "mayor" in kind or "wholesale" in kind else "retail",
-            credit_limit=None if limit in (None, "") else number(limit, where),
+            credit_limit=limit,
             credit_days=int(days.group()) if days else 0, notes=text(row.get("notes")))
     return list(result.values())
 
@@ -188,14 +212,24 @@ def balances(content: bytes) -> list[BalanceRow]:
     for line, row in table(content, "saldos"):
         where = f"Fila {line}"
         customer = text(row.get("customer"))
-        amount = number(row.get("balance"), where)
-        if not customer or amount <= 0:
+        balance = amount(row.get("balance"), where, "el saldo")
+        if not customer or not balance:
             continue
-        currency = key(row.get("currency"))
-        result.append(BalanceRow(customer, text(row.get("tax_id")), text(row.get("document")) or f"Saldo fila {line}",
+        raw = text(row.get("currency"))
+        currency = key(raw).replace(".", "") if raw else "usd"  # solo la celda vacía se toma como USD
+        if currency in {"usd", "$", "us$", "dolar", "dolares", "divisas"}:
+            currency = "USD"
+        elif currency in {"bs", "ves", "bolivar", "bolivares", "bsd", "bsf"}:
+            currency = "VES"
+        else:
+            raise ValueError(f"{where}: moneda «{row.get('currency')}» no reconocida. Usa USD o Bs.")
+        document = text(row.get("document")) or f"Saldo fila {line}"
+        if len(document) > 180:
+            raise ValueError(f"{where}: la referencia del documento es muy larga (máximo 180 caracteres).")
+        result.append(BalanceRow(customer, text(row.get("tax_id")), document,
                                  day(row["doc_date"], where) if row.get("doc_date") not in (None, "") else None,
                                  day(row["due_date"], where) if row.get("due_date") not in (None, "") else None,
-                                 amount, "VES" if currency in {"bs", "ves", "bolivares", "bs.", "bsd"} else "USD"))
+                                 balance, currency))
     return result
 
 
@@ -223,6 +257,14 @@ def template(kind: str) -> bytes:
     return output.getvalue()
 
 
+def as_text(sheet):
+    """Un texto que empieza con «=» es una fórmula para Excel: se guarda como texto para que no se ejecute al abrirlo."""
+    for row in sheet.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.data_type = "s"
+
+
 def inventory_book(rows: list[tuple]) -> bytes:
     """El inventario actual en el mismo formato de la plantilla: se corrige el conteo y se vuelve a subir."""
     book = Workbook()
@@ -231,6 +273,7 @@ def inventory_book(rows: list[tuple]) -> bytes:
     sheet.append(PRODUCT_HEADERS)
     for row in rows:
         sheet.append(row)
+    as_text(sheet)
     output = BytesIO()
     book.save(output)
     return output.getvalue()
@@ -258,6 +301,30 @@ if __name__ == "__main__":  # autoprueba con las plantillas y un archivo estilo 
     assert rows[0].price == Decimal("1.50")
     people = customers(workbook([("Nombre", "Teléfono", "Documento"), ("José Gómez", 4141234567.0, 12345678), (None, None, None)]))
     assert people[0].phone == "4141234567" and people[0].tax_id == "12345678" and people[0].credit_limit is None
+    only_prices = products(workbook([("Nombre", "Precio"), ("Arroz", 2)]))[0]
+    assert only_prices.stock == {} and only_prices.cost is None and not only_prices.coded  # no borra existencia ni costo
+    for bad in ([("Nombre", "Precio"), ("Arroz", -1)], [("Nombre", "Precio", "Cantidad"), ("Arroz", 1, -5)]):
+        try:
+            products(workbook(bad))
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    try:
+        balances(workbook([("Cliente", "Saldo", "Moneda"), ("Ana", 10, "EUR")]))
+        raise AssertionError
+    except ValueError:
+        pass
+    for bad_file in ([("Cliente", "Saldo", "Moneda"), ("Ana", 10, "€")], [("Nombre", "Precio"), ("Arroz", "NaN")],
+                     [("SKU", "Nombre", "Precio", "IVA"), ("X", "Uno", 1, 16), ("X", "Uno", 1, 150)]):
+        try:
+            (balances if bad_file[0][0] == "Cliente" else products)(workbook(bad_file))
+            raise AssertionError(bad_file)
+        except ValueError:
+            pass
+    mixed = products(workbook([("SKU", "Nombre", "Precio"), (None, "Arroz", 1), ("ARROZ", "Arroz premium", 2)]))
+    assert sorted(item.sku for item in mixed) == ["ARROZ", "ARROZ-2"] and next(item for item in mixed if item.sku == "ARROZ").coded
+    formula = load_workbook(BytesIO(inventory_book([("=1+1", "x", "c", 1, 2, None, 16, 3, "P", None)]))).active["A2"]
+    assert formula.data_type == "s" and formula.value == "=1+1"
     debts = balances(workbook([("Cliente", "Deuda", "Fecha", "Moneda"), ("José Gómez", 35, "01/12/2026", "Bs"), ("Otro", 0, None, None)]))
     assert len(debts) == 1 and debts[0].currency == "VES" and debts[0].doc_date == date(2026, 12, 1)
     try:

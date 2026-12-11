@@ -3,7 +3,7 @@ del día de pago; el riesgo real es el dólar paralelo (Binance), que sube más 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -22,13 +22,16 @@ class Installment:
 
 def schedule(price: Decimal, base_rate: Decimal, sale_date: date, down_pct: Decimal, count: int, interval: int) -> list[Installment]:
     """Inicial (cuota 0) el día de la venta y cuotas iguales en USD cada `interval` días."""
-    down = (price * down_pct / 100).quantize(CENT)
-    rest = price - down
-    each = (rest / count).quantize(CENT)
-    items = [Installment(0, sale_date, down, (down * base_rate).quantize(CENT))] if down > 0 else []
+    price = price.quantize(CENT, ROUND_HALF_UP)
+    down = (price * down_pct / 100).quantize(CENT, ROUND_HALF_UP)  # igual que la caja: mitad hacia arriba
+    # Reparto en céntimos enteros: las primeras cuotas llevan el céntimo que sobra; nunca hay cuotas negativas ni en cero.
+    each, extra = divmod(int((price - down) * 100), count)
+    items = [Installment(0, sale_date, down, (down * base_rate).quantize(CENT, ROUND_HALF_UP))] if down > 0 else []
     for number in range(1, count + 1):
-        amount = rest - each * (count - 1) if number == count else each  # la última absorbe el redondeo
-        items.append(Installment(number, sale_date + timedelta(days=interval * number), amount, (amount * base_rate).quantize(CENT)))
+        amount = Decimal(each + (1 if number <= extra else 0)) / 100
+        if amount > 0:
+            items.append(Installment(number, sale_date + timedelta(days=interval * number), amount,
+                                     (amount * base_rate).quantize(CENT, ROUND_HALF_UP)))
     return items
 
 
@@ -110,13 +113,14 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
 
 async def create_financed_sale(db, tenant_id, provider, customer_name: str, reference: str | None, sale_date: date,
                                lines: list[dict], base_rate: Decimal, down_pct: Decimal | None = None,
-                               count: int | None = None, interval: int | None = None):
+                               count: int | None = None, interval: int | None = None, total: Decimal | None = None):
     """Guarda la venta financiada con sus líneas y su calendario de cuotas en Bs. No hace commit."""
     from app.models import FinancedInstallment, FinancedSale, FinancedSaleLine
 
-    price = sum((line["quantity"] * line["unit_price"] for line in lines), ZERO)
-    if price <= 0:
-        raise ValueError("El precio total debe ser mayor que cero.")
+    # El calendario sale del total de la nota de entrega (ya redondeado), no de la suma bruta de las líneas.
+    price = total if total is not None else sum((line["quantity"] * line["unit_price"] for line in lines), ZERO)
+    if price.quantize(CENT) < CENT:
+        raise ValueError("El precio total debe ser de al menos un céntimo.")
     sale = FinancedSale(tenant_id=tenant_id, provider_id=provider.id, customer_name=customer_name, reference=reference,
                         sale_date=sale_date, commission_pct=provider.commission_pct, base_rate=base_rate)
     db.add(sale)
@@ -150,6 +154,10 @@ if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD
     assert q(r[0]["usd_binance"]) == q(D("18032.35") / D("1079.18")) and s["status"] == "paid" and s["pending_usd"] == 0
     assert q(s["exchange_loss_binance"]) == q(s["collected_usd_bcv"] - s["collected_usd_binance"]) and s["exchange_loss_binance"] > 0
     assert q(s["gap_loss_binance"]) == D("11.57")
+    tiny = schedule(D("0.06"), D(900), sale, D(0), 10, 14)
+    assert [item.amount_usd for item in tiny] == [D("0.01")] * 6 and all(item.amount_usd > 0 for item in tiny)
+    assert [item.number for item in schedule(D(100), D(900), sale, D(100), 3, 14)] == [0]  # inicial del 100 %: sin cuotas en cero
+    assert sum(item.amount_usd for item in schedule(D(100), D(900), sale, D(0), 3, 14)) == 100
     late = schedule(D(100), D(900), sale, D(40), 3, 14)
     assert [item.amount_usd for item in late] == [40, 20, 20, 20] and sum(item.amount_bs for item in late) == D(90000)
     status = margin(D(100), D(70), D(0), D(900), sale, late, bcv_rates.get, binance_rates.get, today=date(2026, 11, 20))["summary"]

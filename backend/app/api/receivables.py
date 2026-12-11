@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.operations import module_access, owned
 from app.core.access import business_today
@@ -42,7 +42,11 @@ class PaymentIn(BaseModel):
 async def summary(ctx=Depends(access)):
     user, tenant, db = ctx
     rows = await invoices(db, tenant.id, business_today())
-    return {"buckets": BUCKETS, **aging(rows), "invoices": rows}
+    today = business_today()
+    amount, count = (await db.execute(select(func.coalesce(func.sum(Payment.amount_usd), 0), func.count()).where(
+        Payment.tenant_id == tenant.id, Payment.is_cancelled.is_(False), Payment.paid_date >= today.replace(day=1),
+        Payment.paid_date <= today))).one()
+    return {"buckets": BUCKETS, **aging(rows), "invoices": rows, "month_collected": {"amount_usd": amount, "count": count}}
 
 
 @router.get("/clientes/{customer_id}")
@@ -57,7 +61,8 @@ async def customer_statement(customer_id: UUID, ctx=Depends(access)):
 async def payments(ctx=Depends(access)):
     user, tenant, db = ctx
     items = list(await db.execute(select(Payment, Customer.name).join(Customer, Customer.id == Payment.customer_id)
-                                  .where(Payment.tenant_id == tenant.id).order_by(Payment.number.desc()).limit(300)))
+                                  .where(Payment.tenant_id == tenant.id).order_by(Payment.number.desc()).limit(2000)))
+    # shortcut: lista los últimos 2000 cobros; paginar en el servidor si una empresa pasa de ahí
     applied, used = {}, {}
     if items:
         for allocation, document in await db.execute(select(PaymentAllocation, SalesDocument).join(

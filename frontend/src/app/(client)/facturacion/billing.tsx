@@ -85,8 +85,9 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
-    Promise.all([api<Customer[]>("/facturacion/clientes", { signal }), api<Product[]>("/almacen/productos", { signal }),
-      api<Named[]>("/almacen/almacenes", { signal }), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => [])])
+    // Sin el módulo de almacén igual se ven los clientes; el editor avisa que faltan productos.
+    Promise.all([api<Customer[]>("/facturacion/clientes", { signal }), api<Product[]>("/almacen/productos", { signal }).catch(() => [] as Product[]),
+      api<Named[]>("/almacen/almacenes", { signal }).catch(() => [] as Named[]), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => [])])
       .then(([customers, products, warehouses, providers]) => setCatalog({ customers, products, warehouses, providers }))
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
@@ -107,7 +108,7 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
       : tab === "clientes" ? <Customers customers={catalog.customers} onSaved={reload} />
       : <>
         {open === "new" ? <Editor kind={tab} catalog={catalog} onClose={() => setOpen(null)} onSaved={(id) => { setOpen(id); reload(); }} />
-          : open ? <Viewer id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
+          : open ? <Viewer key={open} id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
           : <Button className="justify-self-start" onClick={() => setOpen("new")}><span aria-hidden="true">＋</span> {newLabel(tab)}</Button>}
         <Card className="grid gap-3"><h2>{kinds[tab].plural}</h2>
           {!rows ? <KortexSpinner label="Cargando documentos…" /> : rows.length ? <div className="overflow-x-auto"><table className="data-table">

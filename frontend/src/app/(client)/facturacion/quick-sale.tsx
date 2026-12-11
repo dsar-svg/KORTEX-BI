@@ -19,6 +19,7 @@ type Provider = { id: string; name: string; down_payment_pct: number; installmen
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
 const STORE_KEY = "kortex-caja-almacen";  // y el almacén de esta caja
+const PENDING_KEY = "kortex-caja-intento";  // intento de venta enviado y aún sin respuesta
 
 // Caja al detal: buscar o escanear, cobrar y listo. Crea la nota de entrega confirmada, descuenta inventario y registra el cobro.
 export function QuickSale() {
@@ -42,6 +43,9 @@ export function QuickSale() {
   const [active, setActive] = useState(0);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerId, setProviderId] = useState("");  // vacío: venta de contado
+  // Venta enviada sin respuesta (se cayó la conexión o se recargó la página): se avisa antes de cobrar otra vez.
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => { if (localStorage.getItem(PENDING_KEY)) setPending("La última venta de esta caja quedó sin respuesta y pudo haberse registrado. Revisa Notas de entrega antes de cobrarla otra vez."); }, []);
   const [received, setReceived] = useState("");
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -76,16 +80,20 @@ export function QuickSale() {
     if (!text || !products) return [];
     return products.filter((item) => item.sku.toLowerCase().includes(text) || item.name.toLowerCase().includes(text)).slice(0, 8);
   }, [query, products]);
-  const total = items.reduce((sum, item) => sum + item.quantity * item.unit_price * (1 + item.product.tax_rate / 100), 0);
+  // Redondeo a céntimos «mitad hacia arriba» como Decimal en el servidor: 10,075 → 10,08 aunque el binario guarde 10,07499…
+  const cents = (value: number) => Math.round(Number((value * 100).toFixed(6))) / 100;
+  const subtotal = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
+  const tax = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price * item.product.tax_rate / 100, 0));
+  const total = subtotal + tax;
   const provider = providers.find((item) => item.id === providerId);
   // Con financiadora el cliente solo paga aquí la inicial (si la hay); el resto lo cobra la app.
   // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
-  const downPayment = provider ? Math.round(total * provider.down_payment_pct) / 100 : 0;
-  const downBs = rate ? Math.round(downPayment * rate * 100) / 100 : 0;
+  const downPayment = provider ? cents(total * provider.down_payment_pct / 100) : 0;
+  const downBs = rate ? cents(downPayment * rate) : 0;
   const paying = !provider || downPayment > 0;
   const usd = paying && usdMethods.has(method);
-  const igtf = usd && !provider ? total * 0.03 : 0;
-  const due = Math.round((total + igtf) * 100) / 100; // igual que el servidor: USD a centavos y luego a Bs
+  const igtf = usd && !provider ? cents(total * 0.03) : 0;
+  const due = cents(total + igtf); // igual que el servidor: USD a centavos y luego a Bs
   const dueBs = rate ? Math.round(due * rate * 100) / 100 : null;
   const available = (product: Product) => Number(product.stock[warehouseName] ?? 0);
   const short = items.filter((item) => item.quantity > available(item.product));
@@ -131,22 +139,39 @@ export function QuickSale() {
   }
   async function charge(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;  // Ctrl+Enter repetido no cobra dos veces
     if (!items.length) { setError("Agrega al menos un producto."); return; }
+    if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
+    if (change != null && change < 0) { setError("Lo recibido no alcanza para cobrar."); return; }
     if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
     setBusy(true); setError("");
+    // El mismo carrito reenviado usa el mismo identificador: el servidor devuelve la venta ya hecha en vez de repetirla.
+    const signature = JSON.stringify([warehouseId, items.map((item) => [item.product.id, item.quantity])]);
+    const saved = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "null") as { attempt: string; signature: string } | null;
+    const attempt = saved?.signature === signature ? saved.attempt : crypto.randomUUID();
+    localStorage.setItem(PENDING_KEY, JSON.stringify({ attempt, signature }));
     try {
       const result = await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify({
-        customer_id: customerId || null, warehouse_id: warehouseId, currency: usd ? "USD" : "VES", provider_id: providerId || null,
+        customer_id: customerId || null, warehouse_id: warehouseId, currency: usd ? "USD" : "VES", provider_id: providerId || null, attempt_id: attempt,
         method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
         lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) }) });
+      localStorage.removeItem(PENDING_KEY); setPending(null);
       setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
       setProducts(await api<Product[]>("/almacen/productos"));
-    } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); search.current?.focus(); }
+    } catch (reason) {
+      const message = (reason as Error).message;
+      // con respuesta del servidor (stock, forma de pago…) no se registró nada; sin respuesta, el intento queda pendiente
+      if (!/API de KÓRTEX no está disponible|failed to fetch|network|\bred\b/i.test(message)) localStorage.removeItem(PENDING_KEY);
+      setError(message);
+    } finally { setBusy(false); search.current?.focus(); }
   }
 
   if (!products) return <main className="workspace">{error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Abriendo caja…" />}</main>;
   return <main className="workspace grid gap-5 xl:grid-cols-[3fr_2fr]">
     <GettingStarted key={done?.id} className="xl:col-span-2" />
+    {pending && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3 xl:col-span-2">{pending}
+      <span className="flex gap-2"><Link className="font-semibold underline" href="/facturacion/entregas">Ver notas de entrega</Link>
+        <button type="button" className="font-semibold underline" onClick={() => { localStorage.removeItem(PENDING_KEY); setPending(null); }}>Ya revisé</button></span></div>}
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2>Venta rápida</h2>
