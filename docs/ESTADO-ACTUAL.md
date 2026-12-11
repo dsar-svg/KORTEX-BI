@@ -174,7 +174,7 @@ Pendientes de Ventas financiadas y migración:
 
 ## Revisión independiente (diciembre 2026)
 
-Codex revisó los módulos de Operación en cinco rondas (25, 14, 14, 8 y 8 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
+Codex revisó los módulos de Operación en seis rondas (25, 14, 14, 8, 8 y 8 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
 
 - El proxy del portal del cliente bloqueaba en producción todas las rutas de Operación.
 - Operaciones simultáneas: un bloqueo por empresa serializa inventario, documentos, cobros e importaciones.
@@ -189,6 +189,8 @@ Decisiones que siguen vigentes:
 - La página del BCV se lee sin verificar su certificado, porque su cadena está incompleta. Una tasa automática se rechaza si varía más de 25 %, si es inválida o si su fecha está a más de 4 días, y nunca sobrescribe una tasa guardada.
 
 Pendientes menores:
+
+- Los arreglos de la sexta ronda (commit `0e94056`) están probados pero Codex no los revisó. Si se quiere, pedir una séptima revisión antes de seguir.
 
 - Registrar la moneda en que se pagó la inicial de una venta financiada.
 - Una consulta de financiadoras para quien tiene facturación pero no finanzas.
