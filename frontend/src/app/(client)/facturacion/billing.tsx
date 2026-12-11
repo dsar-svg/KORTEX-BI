@@ -28,7 +28,7 @@ export type Product = { id: string; sku: string; name: string; price: number; wh
 export const priceFor = (product: Product, customer?: Customer) =>
   customer?.price_list === "wholesale" && product.wholesale_price != null ? Number(product.wholesale_price) : Number(product.price);
 type Named = { id: string; name: string; channel?: "wholesale" | "retail" };
-type Line = { product_id: string; sku?: string; description: string; quantity: number; unit_price: number; discount_pct: number; tax_rate: number; unit_cost?: number };
+type Line = { product_id: string; sku?: string; description: string; quantity: number; unit_price: number; discount_pct: number; tax_rate: number; unit_cost?: number; source_line_id?: string | null };
 type Detail = Omit<Row, "customer"> & {
   customer: Customer; warehouse: Named; due_date: string | null; salesperson: string | null; rate_source: "bcv" | "custom"; exchange_rate: number;
   provider: Named | null; igtf_applies: boolean; notes: string | null; financed_sale_id: string | null; lines: Line[];
@@ -285,7 +285,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         due_date: form.get("due_date") || null, salesperson: form.get("salesperson") || null, rate_source: rateSource,
         exchange_rate: rateSource === "custom" ? Number(customRate) : null, payment_method: payment,
         provider_id: payment === "financed" ? providerId : null, igtf_applies: igtf, notes: form.get("notes") || null,
-        lines: lines.map(({ product_id, description, quantity, unit_price, discount_pct, tax_rate }) => ({ product_id, description, quantity, unit_price, discount_pct, tax_rate })) });
+        lines: lines.map(({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id }) => ({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id: source_line_id ?? null })) });
       const result = await api<{ id: string }>(initial ? `/facturacion/documentos/${initial.id}` : "/facturacion/documentos", { method: initial ? "PUT" : "POST", body });
       onSaved(result.id);
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }

@@ -7,8 +7,9 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (Customer, DocumentKind, DocumentStatus, FinancedSale, FinancingProvider, PaymentMethod, Product,
-                        SalesDocument, SalesDocumentLine, Stock, StockMove)
+from app.models import (Customer, DocumentKind, DocumentStatus, FinancedSale, FinancingProvider, InventoryLayer,
+                        InventoryLayerConsumption, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
+                        StockMove, Tenant)
 from app.services.financing import create_financed_sale
 
 ZERO = Decimal(0)
@@ -60,14 +61,71 @@ async def next_number(db: AsyncSession, tenant_id: UUID, kind: DocumentKind) -> 
     return (current or 0) + 1
 
 
+async def tenant_valuation(db: AsyncSession, tenant_id: UUID) -> str:
+    """Método de valuación vigente, leído después de adquirir el bloqueo de la empresa."""
+    return await db.scalar(select(Tenant.valuation_method).where(Tenant.id == tenant_id)) or "average"
+
+
+async def add_layer(db: AsyncSession, tenant_id: UUID, product_id: UUID, warehouse_id: UUID, quantity: Decimal,
+                    unit_cost: Decimal, purchase_id: UUID | None = None, is_baseline: bool = False,
+                    move_id: UUID | None = None) -> InventoryLayer:
+    current = await db.scalar(select(func.max(InventoryLayer.seq)).where(
+        InventoryLayer.tenant_id == tenant_id, InventoryLayer.product_id == product_id))
+    layer = InventoryLayer(tenant_id=tenant_id, product_id=product_id, warehouse_id=warehouse_id,
+                           purchase_id=purchase_id, move_id=move_id, quantity_in=quantity, remaining=quantity,
+                           unit_cost=unit_cost, seq=(current or 0) + 1, is_baseline=is_baseline, active=True)
+    db.add(layer)
+    await db.flush()
+    return layer
+
+
+async def refresh_layer_cost(db: AsyncSession, tenant_id: UUID, product: Product):
+    remaining_value = await db.scalar(select(func.coalesce(func.sum(InventoryLayer.remaining * InventoryLayer.unit_cost), 0))
+                                      .where(InventoryLayer.tenant_id == tenant_id, InventoryLayer.product_id == product.id,
+                                             InventoryLayer.active.is_(True)))
+    remaining_qty = await db.scalar(select(func.coalesce(func.sum(InventoryLayer.remaining), 0))
+                                    .where(InventoryLayer.tenant_id == tenant_id, InventoryLayer.product_id == product.id,
+                                           InventoryLayer.active.is_(True)))
+    if remaining_qty > 0:
+        product.unit_cost = remaining_value / remaining_qty
+
+
+async def consume_layers(db: AsyncSession, tenant_id: UUID, product: Product, needed: Decimal, method: str,
+                         move_id: UUID) -> Decimal:
+    """Descuenta `needed` de las capas activas (FIFO: menor seq; LIFO: mayor seq) y devuelve el costo unitario efectivo."""
+    layers = list(await db.scalars(select(InventoryLayer).where(
+        InventoryLayer.tenant_id == tenant_id, InventoryLayer.product_id == product.id,
+        InventoryLayer.active.is_(True), InventoryLayer.remaining > 0)
+        .order_by(InventoryLayer.seq.asc() if method == "fifo" else InventoryLayer.seq.desc()).with_for_update()))
+    left = needed
+    total_value = ZERO
+    for layer in layers:
+        if left <= 0:
+            break
+        take = min(left, layer.remaining)
+        layer.remaining -= take
+        total_value += take * layer.unit_cost
+        left -= take
+        db.add(InventoryLayerConsumption(layer_id=layer.id, move_id=move_id, quantity=take, unit_cost=layer.unit_cost))
+    if left > 0:
+        raise DocumentError(f"No hay capas de costo suficientes de {product.sku} · {product.name}.")
+    await refresh_layer_cost(db, tenant_id, product)
+    return total_value / needed
+
+
 async def move_stock(db: AsyncSession, tenant_id: UUID, product: Product, warehouse_id: UUID, quantity: Decimal,
-                     unit_cost: Decimal | None, kind: str, document_id: UUID | None = None, note: str | None = None):
-    """Suma `quantity` (negativa para salidas) a la existencia. Las entradas recalculan el costo promedio.
-    `unit_cost` vacío usa el costo promedio vigente, leído ya con el bloqueo."""
+                     unit_cost: Decimal | None, kind: str, document_id: UUID | None = None, note: str | None = None,
+                     purchase_id: UUID | None = None, skip_layers: bool = False) -> Decimal:
+    """Suma `quantity` (negativa para salidas) a la existencia y devuelve el costo unitario efectivo del movimiento.
+    En FIFO/LIFO las entradas crean capas y las salidas las consumen; en Promedio se usa el costo promedio ponderado."""
     await lock_tenant(db, tenant_id)
+    quantum = Decimal("0.0001")
+    if quantity != quantity.quantize(quantum) or (unit_cost is not None and unit_cost != unit_cost.quantize(quantum)):
+        raise DocumentError("Las cantidades y los costos admiten hasta 4 decimales.")
+    valuation = await tenant_valuation(db, tenant_id)
     fresh = db.info.setdefault("cost_refreshed", set())
     if product.id is not None and product.id not in fresh and product in db and product not in db.new:
-        await db.refresh(product, ["unit_cost"])  # costo vigente tras el bloqueo; después se usan los promedios de esta transacción
+        await db.refresh(product, ["unit_cost"])
     if product.id is not None:
         fresh.add(product.id)
     if unit_cost is None:
@@ -79,13 +137,28 @@ async def move_stock(db: AsyncSession, tenant_id: UUID, product: Product, wareho
     if stock.quantity + quantity < 0:
         raise DocumentError(f"No hay existencia suficiente de {product.sku} · {product.name}: "
                             f"quedan {stock.quantity.normalize():f} y se piden {(-quantity).normalize():f}.")
-    if quantity > 0 and kind in {"entry", "import"}:
-        on_hand = await db.scalar(select(func.coalesce(func.sum(Stock.quantity), 0)).where(Stock.product_id == product.id))
-        if on_hand + quantity > 0:
-            product.unit_cost = (max(on_hand, ZERO) * product.unit_cost + quantity * unit_cost) / (max(on_hand, ZERO) + quantity)
+    effective = unit_cost
+    on_hand = await db.scalar(select(func.coalesce(func.sum(Stock.quantity), 0)).where(Stock.product_id == product.id)) if quantity > 0 else ZERO
     stock.quantity += quantity
-    db.add(StockMove(tenant_id=tenant_id, product_id=product.id, warehouse_id=warehouse_id, quantity=quantity,
-                     unit_cost=unit_cost, kind=kind, document_id=document_id, note=note))
+    move = StockMove(tenant_id=tenant_id, product_id=product.id, warehouse_id=warehouse_id, quantity=quantity,
+                     unit_cost=unit_cost, kind=kind, document_id=document_id, purchase_id=purchase_id, note=note)
+    db.add(move)
+    if quantity > 0 and kind in {"entry", "import", "purchase"}:
+        if valuation in {"fifo", "lifo"} and not skip_layers:
+            await db.flush()
+            await add_layer(db, tenant_id, product.id, warehouse_id, quantity, unit_cost, purchase_id=purchase_id, move_id=move.id)
+            await refresh_layer_cost(db, tenant_id, product)
+        elif on_hand + quantity > 0:
+            product.unit_cost = (max(on_hand, ZERO) * product.unit_cost + quantity * unit_cost) / (max(on_hand, ZERO) + quantity)
+    elif quantity > 0 and kind == "adjustment" and valuation in {"fifo", "lifo"} and not skip_layers:
+        await db.flush()
+        await add_layer(db, tenant_id, product.id, warehouse_id, quantity, unit_cost, move_id=move.id)
+        await refresh_layer_cost(db, tenant_id, product)
+    if quantity < 0 and valuation in {"fifo", "lifo"} and not skip_layers:
+        await db.flush()
+        effective = await consume_layers(db, tenant_id, product, -quantity, valuation, move.id)
+        move.unit_cost = effective
+    return effective
 
 
 async def lines_of(db: AsyncSession, document_id: UUID) -> list[SalesDocumentLine]:
@@ -169,9 +242,8 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
     if moves_stock:
         for line in lines:
             product = await db.get(Product, line.product_id)
-            await move_stock(db, document.tenant_id, product, document.warehouse_id, -line.quantity, None,
-                             "dispatch", document.id, label(document))
-            line.unit_cost = product.unit_cost
+            line.unit_cost = await move_stock(db, document.tenant_id, product, document.warehouse_id, -line.quantity, None,
+                                              "dispatch", document.id, label(document))
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.FINANCED:
         provider = await db.get(FinancingProvider, document.provider_id) if document.provider_id else None
         if provider is None or provider.tenant_id != document.tenant_id:
@@ -222,9 +294,29 @@ async def cancel(db: AsyncSession, document: SalesDocument):
 
         await release_invoice(db, document)
     moves = list(await db.scalars(select(StockMove).where(StockMove.document_id == document.id, StockMove.kind == "dispatch")))
-    for move in moves:
-        await move_stock(db, document.tenant_id, await db.get(Product, move.product_id), move.warehouse_id, -move.quantity,
-                         move.unit_cost, "return", document.id, f"Anulación {label(document)}")
+    if moves:
+        valuation = await tenant_valuation(db, document.tenant_id)
+        for move in moves:
+            if valuation in {"fifo", "lifo"}:
+                slices = list(await db.scalars(select(InventoryLayerConsumption).join(
+                    InventoryLayer, InventoryLayer.id == InventoryLayerConsumption.layer_id)
+                    .where(InventoryLayerConsumption.move_id == move.id).order_by(InventoryLayer.seq.asc())))
+                if slices:
+                    for item in slices:
+                        layer = await db.get(InventoryLayer, item.layer_id)
+                        if layer.active:
+                            layer.remaining += item.quantity
+                        else:
+                            await add_layer(db, document.tenant_id, move.product_id, layer.warehouse_id,
+                                            item.quantity, item.unit_cost)
+                else:
+                    await add_layer(db, document.tenant_id, move.product_id, move.warehouse_id,
+                                    -move.quantity, move.unit_cost)
+            product = await db.get(Product, move.product_id)
+            await move_stock(db, document.tenant_id, product, move.warehouse_id, -move.quantity,
+                             move.unit_cost, "return", document.id, f"Anulación {label(document)}", skip_layers=True)
+            if valuation in {"fifo", "lifo"}:
+                await refresh_layer_cost(db, document.tenant_id, product)
     if document.financed_sale_id:
         await db.execute(delete(FinancedSale).where(FinancedSale.id == document.financed_sale_id))
         document.financed_sale_id = None
@@ -256,7 +348,8 @@ async def convert(db: AsyncSession, source: SalesDocument, kind: DocumentKind, r
     await db.flush()
     db.add_all(SalesDocumentLine(document_id=target.id, position=line.position, product_id=line.product_id,
                                  description=line.description, quantity=line.quantity, unit_price=line.unit_price,
-                                 discount_pct=line.discount_pct, tax_rate=line.tax_rate, unit_cost=line.unit_cost)
+                                 discount_pct=line.discount_pct, tax_rate=line.tax_rate, unit_cost=line.unit_cost,
+                                 source_line_id=line.id)
                for line in await lines_of(db, source.id))
     return target
 

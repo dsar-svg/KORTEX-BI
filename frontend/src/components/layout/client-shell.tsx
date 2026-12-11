@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
 import { useLogout, useSession } from "./session";
-import { financedSalesPath, cashPlannerPath, channelLabels, labels, receivablesPath, routes, type Module, type SalesChannel } from "@/lib/api";
+import { financedSalesPath, cashPlannerPath, channelLabels, labels, purchasesPath, receivablesPath, routes, type Module, type SalesChannel } from "@/lib/api";
 import { businessDate, cn, localDate } from "@/lib/utils";
 import { KortexLogo } from "./kortex-logo";
 
@@ -34,6 +34,10 @@ const operationEntries: Entry[] = [
   { href: receivablesPath, label: "Cuentas por cobrar", icon: "wallet-money", module: "facturacion", sections: [
     { href: receivablesPath, label: "Resumen" }, { href: `${receivablesPath}/notas`, label: "Notas por cobrar" },
     { href: `${receivablesPath}/cobros`, label: "Cobros" }, { href: `${receivablesPath}/estado`, label: "Estado de cuenta" }] },
+  { href: purchasesPath, label: "Compras y proveedores", icon: "card", module: "facturacion", sections: [
+    { href: purchasesPath, label: "Resumen" }, { href: `${purchasesPath}/documentos`, label: "Compras" },
+    { href: `${purchasesPath}/por-pagar`, label: "Por pagar" }, { href: `${purchasesPath}/pagos`, label: "Pagos" },
+    { href: `${purchasesPath}/proveedores`, label: "Proveedores" }] },
   { href: financedSalesPath, label: "Ventas financiadas", icon: "calendar", module: "finanzas", sections: [
     { href: financedSalesPath, label: "Ventas" }, { href: `${financedSalesPath}/cuotas`, label: "Cuotas por cobrar" },
     { href: `${financedSalesPath}/productos`, label: "Por producto" },
@@ -101,7 +105,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const allowed = (item: Module) => session.modules.includes(item) || (item === "clientes" && lockedCustomers);
   const spaces: Record<Space, Entry[]> = {
     analisis: analysisModules.filter(allowed).map(moduleEntry),
-    operacion: operationEntries.filter((entry) => allowed(entry.module) && (entry.href !== financedSalesPath || session.can_view_margins)),
+    operacion: operationEntries.filter((entry) => allowed(entry.module) && ((entry.href !== financedSalesPath && entry.href !== purchasesPath) || session.can_view_margins)),
   };
   const both = spaces.analisis.length > 0 && spaces.operacion.length > 0;
   const shown = both ? spaces[space] : [...spaces.analisis, ...spaces.operacion];

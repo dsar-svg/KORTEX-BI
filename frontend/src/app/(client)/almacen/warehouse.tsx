@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
@@ -10,12 +11,12 @@ import { SolarIcon } from "@/components/ui/solar-icon";
 import { api, type DataRow } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 
-type Product = { id: string; sku: string; name: string; category: string; price: number; wholesale_price: number | null; tax_rate: number; is_active: boolean; unit_cost?: number; stock: Record<string, number>; on_hand: number; min_stock: number | null };
+type Product = { id: string; sku: string; name: string; category: string; price: number; wholesale_price: number | null; tax_rate: number; is_active: boolean; unit_cost?: number; can_edit_cost: boolean; stock: Record<string, number>; on_hand: number; min_stock: number | null };
 const low = (item: Product) => item.min_stock != null && Number(item.on_hand) <= Number(item.min_stock);
 type Warehouse = { id: string; name: string; channel: "wholesale" | "retail" };
 const channelLabel = { wholesale: "Mayor", retail: "Detal" } as const;
 export type Tab = "productos" | "movimientos" | "importar";
-const moveLabels: Record<string, string> = { import: "Carga por Excel", entry: "Ingreso", exit: "Egreso", adjustment: "Ajuste por conteo", dispatch: "Salida", return: "Devolución", transfer: "Traslado" };
+const moveLabels: Record<string, string> = { import: "Carga por Excel", entry: "Ingreso", exit: "Egreso", adjustment: "Ajuste por conteo", dispatch: "Salida", purchase: "Compra a proveedor", return: "Devolución", transfer: "Traslado" };
 
 export function WarehousePage({ tab }: { tab: Tab }) {
   const [products, setProducts] = useState<Product[]>();
@@ -61,9 +62,17 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   function submitProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const body = { sku: form.get("sku"), name: form.get("name"), category: form.get("category") || "Sin categoría", price: Number(form.get("price")), wholesale_price: form.get("wholesale_price") ? Number(form.get("wholesale_price")) : null,
-      unit_cost: Number(form.get("unit_cost") ?? editing?.unit_cost ?? 0), tax_rate: Number(form.get("tax_rate")), is_active: form.has("is_active"),
+    const body: Record<string, unknown> = { sku: form.get("sku"), name: form.get("name"), category: form.get("category") || "Sin categoría", price: Number(form.get("price")), wholesale_price: form.get("wholesale_price") ? Number(form.get("wholesale_price")) : null,
+      tax_rate: Number(form.get("tax_rate")), is_active: form.has("is_active"),
       min_stock: form.get("min_stock") ? Number(form.get("min_stock")) : null };
+    if (!editing) body.unit_cost = Number(form.get("unit_cost") ?? 0);
+    else if (editing.can_edit_cost) {
+      const nextCost = Number(form.get("unit_cost"));
+      if (Math.abs(nextCost - Number(editing.unit_cost ?? 0)) > 0.00001) {
+        body.unit_cost = nextCost;
+        body.base_unit_cost = Number(editing.unit_cost ?? 0);
+      }
+    }
     void send(editing ? `/almacen/productos/${editing.id}` : "/almacen/productos", editing ? "PUT" : "POST", body, "Producto guardado.");
   }
   function submitAdjustment(event: FormEvent<HTMLFormElement>) {
@@ -119,7 +128,9 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">Precio detal USD<input className="field" type="number" name="price" min="0" step="0.01" required defaultValue={editing?.price ?? ""} /></label>
           <label className="field-label">Precio mayor USD<input className="field" type="number" name="wholesale_price" min="0" step="0.01" placeholder="Igual al detal" defaultValue={editing?.wholesale_price ?? ""} /></label>
-          {can_view_margins && <label className="field-label">Costo USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" required defaultValue={editing?.unit_cost ?? ""} /></label>}
+          {can_view_margins && <label className="field-label">Costo USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" required defaultValue={editing?.unit_cost ?? ""}
+            disabled={editing ? !editing.can_edit_cost : products[0]?.can_edit_cost === false} />
+            {editing && !editing.can_edit_cost && <small className="text-xs text-muted">En FIFO/LIFO el costo lo calculan las compras.</small>}</label>}
           <label className="field-label">IVA %<select className="field" name="tax_rate" defaultValue={editing?.tax_rate ?? 16}>{[16, 8, 0].map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
           <label className="field-label">Existencia mínima<input className="field" type="number" name="min_stock" min="0" step="any" placeholder="Sin aviso" defaultValue={editing?.min_stock ?? ""} /></label>
         </div>
@@ -130,19 +141,20 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           <Button type="submit" disabled={busy}>Guardar producto</Button></div>
       </form>
       : panel === "ajuste" ? <form className="grid gap-3" onSubmit={submitAdjustment}>
+        <p className="rounded-xl bg-brand-soft p-3 text-sm">¿Compraste mercancía a un proveedor? Regístrala en <Link className="font-semibold text-primary underline" href="/compras/documentos?nuevo=1">Compras</Link> para que suba el inventario y quede la cuenta por pagar.</p>
         <label className="field-label">Producto<select className="field" name="product_id" required defaultValue={editing?.id}>
           {products.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">Almacén<select className="field" name="warehouse_id" required>{warehouses.map((item) => <option key={item.id} value={item.id}>{item.name} · {channelLabel[item.channel]}</option>)}</select></label>
           <label className="field-label">Tipo<select className="field" name="kind" value={kind} onChange={(event) => setKind(event.target.value)}>
-            <option value="entry">Ingreso (compra, devolución de cliente)</option><option value="exit">Egreso (consumo, merma, daño)</option>
+            <option value="entry">Ingreso manual (devolución de cliente o ajuste)</option><option value="exit">Egreso (consumo, merma, daño)</option>
             <option value="adjustment">Ajuste por conteo (+ o −)</option></select></label>
           <label className="field-label">Cantidad<input className="field" type="number" name="quantity" step="any" required min={kind === "adjustment" ? undefined : "0.0001"}
             placeholder={kind === "adjustment" ? "Ej.: 5 o -2" : "Ej.: 10"} /></label>
           {can_view_margins && kind === "entry" && <label className="field-label">Costo unitario USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" placeholder="Igual al promedio" /></label>}
         </div>
         <label className="field-label">Nota (opcional)<input className="field" name="note" maxLength={240} placeholder="Factura del proveedor, conteo físico…" /></label>
-        <p className="text-xs text-muted">{kind === "entry" ? "El ingreso recalcula el costo promedio del producto." : kind === "exit" ? "El egreso descuenta la existencia al costo promedio." : "Usa el ajuste para cuadrar con el conteo físico: positivo suma, negativo resta."}</p>
+        <p className="text-xs text-muted">{kind === "entry" ? "El ingreso manual recalcula el costo (o crea una capa en FIFO/LIFO)." : kind === "exit" ? "El egreso descuenta la existencia al costo vigente." : "Usa el ajuste para cuadrar con el conteo físico: positivo suma, negativo resta."}</p>
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
         <Button type="submit" className="justify-self-end" disabled={busy || !products.length || !warehouses.length}>Registrar movimiento</Button>
       </form>

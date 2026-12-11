@@ -7,16 +7,22 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 BLUE = "0F4C81"
-NUMBER = re.compile(r"^(?:\$|Bs\.?\s*)?-?[\d.]+(?:,\d+)?%?$")
+NUMBER = re.compile(r"^-?(?:\$|Bs\.?\s*)?-?[\d.]+(?:,\d+)?%?$")
+
+
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def as_value(text: str):
-    """'$1.234,50' o 'Bs 9.876,10' pasan a número para poder sumar en Excel; el resto queda como texto."""
-    clean = text.strip()
+    """'$1.234,50', '-$50,00' o 'Bs 9.876,10' pasan a número para sumar en Excel; el resto queda como texto."""
+    clean = CONTROL_CHARS.sub("", text).strip()
     if not NUMBER.match(clean) or not any(char.isdigit() for char in clean):
         return text, None
-    fmt = '"$"#,##0.00' if clean.startswith("$") else '"Bs "#,##0.00' if clean.startswith("Bs") else "0.00%" if clean.endswith("%") else "#,##0.##"
-    digits = re.sub(r"^(?:\$|Bs\.?\s*)", "", clean).rstrip("%").replace(".", "").replace(",", ".")
+    unsigned = clean.lstrip("-")
+    fmt = '"$"#,##0.00' if unsigned.startswith("$") else '"Bs "#,##0.00' if unsigned.startswith("Bs") else "0.00%" if clean.endswith("%") else "#,##0.##"
+    digits = re.sub(r"^(?:\$|Bs\.?\s*)", "", unsigned).rstrip("%").replace(".", "").replace(",", ".")
+    if clean.startswith("-") and not digits.startswith("-"):
+        digits = "-" + digits
     try:
         number = float(digits)
     except ValueError:
@@ -27,7 +33,8 @@ def as_value(text: str):
 def build(doc: dict) -> bytes:
     book = Workbook()
     sheet = book.active
-    sheet.title = (doc.get("number") or doc["title"])[:31].replace("/", "-")
+    raw_title = (doc.get("number") or doc["title"]).strip()
+    sheet.title = re.sub(r"[\\/*?:\[\]]", "-", raw_title)[:31].strip() or "Documento"
     columns = doc["columns"]
     width = max(len(columns), 2)
     bold, muted = Font(bold=True), Font(color="475569")
@@ -81,7 +88,7 @@ def build(doc: dict) -> bytes:
 
 
 if __name__ == "__main__":  # autoprueba de la conversión de montos
-    assert as_value("$1.234,50") == (1234.5, '"$"#,##0.00')
+    assert as_value("$1.234,50") == (1234.5, '"$"#,##0.00') and as_value("-$50,00") == (-50.0, '"$"#,##0.00')
     assert as_value("Bs 9.876,10") == (9876.1, '"Bs "#,##0.00')
     assert as_value("16%") == (0.16, "0.00%")
     assert as_value("NEV-01") == ("NEV-01", None) and as_value("—") == ("—", None)

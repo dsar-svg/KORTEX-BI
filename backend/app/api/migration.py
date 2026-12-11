@@ -99,7 +99,10 @@ async def import_products(db, tenant, user, content):
         if row.min_stock is not None:
             product.min_stock = row.min_stock
         entry = plan.setdefault(id(product), {"product": product, "cost": None, "stock": {}})
-        incoming = row.cost if cost_allowed and row.cost is not None else None
+        from decimal import ROUND_HALF_UP
+
+        scale = Decimal("0.0001")
+        incoming = row.cost.quantize(scale, ROUND_HALF_UP) if cost_allowed and row.cost is not None else None
         if incoming is not None:
             if entry["cost"] is not None and entry["cost"] != incoming:
                 raise ValueError(f"{product.sku} aparece con costos distintos ({entry['cost']} y {incoming}). Usa un solo costo.")
@@ -111,7 +114,7 @@ async def import_products(db, tenant, user, content):
             if store is None:
                 store = stores[key(name)] = Warehouse(tenant_id=tenant.id, name=name)
                 db.add(store)
-            entry["stock"][key(name)] = entry["stock"].get(key(name), Decimal(0)) + quantity
+            entry["stock"][key(name)] = entry["stock"].get(key(name), Decimal(0)) + quantity.quantize(scale, ROUND_HALF_UP)
     await db.flush()
     # 2) Una diferencia por producto y almacén. Orden fijo para que el costo no dependa del orden de las filas: primero
     #    entra lo nuevo (al costo del archivo, promediado con todo lo que había) y luego sale lo que sobra.

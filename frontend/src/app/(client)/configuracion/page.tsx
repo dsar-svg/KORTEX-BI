@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { api } from "@/lib/api";
+import { InventorySettingsCard } from "./inventory-settings";
 
 type Frequency = "none" | "weekly" | "daily";
 type Preferences = {
@@ -43,7 +44,8 @@ export default function SettingsPage() {
     finally { setPending(false); }
   }
 
-  return <main className="workspace">
+  return <main className="workspace grid gap-5">
+    {session.role === "owner_admin" && <InventorySettingsCard />}
     <Card className="grid max-w-3xl gap-5">
       <div className="flex items-start gap-3">
         <span className="icon-tile bg-teal-soft text-teal"><SolarIcon name="letter" /></span>

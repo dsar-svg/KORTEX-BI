@@ -41,9 +41,11 @@ class Tenant(Identity, Base):
     __tablename__ = "tenants"
     __table_args__ = (
         sa.CheckConstraint("sales_channel_rule IN ('journal_pos', 'sales_team', 'pricelist')", name="sales_channel_rule"),
+        sa.CheckConstraint("valuation_method IN ('average', 'fifo', 'lifo')", name="valuation_method"),
     )
 
     company_name: Mapped[str] = mapped_column(sa.String(240))
+    valuation_method: Mapped[str] = mapped_column(sa.String(10), server_default="average")
     plan_tier: Mapped[PlanTier] = mapped_column(enum_column(PlanTier, "plan_tier"))
     base_currency: Mapped[str] = mapped_column(sa.String(3), server_default="USD")
     is_active: Mapped[bool] = mapped_column(server_default=sa.true())

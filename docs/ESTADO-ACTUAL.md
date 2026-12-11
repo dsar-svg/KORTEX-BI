@@ -26,6 +26,9 @@ Verificación rápida:
 
 - Prueba de punta a punta de Operación (80 comprobaciones), con la API y el frontend corriendo:
   - `python scripts/smoke_operations.py` desde `backend`. Crea sus propios productos y clientes, así se puede repetir.
+- Prueba de punta a punta de Compras, Cuentas por pagar y Valuación FIFO/LIFO/Promedio:
+  - `python scripts/smoke_purchases.py` desde `backend`. Requiere un usuario `owner_admin` y `dueno@techcore.kortex.com` con la clave de `seed.py` para probar el aislamiento entre empresas.
+  - `python scripts/smoke_purchases.py --check-admin-surface` con el frontend en `KORTEX_SURFACE=admin`.
 
 - Backend:
   - `python -m app.services.financing`
@@ -91,6 +94,18 @@ Verificación rápida:
 - Hay plantillas descargables para cada paso.
 - No se ha probado con un archivo real exportado de Treinta: las columnas se adivinaron. Ajustar los sinónimos en `backend/app/services/migration.py` cuando haya uno.
 
+**Compras y proveedores** (`/compras`)
+- Requiere permiso de márgenes (el costo de compra es dato sensible).
+- Catálogo de proveedores con RIF, contacto, días de crédito y desactivación. El nombre no se puede repetir aunque cambien mayúsculas o acentos.
+- Compra a proveedor (`COM-00001`): borrador → confirmada / anulada. Al confirmarse sube la existencia del almacén y deja la deuda (si es a crédito) o registra el pago de contado enlazado. Admite compras bonificadas (total 0) sin generar pago.
+- Cuentas por pagar: antigüedad por proveedor, pagos en USD o VES con abono automático (primero la que vence antes) o manual, anticipos a favor, edición dentro de 72 h, anulación y estado de cuenta con Imprimir/PDF/Excel (en partes de 500 movimientos si el tramo es mayor).
+- Altas de pagos y aplicaciones de anticipos son idempotentes (`attempt_id`): un reintento tras perder la respuesta no duplica abonos.
+- La opción «Ingreso manual» de Almacén queda para devoluciones de clientes o ajustes; la entrada normal de mercancía es por Compras.
+
+**Valuación de inventario** (`/configuracion`)
+- La dirección elige por empresa: Promedio ponderado (por defecto), FIFO o LIFO.
+- El cambio aplica desde ese momento: la existencia actual queda como capa base a su costo promedio. Las ventas en FIFO/LIFO consumen capas (`inventory_layers`) y guardan el costo efectivo por línea; al anular una venta se reponen las capas. En FIFO/LIFO el costo del producto no se edita a mano.
+
 **Cuentas por cobrar** (`/cobranzas`)
 - Notas por cobrar con "Aplicar cobro": usa un cobro existente o registra uno nuevo.
 - Cobros con comprobante, banco y edición.
@@ -130,6 +145,7 @@ Verificación rápida:
 | 0019 | Ficha de cliente: contacto, límite y días de crédito, notas y estado activo |
 | 0020 | Existencia mínima por producto |
 | 0021 | Vínculo fijo del cobro automático con su nota, referencia de los saldos iniciales e identificador de intento de la venta rápida |
+| 0022 | Proveedores, compras, pagos a proveedores, método de valuación por empresa, capas de costo y vínculo de movimientos y líneas de origen |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -137,7 +153,7 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 Los módulos existentes de Operación se dan por cerrados tras la revisión independiente. Orden acordado para los módulos que faltan, buscando lo necesario y flujos simples:
 
-1. **Compras y proveedores (cuentas por pagar):** la compra al proveedor sube el inventario y deja la deuda; pagos a proveedores. Reemplaza el «ingreso» manual como forma normal de entrada de mercancía.
+1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
 2. **Caja, bancos y gastos:** cuentas (caja USD, caja Bs, cada banco) con saldo; cobros y pagos que se registran solos en su cuenta; gastos sencillos; cierre de caja diario de la venta rápida.
 3. **Devoluciones:** nota de crédito por devolución parcial (hoy solo se anula el documento completo).
 4. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.

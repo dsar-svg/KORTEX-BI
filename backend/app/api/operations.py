@@ -16,7 +16,7 @@ from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
 from app.services.documents import (DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, label, lines_of,
-                                    lock_tenant, money, move_stock, next_number, totals)
+                                    lock_tenant, money, move_stock, next_number, tenant_valuation, totals)
 from app.api.migration import import_products
 from app.services import migration
 from app.services.exchange_rates import RateBook
@@ -59,7 +59,8 @@ class ProductIn(BaseModel):
     sku: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=200)
     category: str = Field(default="Sin categoría", max_length=120)
-    unit_cost: Decimal = Money
+    unit_cost: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=4)
+    base_unit_cost: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=4)
     price: Decimal = Money
     wholesale_price: Decimal | None = Field(default=None, ge=0)
     tax_rate: Decimal = Field(default=Decimal(16), ge=0, le=100)
@@ -89,10 +90,11 @@ class AdjustmentIn(BaseModel):
     note: str | None = Field(default=None, max_length=240)
 
 
-def product_data(product: Product, stock: dict, margins: bool):
+def product_data(product: Product, stock: dict, margins: bool, valuation: str = "average"):
     data = {key: getattr(product, key) for key in ("id", "sku", "name", "category", "price", "wholesale_price", "tax_rate", "is_active", "min_stock")}
     data["stock"] = stock
     data["on_hand"] = sum(stock.values(), Decimal(0))
+    data["can_edit_cost"] = margins and valuation == "average"
     if margins:
         data["unit_cost"] = product.unit_cost
     return data
@@ -147,9 +149,9 @@ async def transfer(payload: TransferIn, context=Depends(stock_access)):
     target = await owned(db, Warehouse, payload.to_warehouse_id, tenant, "Almacén")
     try:
         await move_stock(db, tenant.id, product, source.id, -payload.quantity, None, "transfer",
-                         note=payload.note or f"Traslado a {target.name}")
+                         note=payload.note or f"Traslado a {target.name}", skip_layers=True)
         await move_stock(db, tenant.id, product, target.id, payload.quantity, None, "transfer",
-                         note=payload.note or f"Traslado desde {source.name}")
+                         note=payload.note or f"Traslado desde {source.name}", skip_layers=True)
     except DocumentError as error:
         await db.rollback()
         raise HTTPException(422, str(error)) from None
@@ -169,7 +171,8 @@ async def products(q: str | None = None, context=Depends(stock_access)):
     if items:
         for row in await db.scalars(select(Stock).where(Stock.product_id.in_([item.id for item in items]))):
             stock[row.product_id][names.get(row.warehouse_id, "—")] = row.quantity
-    return [product_data(item, stock[item.id], user.can_view_margins) for item in items]
+    valuation = await tenant_valuation(db, tenant.id)
+    return [product_data(item, stock[item.id], user.can_view_margins, valuation) for item in items]
 
 
 @stock_router.post("/productos")
@@ -179,23 +182,41 @@ async def create_product(payload: ProductIn, context=Depends(stock_access)):
 
 @stock_router.put("/productos/{product_id}")
 async def update_product(product_id: UUID, payload: ProductIn, context=Depends(stock_access)):
-    _, tenant, db = context
-    await lock_tenant(db, tenant.id)  # se lee después del bloqueo: el costo que se compara es el vigente
-    return await store_product(await owned(db, Product, product_id, tenant, "Producto"), payload, context)
+    user, tenant, db = context
+    await lock_tenant(db, tenant.id)  # se lee después del bloqueo: el costo y el método que se comparan son los vigentes
+    method = await tenant_valuation(db, tenant.id)
+    product = await owned(db, Product, product_id, tenant, "Producto")
+    if method in {"fifo", "lifo"} and user_wants_cost_change(user, product, payload):
+        raise HTTPException(422, f"En modo {method.upper()} el costo lo calculan las capas de compra; registra un ajuste de costo o cambia a Promedio.")
+    return await store_product(product, payload, context, method)
 
 
-async def store_product(product: Product, payload: ProductIn, context):
+def user_wants_cost_change(user, product: Product, payload: ProductIn) -> bool:
+    return user.can_view_margins and payload.unit_cost is not None and payload.unit_cost != product.unit_cost
+
+
+async def store_product(product: Product, payload: ProductIn, context, valuation: str | None = None):
     user, tenant, db = context
     await lock_tenant(db, tenant.id)  # una corrección de costo no se cruza con un ingreso en curso
-    values = payload.model_dump()
+    valuation = valuation or await tenant_valuation(db, tenant.id)
+    values = payload.model_dump(exclude={"base_unit_cost"})
     if not user.can_view_margins:
         values.pop("unit_cost")  # sin permiso de márgenes no se ve ni se fija el costo: el producto nuevo empieza en 0
+    if values.get("unit_cost") is None:
+        values.pop("unit_cost")  # no se tocó el costo: se conserva el vigente (o 0 en un producto nuevo)
+    elif product.id is not None and values["unit_cost"] != product.unit_cost:
+        if valuation in {"fifo", "lifo"}:
+            raise HTTPException(422, f"En modo {valuation.upper()} el costo lo calculan las capas de compra.")
+        if payload.base_unit_cost is None:
+            raise HTTPException(422, "Envía base_unit_cost con el costo que viste al abrir la ficha.")
+        if product.unit_cost != payload.base_unit_cost:
+            raise HTTPException(409, "El costo del producto cambió mientras editabas (por ejemplo, por una compra). Recarga la ficha antes de corregirlo.")
     for key, value in values.items():
         setattr(product, key, value.strip() if isinstance(value, str) else value)
     product.tenant_id = tenant.id
     db.add(product)
     await commit(db, "Ya existe un producto con ese SKU.")
-    return product_data(product, {}, user.can_view_margins)
+    return product_data(product, {}, user.can_view_margins, valuation)
 
 
 @stock_router.post("/ajustes")
@@ -290,6 +311,7 @@ class LineIn(BaseModel):
     unit_price: Decimal = Money
     discount_pct: Decimal = Field(default=Decimal(0), ge=0, le=100)
     tax_rate: Decimal | None = Field(default=None, ge=0, le=100)
+    source_line_id: UUID | None = None
 
 
 class DocumentIn(BaseModel):
@@ -446,12 +468,14 @@ async def document_detail(document_id: UUID, context=Depends(sales_access)):
                      "relation": "source" if item.id == document.source_id else "child"} for item in related],
         "lines": [{"product_id": line.product_id, "sku": products[line.product_id].sku, "description": line.description,
                    "quantity": line.quantity, "unit_price": line.unit_price, "discount_pct": line.discount_pct,
-                   "tax_rate": line.tax_rate, **({"unit_cost": line.unit_cost} if user.can_view_margins else {})}
+                   "tax_rate": line.tax_rate, "source_line_id": line.source_line_id,
+                   **({"unit_cost": line.unit_cost} if user.can_view_margins else {})}
                   for line in lines],
     }
 
 
-async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession, costs: dict | None = None):
+async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db: AsyncSession, costs: dict | None = None,
+               line_costs: dict[int, Decimal] | None = None, source_ids: list[UUID | None] | None = None):
     if payload.due_date and payload.due_date < payload.doc_date:
         raise HTTPException(422, "La fecha de vencimiento no puede ser anterior a la fecha del documento.")
     await owned(db, Customer, payload.customer_id, tenant, "Cliente")
@@ -474,7 +498,8 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
         description=(line.description or "").strip() or products[line.product_id].name, quantity=line.quantity,
         unit_price=line.unit_price, discount_pct=line.discount_pct,
         tax_rate=products[line.product_id].tax_rate if line.tax_rate is None else line.tax_rate,
-        unit_cost=(costs or {}).get(line.product_id, products[line.product_id].unit_cost)) for index, line in enumerate(payload.lines))
+        unit_cost=(line_costs or {}).get(index, (costs or {}).get(line.product_id, products[line.product_id].unit_cost)),
+        source_line_id=(source_ids or [None] * len(payload.lines))[index]) for index, line in enumerate(payload.lines))
 
 
 @sales_router.post("/documentos")
@@ -504,9 +529,32 @@ async def update_document(document_id: UUID, payload: DocumentIn, context=Depend
         except DocumentError as error:
             raise HTTPException(422, str(error)) from None
     dispatch = await confirmed_dispatch(db, document) if document.kind == DocumentKind.INVOICE else None
-    # con salida confirmada, el costo es el que tenía la mercancía al salir, no el promedio de hoy
-    costs = {line.product_id: line.unit_cost for line in await lines_of(db, dispatch.id)} if dispatch else None
-    await fill(document, payload, tenant, db, costs)
+    # con salida confirmada, cada línea conserva el costo y el vínculo de su línea de salida aunque se edite varias veces
+    line_costs, source_ids = None, None
+    if dispatch:
+        dispatch_lines = await lines_of(db, dispatch.id)
+        by_id = {item.id: item for item in dispatch_lines}
+        explicit = [line.source_line_id for line in payload.lines if line.source_line_id is not None]
+        if len(explicit) != len(set(explicit)):
+            raise HTTPException(422, "Dos líneas no pueden venir de la misma línea de la nota de salida.")
+        keys = [(item.product_id, item.quantity.normalize()) for item in dispatch_lines]
+        if len(keys) != len(set(keys)) and len(explicit) != len(payload.lines):
+            raise HTTPException(422, "La nota de salida tiene productos repetidos: conserva el vínculo de origen de cada línea.")
+        line_costs, source_ids, used = {}, [], set(explicit)
+        for index, line in enumerate(payload.lines):
+            if line.source_line_id is not None:
+                match = by_id.get(line.source_line_id)
+                if match is None or match.product_id != line.product_id or match.quantity.normalize() != line.quantity.normalize():
+                    raise HTTPException(422, "La línea de origen no coincide con la nota de salida.")
+            else:
+                match = next((item for item in dispatch_lines if item.id not in used
+                              and item.product_id == line.product_id and item.quantity.normalize() == line.quantity.normalize()), None)
+            if match is not None:
+                used.add(match.id)
+                line_costs[index], source_ids = match.unit_cost, match.id
+            else:
+                source_ids.append(None)
+    await fill(document, payload, tenant, db, line_costs=line_costs, source_ids=source_ids)
     await db.commit()
     return {"id": document.id}
 

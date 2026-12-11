@@ -1,8 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Operación (almacen, facturacion, cxc, financiamiento, migracion) también vive en el portal del cliente.
-const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings", "almacen", "facturacion", "cxc", "financiamiento", "migracion"]);
+// Operación (almacen, facturacion, cxc, compras, financiamiento, migracion) también vive en el portal del cliente.
+const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings", "almacen", "facturacion", "cxc", "compras", "financiamiento", "migracion"]);
+const MAX_EXPORT_BYTES = 1_000_000;
 type Context = { params: Promise<{ path: string[] }> };
+
+async function readExportBody(request: NextRequest): Promise<ArrayBuffer | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_EXPORT_BYTES) return null;
+  if (!request.body) return new ArrayBuffer(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_EXPORT_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const buffer = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.byteLength; }
+  return buffer.buffer;
+}
 
 async function proxy(request: NextRequest, context: Context) {
   const surface = process.env.KORTEX_SURFACE;
@@ -45,8 +68,17 @@ async function proxy(request: NextRequest, context: Context) {
   const token = request.cookies.get(cookie)?.value;
   if (token && !digest) headers.set("Authorization", `Bearer ${token}`);
   try {
-    // arrayBuffer y no text(): los archivos Excel son binarios.
-    const body = request.method === "GET" ? null : await request.arrayBuffer();
+    // arrayBuffer y no text(): los archivos Excel son binarios. Compras acota el stream antes de bufferizar.
+    let body: ArrayBuffer | null = null;
+    if (request.method !== "GET") {
+      if (path === "compras/exportar") {
+        const limited = await readExportBody(request);
+        if (limited === null) return NextResponse.json({ detail: "El documento supera 1 MB." }, { status: 413 });
+        body = limited;
+      } else {
+        body = await request.arrayBuffer();
+      }
+    }
     const upstream = await fetch(`${backend}/api/${path}${request.nextUrl.search}`, {
       method: request.method,
       headers,

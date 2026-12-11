@@ -71,8 +71,9 @@ class StockMove(Identity, TenantScoped, Base):
     warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"))
     quantity: Mapped[Decimal] = mapped_column(MONEY)
     unit_cost: Mapped[Decimal] = mapped_column(MONEY)
-    kind: Mapped[str] = mapped_column(sa.String(20))  # import, entry, adjustment, dispatch, return, transfer
+    kind: Mapped[str] = mapped_column(sa.String(20))  # import, entry, adjustment, dispatch, purchase, return, transfer
     document_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
+    purchase_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("purchases.id", ondelete="SET NULL"), index=True)
     note: Mapped[str | None] = mapped_column(sa.String(240))
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
@@ -131,4 +132,30 @@ class SalesDocumentLine(Identity, Base):
     unit_price: Mapped[Decimal] = mapped_column(MONEY)
     discount_pct: Mapped[Decimal] = mapped_column(PCT, server_default="0")
     tax_rate: Mapped[Decimal] = mapped_column(PCT)
+    unit_cost: Mapped[Decimal] = mapped_column(MONEY)
+    source_line_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_document_lines.id", ondelete="SET NULL"), index=True)
+
+
+class InventoryLayer(Identity, TenantScoped, Base):
+    __tablename__ = "inventory_layers"
+
+    product_id: Mapped[UUID] = mapped_column(sa.ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"))
+    purchase_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("purchases.id", ondelete="SET NULL"), index=True)
+    move_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("stock_moves.id", ondelete="SET NULL"), index=True)
+    quantity_in: Mapped[Decimal] = mapped_column(MONEY)
+    remaining: Mapped[Decimal] = mapped_column(MONEY)
+    unit_cost: Mapped[Decimal] = mapped_column(MONEY)
+    seq: Mapped[int] = mapped_column(sa.BigInteger)
+    is_baseline: Mapped[bool] = mapped_column(server_default=sa.false())
+    active: Mapped[bool] = mapped_column(server_default=sa.true())
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+
+
+class InventoryLayerConsumption(Base):
+    __tablename__ = "inventory_layer_consumptions"
+
+    layer_id: Mapped[UUID] = mapped_column(sa.ForeignKey("inventory_layers.id", ondelete="RESTRICT"), primary_key=True)
+    move_id: Mapped[UUID] = mapped_column(sa.ForeignKey("stock_moves.id", ondelete="CASCADE"), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(MONEY)
     unit_cost: Mapped[Decimal] = mapped_column(MONEY)

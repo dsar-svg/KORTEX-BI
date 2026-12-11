@@ -15,8 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access import business_today, require_owner, require_superadmin
 from app.core.config import settings
 from app.core.db import get_db
-from app.models import PlanTier, Role, Tenant, User
+from sqlalchemy import func
+
+from app.models import InventoryLayer, PlanTier, Product, Role, Stock, Tenant, User
 from app.models.accounts import DEMO_TENANT_ID
+from app.services.documents import DocumentError, add_layer, lock_tenant, refresh_layer_cost
 from app.services.kpi_service import Analytics
 from app.services.notification_service import dashboard_url, digest_frequencies, emit_n8n_alert
 
@@ -54,6 +57,53 @@ async def edit_preferences(payload: Preferences, owner: User = Depends(require_o
     owner.email_alerts_enabled = payload.email_alerts_enabled
     await db.commit()
     return describe_preferences(owner, tenant)
+
+
+class InventorySettings(BaseModel):
+    valuation_method: Literal["average", "fifo", "lifo"]
+
+
+@router.get("/settings/inventory")
+async def read_inventory_settings(owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
+    tenant = await db.get(Tenant, owner.tenant_id)
+    return {"valuation_method": tenant.valuation_method}
+
+
+@router.put("/settings/inventory")
+async def edit_inventory_settings(payload: InventorySettings, owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
+    tenant = await db.get(Tenant, owner.tenant_id)
+    try:
+        await lock_tenant(db, tenant.id)
+        await db.refresh(tenant, ["valuation_method"])
+        previous = tenant.valuation_method
+        target = payload.valuation_method
+        if previous != target:
+            if previous == "average" and target in {"fifo", "lifo"}:
+                on_hand = dict((await db.execute(select(Stock.product_id, func.sum(Stock.quantity))
+                    .join(Product, Product.id == Stock.product_id).where(Product.tenant_id == tenant.id)
+                    .group_by(Stock.product_id))).all())
+                for product in await db.scalars(select(Product).where(Product.tenant_id == tenant.id)):
+                    quantity = on_hand.get(product.id, 0)
+                    if quantity > 0:
+                        store = await db.scalar(select(Stock.warehouse_id).where(Stock.product_id == product.id, Stock.quantity > 0).limit(1))
+                        await add_layer(db, tenant.id, product.id, store, quantity, product.unit_cost, is_baseline=True)
+            elif previous in {"fifo", "lifo"} and target == "average":
+                products = {p.id: p for p in await db.scalars(select(Product).where(Product.tenant_id == tenant.id))}
+                layers = list(await db.scalars(select(InventoryLayer).where(
+                    InventoryLayer.tenant_id == tenant.id, InventoryLayer.active.is_(True))))
+                for product in products.values():
+                    owned_layers = [layer for layer in layers if layer.product_id == product.id]
+                    qty = sum((layer.remaining for layer in owned_layers), 0)
+                    if qty > 0:
+                        product.unit_cost = sum((layer.remaining * layer.unit_cost for layer in owned_layers), 0) / qty
+                for layer in layers:
+                    layer.active = False
+            tenant.valuation_method = target
+        await db.commit()
+    except DocumentError as error:
+        await db.rollback()
+        raise HTTPException(422, str(error)) from None
+    return {"valuation_method": tenant.valuation_method}
 
 
 async def require_n8n(key: str | None = Header(default=None, alias="X-N8N-API-KEY")):

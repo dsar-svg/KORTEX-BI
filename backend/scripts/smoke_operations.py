@@ -184,7 +184,8 @@ if mine:
 refused(c.post("/financiamiento/cuotas/cobrar", json={"ids": [str(uuid.uuid4())], "paid_date": TODAY}), "cuota inexistente rechazada")
 
 print("Existencia mínima y conteo físico")
-ok(c.put(f"/almacen/productos/{pid}", json={"sku": f"S-{RUN}", "name": f"Producto {RUN}", "unit_cost": 13, "price": 20, "wholesale_price": 16,
+cost_now = next(row for row in c.get("/almacen/productos").json() if row["id"] == pid)["unit_cost"]
+ok(c.put(f"/almacen/productos/{pid}", json={"sku": f"S-{RUN}", "name": f"Producto {RUN}", "unit_cost": 13, "base_unit_cost": cost_now, "price": 20, "wholesale_price": 16,
                                             "min_stock": 50}), "fijar existencia mínima 50")
 item = next(row for row in c.get("/almacen/productos").json() if row["id"] == pid)
 check("producto por reponer", item["min_stock"] == 50 and item["on_hand"] <= 50, item)

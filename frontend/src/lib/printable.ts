@@ -3,7 +3,7 @@ import { downloadExcel } from "@/lib/excel-download";
 
 export type Align = "left" | "right";
 export type Printable = {
-  title: string; number?: string; badge?: string; date?: string; company: string;
+  title: string; number?: string; badge?: string; date?: string; company: string; filename?: string;
   blocks: { label: string; lines: string[] }[];
   columns: { label: string; align?: Align; width?: number }[];
   rows: string[][];
@@ -146,6 +146,6 @@ export async function pdfDocument(doc: Printable, filename: string) {
   pdf.save(`${safeName(filename)}.pdf`);
 }
 
-export async function excelDocument(doc: Printable) {
-  await downloadExcel("/facturacion/exportar", doc);
+export async function excelDocument(doc: Printable, path = "/facturacion/exportar") {
+  await downloadExcel(path, doc);
 }
