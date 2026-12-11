@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 9 de diciembre de 2026.
+Última actualización: 11 de diciembre de 2026 (Compras y proveedores + valuación FIFO/LIFO/Promedio).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
