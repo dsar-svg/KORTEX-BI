@@ -626,11 +626,19 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     if payload.attempt_id:  # la respuesta pudo perderse tras el commit: el mismo intento devuelve la venta ya hecha
         done = await db.scalar(select(SalesDocument).where(SalesDocument.tenant_id == tenant.id, SalesDocument.client_ref == payload.attempt_id))
         if done is not None:
-            sent = sorted((line.product_id, line.quantity.normalize()) for line in payload.lines)
-            saved = sorted((line.product_id, line.quantity.normalize()) for line in await lines_of(db, done.id))
-            if done.warehouse_id != payload.warehouse_id or sent != saved:
-                raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros productos. Revisa esa nota antes de cobrar de nuevo.")
             from app.models import Payment
+
+            saved_lines = await lines_of(db, done.id)
+            sent = sorted((line.product_id, line.quantity.normalize()) for line in payload.lines)
+            saved = sorted((line.product_id, line.quantity.normalize()) for line in saved_lines)
+            prices = {line.product_id: line.unit_price for line in saved_lines}
+            receipt = await db.scalar(select(Payment).where(Payment.source_document_id == done.id))
+            same = (done.warehouse_id == payload.warehouse_id and sent == saved and done.provider_id == payload.provider_id
+                    and (payload.customer_id is None or payload.customer_id == done.customer_id)
+                    and all(line.unit_price is None or line.unit_price == prices.get(line.product_id) for line in payload.lines)
+                    and (receipt is None or (receipt.method == payload.method and receipt.currency == payload.currency)))
+            if not same:
+                raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")
 
             total = totals(await lines_of(db, done.id), done.igtf_applies, done.exchange_rate)["total"]
             payment = await db.scalar(select(Payment.id).where(Payment.source_document_id == done.id))

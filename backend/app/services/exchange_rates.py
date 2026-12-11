@@ -9,7 +9,7 @@ from decimal import Decimal
 from statistics import median
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,7 +74,9 @@ async def refresh_rates() -> dict[str, str]:
     today = business_today()
     result = {}
     async with Session() as db, httpx.AsyncClient(timeout=20, headers={"User-Agent": "Mozilla/5.0"}) as client:
-        stored = set(await db.scalars(select(ExchangeRate.source).where(ExchangeRate.rate_date >= today)))
+        # BCV publica con fecha valor adelantada; Binance es del día: una tasa futura de Binance no cubre hoy
+        stored = set(await db.scalars(select(ExchangeRate.source).where(or_(
+            ExchangeRate.rate_date == today, (ExchangeRate.source == "bcv") & (ExchangeRate.rate_date >= today)))))
         for source in SOURCES:
             if source in stored:
                 result[source] = "al día"

@@ -236,6 +236,8 @@ again = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lin
 check("el reintento devuelve la misma venta sin descontar otra vez", again.get("id") == first.get("id") and stock(pid) == level, (first, again))
 refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 2}], "currency": "USD",
                                                   "method": "Efectivo USD", "attempt_id": attempt}), "mismo intento con otro carrito rechazado")
+refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}], "currency": "USD",
+                                                  "method": "Zelle", "bank": "Chase", "attempt_id": attempt}), "mismo intento con otra forma de pago rechazado")
 refused(c.post("/almacen/almacenes", json={"name": MAYOR.upper()}), "almacén que solo cambia mayúsculas rechazado")
 before = stock(pid)
 ok(c.post("/almacen/importar", content=xlsx([("SKU", "Producto", "Precio", "Existencia", "Almacén"),

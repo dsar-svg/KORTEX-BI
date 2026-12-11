@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { GettingStarted } from "../migracion/getting-started";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../cobranzas/receivables";
 import { priceFor, type Customer, type Product } from "./billing";
@@ -94,13 +94,13 @@ export function QuickSale() {
   const usd = paying && usdMethods.has(method);
   const igtf = usd && !provider ? cents(total * 0.03) : 0;
   const due = cents(total + igtf); // igual que el servidor: USD a centavos y luego a Bs
-  const dueBs = rate ? Math.round(due * rate * 100) / 100 : null;
+  const dueBs = rate ? cents(due * rate) : null;
   const available = (product: Product) => Number(product.stock[warehouseName] ?? 0);
   const short = items.filter((item) => item.quantity > available(item.product));
   const cash = paying && method.startsWith("Efectivo");
   const installment = provider && provider.installments ? (due - downPayment) / provider.installments : 0;
   const charged = provider ? downPayment : due;  // lo que se cobra en caja, en USD
-  const owed = usd ? Math.round(charged * 100) / 100 : provider ? downBs : rate ? Math.round(charged * rate * 100) / 100 : 0;
+  const owed = usd ? cents(charged) : provider ? downBs : rate ? cents(charged * rate) : 0;
   const change = received ? Number(received) - owed : null;
 
   function add(product: Product) {
@@ -146,7 +146,8 @@ export function QuickSale() {
     if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
     setBusy(true); setError("");
     // El mismo carrito reenviado usa el mismo identificador: el servidor devuelve la venta ya hecha en vez de repetirla.
-    const signature = JSON.stringify([warehouseId, items.map((item) => [item.product.id, item.quantity])]);
+    // ordenada: el mismo carrito escaneado en otro orden es el mismo intento
+    const signature = JSON.stringify([warehouseId, items.map((item) => [item.product.id, item.quantity]).sort()]);
     const saved = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "null") as { attempt: string; signature: string } | null;
     const attempt = saved?.signature === signature ? saved.attempt : crypto.randomUUID();
     localStorage.setItem(PENDING_KEY, JSON.stringify({ attempt, signature }));
@@ -157,11 +158,14 @@ export function QuickSale() {
         lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) }) });
       localStorage.removeItem(PENDING_KEY); setPending(null);
       setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
-      setProducts(await api<Product[]>("/almacen/productos"));
+      api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);  // refrescar existencias no afecta el cobro
     } catch (reason) {
       const message = (reason as Error).message;
-      // con respuesta del servidor (stock, forma de pago…) no se registró nada; sin respuesta, el intento queda pendiente
-      if (!/API de KÓRTEX no está disponible|failed to fetch|network|\bred\b/i.test(message)) localStorage.removeItem(PENDING_KEY);
+      // Solo un rechazo del servidor (400–499: stock, forma de pago, datos) asegura que no se registró nada.
+      // Sin respuesta o con error 5xx la venta pudo quedar hecha: el intento se conserva para reenviarlo igual.
+      const status = reason instanceof ApiError ? reason.status : 0;
+      if (status >= 400 && status < 500 && status !== 408 && status !== 429) localStorage.removeItem(PENDING_KEY);
+      else setPending("No hubo respuesta clara del servidor: la venta pudo registrarse. Revisa Notas de entrega o vuelve a cobrar el mismo carrito.");
       setError(message);
     } finally { setBusy(false); search.current?.focus(); }
   }

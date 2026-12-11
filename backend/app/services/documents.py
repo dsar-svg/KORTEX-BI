@@ -106,6 +106,23 @@ async def confirmed_dispatch(db: AsyncSession, document: SalesDocument) -> Sales
     return None
 
 
+async def split_order(db: AsyncSession, document: SalesDocument, adding: DocumentKind | None = None):
+    """El pedido del que viene el documento se cumple por nota de salida o por entrega directa, nunca por ambas.
+    Con `adding`, se valida también el hijo que se va a crear del pedido."""
+    order, depth = document, 0
+    while order is not None and order.kind != DocumentKind.ORDER and depth < 10:
+        order, depth = (await db.get(SalesDocument, order.source_id) if order.source_id else None), depth + 1
+    if order is None or order.kind != DocumentKind.ORDER:
+        return
+    live = list(await db.scalars(select(SalesDocument).where(SalesDocument.source_id == order.id,
+                                                            SalesDocument.status != DocumentStatus.CANCELLED)))
+    kinds = {item.kind for item in live} | ({adding} if adding else set())
+    if {DocumentKind.DISPATCH, DocumentKind.INVOICE} <= kinds:
+        shown = ", ".join(label(item) for item in live if item.kind in {DocumentKind.DISPATCH, DocumentKind.INVOICE})
+        raise DocumentError(f"{label(order)} se cumple por nota de salida o por entrega directa, no por ambas ({shown}). "
+                            "Anula la que sobra antes de seguir.")
+
+
 async def dispatched_before(db: AsyncSession, document: SalesDocument) -> bool:
     return await confirmed_dispatch(db, document) is not None
 
@@ -143,16 +160,8 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
             if owed + amount > customer.credit_limit:
                 raise DocumentError(f"{customer.name} supera su límite de crédito de ${customer.credit_limit:,.2f}: debe ${owed:,.2f} "
                                     f"y esta nota suma ${amount:,.2f}. Cobra antes o sube el límite en su ficha.")
-    source = await db.get(SalesDocument, document.source_id) if document.source_id else None
-    if source is not None and source.kind == DocumentKind.ORDER and document.kind in {DocumentKind.DISPATCH, DocumentKind.INVOICE}:
-        # documentos de antes de la regla «salida o entrega directa»: el pedido no puede descontar por las dos vías
-        other = DocumentKind.INVOICE if document.kind == DocumentKind.DISPATCH else DocumentKind.DISPATCH
-        sibling = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == source.id, SalesDocument.kind == other,
-                                                             SalesDocument.status != DocumentStatus.CANCELLED,
-                                                             SalesDocument.id != document.id).limit(1))
-        if sibling is not None:
-            raise DocumentError(f"{label(source)} también tiene {label(sibling)}. Anula uno de los dos: el pedido se despacha por nota "
-                                "de salida o se entrega directo, no ambos.")
+    if document.kind in {DocumentKind.DISPATCH, DocumentKind.INVOICE}:
+        await split_order(db, document)  # también cubre entregas que vienen de una salida de un pedido duplicado
     if document.kind == DocumentKind.INVOICE:
         await check_matches_dispatch(db, document, document.warehouse_id, [(line.product_id, line.quantity) for line in lines])
     moves_stock = document.kind == DocumentKind.DISPATCH or (
@@ -227,14 +236,8 @@ async def convert(db: AsyncSession, source: SalesDocument, kind: DocumentKind, r
     await db.refresh(source)
     if kind not in NEXT[source.kind]:
         raise DocumentError(f"{label(source)} no se puede convertir en ese documento.")
-    if source.kind == DocumentKind.ORDER:  # un pedido se despacha por nota de salida o se entrega directo, nunca ambos
-        other = DocumentKind.DISPATCH if kind == DocumentKind.INVOICE else DocumentKind.INVOICE
-        sibling = await db.scalar(select(SalesDocument).where(SalesDocument.source_id == source.id, SalesDocument.kind == other,
-                                                             SalesDocument.status != DocumentStatus.CANCELLED).limit(1))
-        if sibling is not None:
-            raise DocumentError(f"{label(source)} ya tiene {label(sibling)}. "
-                                + ("Haz la nota de entrega desde esa nota de salida." if other == DocumentKind.DISPATCH
-                                   else "Anúlala primero si quieres despacharlo con nota de salida."))
+    # un pedido se despacha por nota de salida o se entrega directo, nunca ambos (también desde una salida de ese pedido)
+    await split_order(db, source, kind if source.kind == DocumentKind.ORDER else None)
     if source.status == DocumentStatus.CANCELLED:
         raise DocumentError(f"{label(source)} está anulado.")
     # Un documento genera a lo sumo uno vigente de cada tipo: así no se duplican ventas ni salidas de inventario.

@@ -69,7 +69,13 @@ async def import_products(db, tenant, user, content):
     #    (con y sin código, o «Principal» y «PRINCIPAL») suman en un solo destino y su costo se valida una vez.
     plan: dict = {}
     # Primero las filas con código: así una fila sin código se resuelve contra ellas por nombre y no crea un duplicado.
+    renamed = False
     for row in sorted(rows, key=lambda item: not item.coded):
+        if not row.coded and not renamed:  # las filas con código pudieron renombrar productos: se rehace el índice por nombre
+            named = {}
+            for item in existing.values():
+                named.setdefault(key(item.name), []).append(item)
+            renamed = True
         if row.coded:
             product = existing.get(row.sku)
         else:

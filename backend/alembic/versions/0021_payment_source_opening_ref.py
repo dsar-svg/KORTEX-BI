@@ -31,6 +31,8 @@ def upgrade():
           -- sin ambigüedad: si hubo otro «Contado» con esa referencia (un reemplazo manual), ninguno se enlaza
           AND (SELECT count(*) FROM payments q WHERE q.tenant_id = p.tenant_id AND q.method = 'Contado'
                AND q.reference = p.reference) = 1
+          -- una venta rápida tuvo su propio cobro en la misma transacción (aunque luego se anulara): no es un «Contado» automático
+          AND NOT EXISTS (SELECT 1 FROM payments q WHERE q.tenant_id = d.tenant_id AND q.created_at = d.created_at AND q.id <> p.id)
     """)
     # 2) Venta rápida: el cobro se creó en la misma transacción que su nota, así que comparten la marca de tiempo.
     op.execute(f"""
