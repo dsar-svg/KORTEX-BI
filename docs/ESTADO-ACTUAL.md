@@ -135,6 +135,18 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ## Siguiente trabajo
 
+Los módulos existentes de Operación se dan por cerrados tras la revisión independiente. Orden acordado para los módulos que faltan, buscando lo necesario y flujos simples:
+
+1. **Compras y proveedores (cuentas por pagar):** la compra al proveedor sube el inventario y deja la deuda; pagos a proveedores. Reemplaza el «ingreso» manual como forma normal de entrada de mercancía.
+2. **Caja, bancos y gastos:** cuentas (caja USD, caja Bs, cada banco) con saldo; cobros y pagos que se registran solos en su cuenta; gastos sencillos; cierre de caja diario de la venta rápida.
+3. **Devoluciones:** nota de crédito por devolución parcial (hoy solo se anula el documento completo).
+4. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
+5. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
+
+Fuera de alcance por ahora: comisiones y contabilidad completa (plan de cuentas, asientos).
+
+Pendientes de Ventas financiadas y migración:
+
 1. **Importador del reporte de Cashea.** Hace falta un Excel o reporte real del portal de comercios para conocer sus columnas. Lo que debe hacer:
    - marcar las cuotas pagadas sin duplicarlas;
    - registrar la liquidación y la comisión;
@@ -146,7 +158,7 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 3. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
 4. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
 5. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
-6. **Módulos aplazados:** cuentas por pagar (CxP) con proveedores y compras, gastos, comisiones y la parte fiscal.
+
 
 ## Detalles conocidos sin resolver
 
