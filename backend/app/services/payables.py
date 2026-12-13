@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, literal, or_, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (DocumentStatus, PaymentMethod, Purchase, PurchaseLine, Supplier, SupplierPayment,
+from app.models import (CashAccount, DocumentStatus, PaymentMethod, Purchase, PurchaseLine, Supplier, SupplierPayment,
                         SupplierPaymentAllocation, SupplierPaymentApplication)
 from app.services.documents import DocumentError, lock_tenant
 from app.services.purchases import label, purchase_totals
@@ -37,6 +37,7 @@ def canonical_payload(body, allocations: list[tuple[UUID, Decimal]] | None) -> d
         "amount": str(cents(body.amount)), "exchange_rate": str(body.exchange_rate.quantize(Decimal("0.000001"))), "method": body.method,
         "bank": (body.bank or "").strip() or None, "reference": (body.reference or "").strip() or None,
         "notes": (body.notes or "").strip() or None,
+        "account_id": None if body.account_id is None else str(body.account_id),
         "allocations": None if allocations is None else sorted([str(doc_id), str(cents(amount))] for doc_id, amount in allocations),
         "amount_usd": str(manual_usd(body.currency, body.amount, body.exchange_rate)),
     }
@@ -130,24 +131,33 @@ async def register_payment(db: AsyncSession, tenant_id: UUID, supplier_id: UUID,
                            notes: str | None = None, bank: str | None = None,
                            allocations: list[tuple[UUID, Decimal]] | None = None,
                            source_purchase_id: UUID | None = None, attempt_id: str | None = None,
-                           attempt_payload: dict | None = None, amount_usd: Decimal | None = None) -> SupplierPayment:
+                           attempt_payload: dict | None = None, amount_usd: Decimal | None = None,
+                           account_id: UUID | None = None) -> SupplierPayment:
     await lock_tenant(db, tenant_id)
     if attempt_id is not None:
         existing = await db.scalar(select(SupplierPayment).where(
             SupplierPayment.tenant_id == tenant_id, SupplierPayment.attempt_id == attempt_id))
         if existing is not None:
-            if existing.attempt_payload != attempt_payload:
+            prior = dict(existing.attempt_payload or {})
+            sent = dict(attempt_payload or {})
+            prior.setdefault("account_id")  # intentos previos a Tesorería no llevan la clave: ausente equivale a None
+            sent.setdefault("account_id")
+            if prior != sent:
                 raise ConflictPaymentError("Este intento de pago ya registró otro pago con datos distintos.")
             return existing
     if amount_usd is None:
         amount_usd = manual_usd(currency, amount, rate)
+    from app.services.treasury import resolve_account  # import local: evita el ciclo con payables
+
+    account = await resolve_account(db, tenant_id, currency, bank, account_id)
     allocations = await plan_allocations(db, tenant_id, supplier_id, today, amount_usd, allocations)
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"pag:{tenant_id}"})
     number = (await db.scalar(select(func.max(SupplierPayment.number)).where(SupplierPayment.tenant_id == tenant_id)) or 0) + 1
     payment = SupplierPayment(tenant_id=tenant_id, number=number, supplier_id=supplier_id, paid_date=paid_date,
                               currency=currency, amount=amount, exchange_rate=rate, amount_usd=amount_usd, method=method,
                               reference=reference, notes=notes, bank=bank, source_purchase_id=source_purchase_id,
-                              attempt_id=attempt_id, attempt_payload=attempt_payload)
+                              attempt_id=attempt_id, attempt_payload=attempt_payload,
+                              account_id=None if account is None else account.id)
     db.add(payment)
     await db.flush()
     db.add_all(SupplierPaymentAllocation(payment_id=payment.id, purchase_id=purchase_id, amount_usd=applied)
@@ -166,7 +176,7 @@ def editable(payment: SupplierPayment, now: datetime) -> bool:
 async def edit_payment(db: AsyncSession, payment: SupplierPayment, now: datetime, today: date, supplier_id: UUID,
                        paid_date: date, currency: str, amount: Decimal, rate: Decimal, method: str,
                        reference: str | None, notes: str | None, bank: str | None,
-                       allocations: list[tuple[UUID, Decimal]] | None, base_version: int):
+                       allocations: list[tuple[UUID, Decimal]] | None, base_version: int, account_id: UUID | None = None):
     await lock_tenant(db, payment.tenant_id)
     await db.refresh(payment)
     if payment.version != base_version:
@@ -174,6 +184,15 @@ async def edit_payment(db: AsyncSession, payment: SupplierPayment, now: datetime
     if not editable(payment, now):
         raise DocumentError(f"{receipt(payment)} ya no se puede editar. Anúlalo y registra un pago nuevo.")
     amount_usd = manual_usd(currency, amount, rate)
+    from app.services.treasury import resolve_account  # import local: evita el ciclo con payables
+
+    if account_id is not None:
+        account = await resolve_account(db, payment.tenant_id, currency, bank, account_id)
+        payment.account_id = None if account is None else account.id
+    elif payment.account_id is not None:  # se conserva la asignación solo si sigue siendo compatible
+        kept = await db.get(CashAccount, payment.account_id)
+        if (kept is None or kept.tenant_id != payment.tenant_id or kept.currency != currency or not kept.is_active):
+            payment.account_id = None
     await db.execute(delete(SupplierPaymentAllocation).where(SupplierPaymentAllocation.payment_id == payment.id))
     await db.flush()
     allocations = await plan_allocations(db, payment.tenant_id, supplier_id, today, amount_usd, allocations)

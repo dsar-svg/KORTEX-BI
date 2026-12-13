@@ -90,6 +90,7 @@ export const cashPlannerPath = `${routes.finanzas}/planificador`;
 export const financedSalesPath = `${routes.finanzas}/ventas-financiadas`;
 export const receivablesPath = "/cobranzas";
 export const purchasesPath = "/compras";
+export const treasuryPath = `${routes.finanzas}/caja-bancos`;
 
 export function landing(session: Session) {
   if (session.must_change_password) return "/cambiar-clave";

@@ -111,7 +111,11 @@ async def rates_worker():
 
 
 class RateBook:
-    """Tasa vigente de un día: la última publicada en esa fecha o antes (fines de semana y feriados)."""
+    """Tasa vigente de un día: la última publicada en esa fecha o antes (fines de semana y feriados).
+    Si no hay ninguna en esa fecha ni antes, se usa la más cercana publicada hasta 4 días después:
+    el BCV adelanta la «fecha valor» al siguiente día hábil, y esa es la tasa que rige esos días."""
+
+    MAX_AHEAD = timedelta(days=4)
 
     def __init__(self, rows: list[ExchangeRate]):
         self.days: dict[str, list[date]] = {source: [] for source in SOURCES}
@@ -121,8 +125,15 @@ class RateBook:
             self.values.setdefault(row.source, []).append(row.rate)
 
     def get(self, source: str, day: date) -> Decimal | None:
-        index = bisect_right(self.days.get(source, []), day)
-        return self.values[source][index - 1] if index else None
+        days = self.days.get(source, [])
+        index = bisect_right(days, day)
+        if index:
+            return self.values[source][index - 1]
+        # Hacia adelante solo el BCV: publica la «fecha valor» adelantada; una cotización futura de
+        # Binance no cubre el día (es la tasa del momento del cobro).
+        if source == "bcv" and days and days[0] - day <= self.MAX_AHEAD:
+            return self.values[source][0]
+        return None
 
     @classmethod
     async def load(cls, db: AsyncSession) -> "RateBook":
@@ -137,5 +148,12 @@ if __name__ == "__main__":  # autoprueba de los lectores y de la tasa vigente
     book = RateBook([ExchangeRate(source="bcv", rate_date=date(2026, 12, 4), rate=Decimal(5)),
                      ExchangeRate(source="bcv", rate_date=date(2026, 12, 8), rate=Decimal(6))])
     assert book.get("bcv", date(2026, 12, 6)) == 5 and book.get("bcv", date(2026, 12, 9)) == 6
-    assert book.get("bcv", date(2026, 12, 1)) is None and book.get("binance", date(2026, 12, 9)) is None
+    assert book.get("bcv", date(2026, 12, 1)) == 5 and book.get("bcv", date(2026, 11, 28)) is None
+    assert book.get("binance", date(2026, 12, 9)) is None
+    ahead = RateBook([ExchangeRate(source="bcv", rate_date=date(2026, 12, 15), rate=Decimal(7))])
+    assert ahead.get("bcv", date(2026, 12, 12)) == 7 and ahead.get("bcv", date(2026, 12, 11)) == 7
+    assert ahead.get("bcv", date(2026, 12, 10)) is None
+    crypto = RateBook([ExchangeRate(source="binance", rate_date=date(2026, 12, 15), rate=Decimal(7))])
+    assert crypto.get("binance", date(2026, 12, 12)) is None  # la futura de Binance no cubre hoy
+    assert crypto.get("binance", date(2026, 12, 15)) == 7
     print("ok")

@@ -371,6 +371,7 @@ class PaymentIn(BaseModel):
     bank: str | None = Field(default=None, max_length=80)
     notes: str | None = Field(default=None, max_length=500)
     allocations: list[AllocationIn] | None = None
+    account_id: UUID | None = None  # opcional: sin ella la caja elige la cuenta sola por moneda/banco
 
 
 class PaymentCreateIn(PaymentIn):
@@ -456,6 +457,8 @@ async def payments(supplier_id: UUID | None = None, ctx=Depends(access)):
 async def create_payment(body: PaymentCreateIn, ctx=Depends(access)):
     user, tenant, db = ctx
     require_margins(user)
+    if body.paid_date > business_today():
+        raise HTTPException(422, "La fecha del pago no puede ser futura: es dinero ya entregado.")
     await owned(db, Supplier, body.supplier_id, tenant, "Proveedor")
     allocations = normalize_payment(body)
 
@@ -463,7 +466,7 @@ async def create_payment(body: PaymentCreateIn, ctx=Depends(access)):
         return await register_payment(
             db, tenant.id, body.supplier_id, body.paid_date, business_today(), body.currency, body.amount, body.exchange_rate,
             body.method, body.reference, body.notes, body.bank, allocations, attempt_id=body.attempt_id,
-            attempt_payload=canonical_payload(body, allocations))
+            attempt_payload=canonical_payload(body, allocations), account_id=body.account_id)
 
     payment = await run_action(db, create)
     original_usd = Decimal(payment.attempt_payload["amount_usd"]) if payment.attempt_payload else payment.amount_usd
@@ -488,7 +491,7 @@ async def payment_detail(payment_id: UUID, ctx=Depends(access)):
     return {"id": payment.id, "number": receipt(payment), "supplier_id": payment.supplier_id, "supplier": supplier_name,
             "paid_date": payment.paid_date, "currency": payment.currency, "amount": payment.amount,
             "exchange_rate": payment.exchange_rate, "amount_usd": payment.amount_usd, "method": payment.method,
-            "reference": payment.reference, "notes": payment.notes, "bank": payment.bank,
+            "reference": payment.reference, "notes": payment.notes, "bank": payment.bank, "account_id": payment.account_id,
             "is_cancelled": payment.is_cancelled, "source_purchase_id": payment.source_purchase_id, "version": payment.version,
             "created_at": payment.created_at, "updated_at": payment.updated_at,
             "editable": editable(payment, datetime.now(UTC)), "edit_deadline": edit_deadline(payment), "allocations": applied,
@@ -516,12 +519,15 @@ async def catalog_warehouses(ctx=Depends(access)):
 async def update_payment(payment_id: UUID, body: PaymentEditIn, ctx=Depends(access)):
     user, tenant, db = ctx
     require_margins(user)
+    if body.paid_date > business_today():
+        raise HTTPException(422, "La fecha del pago no puede ser futura: es dinero ya entregado.")
     payment = await owned(db, SupplierPayment, payment_id, tenant, "Pago")
     await owned(db, Supplier, body.supplier_id, tenant, "Proveedor")
     allocations = normalize_payment(body)
     await run_action(db, lambda: edit_payment(
         db, payment, datetime.now(UTC), business_today(), body.supplier_id, body.paid_date, body.currency, body.amount,
-        body.exchange_rate, body.method, body.reference, body.notes, body.bank, allocations, body.base_version))
+        body.exchange_rate, body.method, body.reference, body.notes, body.bank, allocations, body.base_version,
+        account_id=body.account_id))
     return {"id": payment.id, "number": receipt(payment)}
 
 

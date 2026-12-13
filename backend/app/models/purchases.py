@@ -90,6 +90,7 @@ class SupplierPayment(Identity, TenantScoped, Base):
     notes: Mapped[str | None] = mapped_column(sa.String(500))
     is_cancelled: Mapped[bool] = mapped_column(server_default=sa.false())
     source_purchase_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("purchases.id", ondelete="SET NULL"))
+    account_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("cash_accounts.id", ondelete="RESTRICT"), index=True)
     attempt_id: Mapped[str | None] = mapped_column(sa.String(64))
     attempt_payload: Mapped[dict | None] = mapped_column(JSONB)
     version: Mapped[int] = mapped_column(server_default="1")

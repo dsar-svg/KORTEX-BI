@@ -1,7 +1,7 @@
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -677,13 +677,28 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             from app.models import Payment
 
             saved_lines = await lines_of(db, done.id)
-            sent = sorted((line.product_id, line.quantity.normalize()) for line in payload.lines)
-            saved = sorted((line.product_id, line.quantity.normalize()) for line in saved_lines)
-            prices = {line.product_id: line.unit_price for line in saved_lines}
+            scale = Decimal("0.0001")  # MONEY es Numeric(20, 4): se compara con la misma precisión con que se guarda
+            remaining = Counter((line.product_id, line.quantity.normalize(), line.unit_price.quantize(scale, ROUND_HALF_UP))
+                                for line in saved_lines)
+
+            def take(line, with_price: bool) -> bool:
+                if (line.unit_price is None) == with_price:
+                    return True  # esta línea no corresponde a este paso
+                price = None if line.unit_price is None else line.unit_price.quantize(scale, ROUND_HALF_UP)
+                options = [key for key in remaining if key[0] == line.product_id and key[1] == line.quantity.normalize()
+                           and (price is None or key[2] == price)]
+                if not options:
+                    return False
+                remaining[options[0]] -= 1
+                if not remaining[options[0]]:
+                    del remaining[options[0]]
+                return True
+
+            # primero las líneas con precio explícito: las implícitas consumen lo que quede de su producto
+            matched = all(take(line, True) for line in payload.lines) and all(take(line, False) for line in payload.lines)
             receipt = await db.scalar(select(Payment).where(Payment.source_document_id == done.id))
-            same = (done.warehouse_id == payload.warehouse_id and sent == saved and done.provider_id == payload.provider_id
+            same = (matched and not remaining and done.warehouse_id == payload.warehouse_id and done.provider_id == payload.provider_id
                     and (payload.customer_id is None or payload.customer_id == done.customer_id)
-                    and all(line.unit_price is None or line.unit_price == prices.get(line.product_id) for line in payload.lines)
                     and (receipt is None or (receipt.method == payload.method and receipt.currency == payload.currency)))
             if not same:
                 raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")

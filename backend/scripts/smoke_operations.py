@@ -239,6 +239,20 @@ refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines"
                                                   "method": "Efectivo USD", "attempt_id": attempt}), "mismo intento con otro carrito rechazado")
 refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}], "currency": "USD",
                                                   "method": "Zelle", "bank": "Chase", "attempt_id": attempt}), "mismo intento con otra forma de pago rechazado")
+mix_prod = ok(c.post("/almacen/productos", json={"sku": f"M-{RUN}", "name": f"Mezcla {RUN}", "unit_cost": 5, "price": 20}), "producto para mezcla")
+ok(c.post("/almacen/ajustes", json={"product_id": mix_prod["id"], "warehouse_id": detal, "kind": "entry", "quantity": 10, "unit_cost": 5}),
+   "existencia para mezcla")
+mix_attempt = f"mezcla-{RUN}"
+mix_lines = [{"product_id": mix_prod["id"], "quantity": 1, "unit_price": 10}, {"product_id": mix_prod["id"], "quantity": 1},
+             {"product_id": mix_prod["id"], "quantity": 1, "unit_price": 10}]
+mix_first = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": mix_lines, "currency": "USD",
+                                                         "method": "Efectivo USD", "attempt_id": mix_attempt}),
+               "venta con líneas explícitas e implícitas")
+mix_level = stock(mix_prod["id"])
+mix_again = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": mix_lines, "currency": "USD",
+                                                         "method": "Efectivo USD", "attempt_id": mix_attempt}),
+               "reintento con explícitas e implícitas")
+check("el reintento mezclado devuelve la misma venta", mix_again.get("id") == mix_first.get("id") and stock(mix_prod["id"]) == mix_level)
 refused(c.post("/almacen/almacenes", json={"name": MAYOR.upper()}), "almacén que solo cambia mayúsculas rechazado")
 before = stock(pid)
 ok(c.post("/almacen/importar", content=xlsx([("SKU", "Producto", "Precio", "Existencia", "Almacén"),

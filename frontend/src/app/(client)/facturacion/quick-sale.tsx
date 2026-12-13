@@ -164,7 +164,10 @@ export function QuickSale() {
       // Solo un rechazo del servidor (400–499: stock, forma de pago, datos) asegura que no se registró nada.
       // Sin respuesta o con error 5xx la venta pudo quedar hecha: el intento se conserva para reenviarlo igual.
       const status = reason instanceof ApiError ? reason.status : 0;
-      if (status >= 400 && status < 500 && status !== 408 && status !== 429) localStorage.removeItem(PENDING_KEY);
+      if (status === 409) {
+        // el servidor ya registró este intento con otros datos: conservarlo evita que un envío nuevo duplique la venta
+        setPending("Este carrito ya fue registrado con otros datos o ya está cobrado. Revisa Notas de entrega antes de volver a cobrar.");
+      } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) localStorage.removeItem(PENDING_KEY);
       else setPending("No hubo respuesta clara del servidor: la venta pudo registrarse. Revisa Notas de entrega o vuelve a cobrar el mismo carrito.");
       setError(message);
     } finally { setBusy(false); search.current?.focus(); }

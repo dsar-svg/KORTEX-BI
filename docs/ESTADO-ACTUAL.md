@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 11 de diciembre de 2026 (Compras y proveedores + valuación FIFO/LIFO/Promedio).
+Última actualización: 12 de diciembre de 2026 (ronda 7 de revisión con Codex: idempotencia de la venta rápida y fallback de tasa BCV futura).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -29,6 +29,8 @@ Verificación rápida:
 - Prueba de punta a punta de Compras, Cuentas por pagar y Valuación FIFO/LIFO/Promedio:
   - `python scripts/smoke_purchases.py` desde `backend`. Requiere un usuario `owner_admin` y `dueno@techcore.kortex.com` con la clave de `seed.py` para probar el aislamiento entre empresas.
   - `python scripts/smoke_purchases.py --check-admin-surface` con el frontend en `KORTEX_SURFACE=admin`.
+- Prueba de punta a punta de Caja, bancos y gastos:
+  - `python scripts/smoke_treasury.py` desde `backend`. Crea sus propias cuentas, cobros, pagos, gastos y cierres.
 
 - Backend:
   - `python -m app.services.financing`
@@ -112,6 +114,14 @@ Verificación rápida:
 - Antigüedad de saldos.
 - Estado de cuenta con impresión, PDF y Excel.
 
+**Caja, bancos y gastos** (`/finanzas/caja-bancos`)
+- Cuentas de caja (USD y Bs) y una por banco, con saldo. El saldo = saldo inicial + cobros − pagos − gastos, en la moneda de la cuenta; no hay tabla de movimientos que se pueda desincronizar: los movimientos se derivan de las filas.
+- Los cobros y pagos a proveedores se registran solos en su cuenta: si no se indica, se elige la única caja de la moneda (sin banco) o el banco por nombre; con varias opciones posibles quedan sin asignar, nunca adivina.
+- Gastos sencillos desde cualquier cuenta, con categoría y descripción; edición dentro de 72 h y anulación.
+- Cierre de caja diario por caja de efectivo: saldo esperado contra efectivo contado, con diferencia; un reintento del mismo día devuelve el cierre hecho y los valores guardados (idempotente).
+- Requiere módulo Finanzas con permiso de márgenes: los saldos son dato sensible, igual que Ventas financiadas.
+- Limitación conocida: la inicial cobrada en una venta rápida financiada no genera movimiento en caja (se sigue en la cuota 0 de Ventas financiadas); el cierre de caja puede mostrar un faltante por ese monto. Se resuelve con el pendiente «Registrar la moneda en que se pagó la inicial de una venta financiada».
+
 **Ventas financiadas** (`/finanzas/ventas-financiadas`)
 - Las cuotas son fijas en USD. El cliente las paga en Bs a la tasa BCV del día de pago, como funciona Cashea.
 - Calendario: la inicial es la cuota 0 y las cuotas van cada 14 días, según la financiadora.
@@ -146,6 +156,7 @@ Verificación rápida:
 | 0020 | Existencia mínima por producto |
 | 0021 | Vínculo fijo del cobro automático con su nota, referencia de los saldos iniciales e identificador de intento de la venta rápida |
 | 0022 | Proveedores, compras, pagos a proveedores, método de valuación por empresa, capas de costo y vínculo de movimientos y líneas de origen |
+| 0023 | Tesorería: cuentas de caja y bancos, gastos, cierres de caja y vínculo de cobros y pagos con su cuenta |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -154,7 +165,7 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 Los módulos existentes de Operación se dan por cerrados tras la revisión independiente. Orden acordado para los módulos que faltan, buscando lo necesario y flujos simples:
 
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
-2. **Caja, bancos y gastos:** cuentas (caja USD, caja Bs, cada banco) con saldo; cobros y pagos que se registran solos en su cuenta; gastos sencillos; cierre de caja diario de la venta rápida.
+2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
 3. **Devoluciones:** nota de crédito por devolución parcial (hoy solo se anula el documento completo).
 4. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
 5. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
@@ -190,7 +201,7 @@ Pendientes de Ventas financiadas y migración:
 
 ## Revisión independiente (diciembre 2026)
 
-Codex revisó los módulos de Operación en seis rondas (25, 14, 14, 8, 8 y 8 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
+Codex revisó los módulos de Operación en siete rondas (25, 14, 14, 8, 8, 8 y 3 hallazgos) y Tesorería en dos rondas (14 y 12 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
 
 - El proxy del portal del cliente bloqueaba en producción todas las rutas de Operación.
 - Operaciones simultáneas: un bloqueo por empresa serializa inventario, documentos, cobros e importaciones.
@@ -199,14 +210,15 @@ Codex revisó los módulos de Operación en seis rondas (25, 14, 14, 8, 8 y 8 ha
 - No se anula una venta financiada con cuotas cobradas sin deshacerlas antes.
 - La venta rápida no se repite si se pierde la respuesta.
 
+La séptima ronda (12 dic, commit posterior a `0e94056`) encontró y corrigió tres hallazgos en la idempotencia de la venta rápida: la caja conserva el intento ante un 409 (antes lo borraba y el siguiente envío duplicaba la venta), la comparación de líneas acepta el mismo producto con precios distintos y normaliza el precio a la escala de la columna (4 decimales), y la migración `0021` quedó corregida para las bases que aún no la ejecutan (no hay producción desplegada ni base que corrió la versión anterior).
+
 Decisiones que siguen vigentes:
 
 - El bloqueo por empresa hace una operación a la vez por empresa; basta para una pyme.
 - La página del BCV se lee sin verificar su certificado, porque su cadena está incompleta. Una tasa automática se rechaza si varía más de 25 %, si es inválida o si su fecha está a más de 4 días, y nunca sobrescribe una tasa guardada.
+- Cuando no hay tasa BCV de la fecha exacta, se usa la publicada más cercana dentro de ±4 días: el BCV adelanta la «fecha valor» al siguiente día hábil, y esa es la tasa que rige fines de semana y feriados. La búsqueda mira hacia atrás primero y hacia adelante solo si no hay nada en esa fecha ni antes.
 
 Pendientes menores:
-
-- Los arreglos de la sexta ronda (commit `0e94056`) están probados pero Codex no los revisó. Si se quiere, pedir una séptima revisión antes de seguir.
 
 - Registrar la moneda en que se pagó la inicial de una venta financiada.
 - Una consulta de financiadoras para quien tiene facturación pero no finanzas.

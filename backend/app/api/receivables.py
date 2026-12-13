@@ -36,6 +36,7 @@ class PaymentIn(BaseModel):
     bank: str | None = Field(default=None, max_length=80)
     notes: str | None = Field(default=None, max_length=500)
     allocations: list[AllocationIn] | None = None  # vacío: paga primero lo que vence antes
+    account_id: UUID | None = None  # opcional: sin ella la caja elige la cuenta sola por moneda/banco
 
 
 @router.get("/resumen")
@@ -81,11 +82,13 @@ async def payments(ctx=Depends(access)):
 @router.post("/cobros", status_code=201)
 async def create_payment(body: PaymentIn, ctx=Depends(access)):
     user, tenant, db = ctx
+    if body.paid_date > business_today():
+        raise HTTPException(422, "La fecha del cobro no puede ser futura: es dinero ya recibido.")
     await owned(db, Customer, body.customer_id, tenant, "Cliente")
     try:
         payment = await register_payment(
             db, tenant.id, body.customer_id, body.paid_date, business_today(), body.currency, body.amount, body.exchange_rate,
-            body.method, body.reference, body.notes, body.bank, allocations_of(body))
+            body.method, body.reference, body.notes, body.bank, allocations_of(body), account_id=body.account_id)
     except DocumentError as error:
         raise HTTPException(422, str(error)) from None
     await db.commit()
@@ -141,6 +144,7 @@ async def payment_detail(payment_id: UUID, ctx=Depends(access)):
     return {"id": payment.id, "number": receipt(payment), "customer_id": payment.customer_id, "customer": customer.name,
             "paid_date": payment.paid_date, "currency": payment.currency, "amount": payment.amount, "exchange_rate": payment.exchange_rate,
             "amount_usd": payment.amount_usd, "method": payment.method, "reference": payment.reference, "notes": payment.notes, "bank": payment.bank,
+            "account_id": payment.account_id,
             "is_cancelled": payment.is_cancelled, "created_at": payment.created_at, "updated_at": payment.updated_at,
             "editable": editable(payment, datetime.now(UTC)), "edit_deadline": edit_deadline(payment), "allocations": applied,
             "unapplied": payment.amount_usd - sum((item["amount_usd"] for item in applied), Decimal(0)) if not payment.is_cancelled else Decimal(0),
@@ -150,11 +154,14 @@ async def payment_detail(payment_id: UUID, ctx=Depends(access)):
 @router.put("/cobros/{payment_id}")
 async def update_payment(payment_id: UUID, body: PaymentIn, ctx=Depends(access)):
     user, tenant, db = ctx
+    if body.paid_date > business_today():
+        raise HTTPException(422, "La fecha del cobro no puede ser futura: es dinero ya recibido.")
     payment = await owned(db, Payment, payment_id, tenant, "Cobro")
     await owned(db, Customer, body.customer_id, tenant, "Cliente")
     try:
         await edit_payment(db, payment, datetime.now(UTC), business_today(), body.customer_id, body.paid_date, body.currency, body.amount,
-                           body.exchange_rate, body.method, body.reference, body.notes, body.bank, allocations_of(body))
+                           body.exchange_rate, body.method, body.reference, body.notes, body.bank, allocations_of(body),
+                           account_id=body.account_id)
     except DocumentError as error:
         raise HTTPException(422, str(error)) from None
     await db.commit()

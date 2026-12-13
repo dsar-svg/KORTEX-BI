@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
 import { useLogout, useSession } from "./session";
-import { financedSalesPath, cashPlannerPath, channelLabels, labels, purchasesPath, receivablesPath, routes, type Module, type SalesChannel } from "@/lib/api";
+import { financedSalesPath, cashPlannerPath, channelLabels, labels, purchasesPath, receivablesPath, routes, treasuryPath, type Module, type SalesChannel } from "@/lib/api";
 import { businessDate, cn, localDate } from "@/lib/utils";
 import { KortexLogo } from "./kortex-logo";
 
@@ -19,6 +19,7 @@ const icons = {
 } satisfies Record<Module, SolarIconName>;
 const financeLinks = [
   { href: routes.finanzas, label: "Cartera" },
+  { href: treasuryPath, label: "Caja y bancos" },
   { href: cashPlannerPath, label: "Proyección de caja" },
 ];
 type Space = "analisis" | "operacion";

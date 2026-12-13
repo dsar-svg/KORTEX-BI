@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, SalesDocument,
+from app.models import (CashAccount, Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, SalesDocument,
                         SalesDocumentLine)
 from app.services.documents import DocumentError, label, lock_tenant, totals
 
@@ -111,21 +111,27 @@ async def plan_allocations(db: AsyncSession, tenant_id: UUID, customer_id: UUID,
 def usd_of(currency: str, amount: Decimal, rate: Decimal) -> Decimal:
     if amount <= 0 or rate <= 0:
         raise DocumentError("El monto y la tasa deben ser mayores que cero.")
-    return cents(amount if currency == "USD" else amount / rate)
+    value = cents(amount if currency == "USD" else amount / rate)
+    if value >= Decimal("1e16"):
+        raise DocumentError("El equivalente en USD supera el máximo admitido (16 dígitos enteros).")
+    return value
 
 
 async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID, paid_date: date, today: date, currency: str,
                            amount: Decimal, rate: Decimal, method: str, reference: str | None = None, notes: str | None = None,
                            bank: str | None = None, allocations: list[tuple[UUID, Decimal]] | None = None,
-                           source_document_id: UUID | None = None) -> Payment:
+                           source_document_id: UUID | None = None, account_id: UUID | None = None) -> Payment:
     amount_usd = usd_of(currency, amount, rate)
     await lock_tenant(db, tenant_id)  # los saldos se leen ya bloqueados: dos cobros no pagan dos veces la misma nota
+    from app.services.treasury import resolve_account  # import local: evita el ciclo con receivables
+
+    account = await resolve_account(db, tenant_id, currency, bank, account_id)
     allocations = await plan_allocations(db, tenant_id, customer_id, today, amount_usd, allocations)
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"pay:{tenant_id}"})
     number = (await db.scalar(select(func.max(Payment.number)).where(Payment.tenant_id == tenant_id)) or 0) + 1
     payment = Payment(tenant_id=tenant_id, number=number, customer_id=customer_id, paid_date=paid_date, currency=currency,
                       amount=amount, exchange_rate=rate, amount_usd=amount_usd, method=method, reference=reference, notes=notes, bank=bank,
-                      source_document_id=source_document_id)
+                      source_document_id=source_document_id, account_id=None if account is None else account.id)
     db.add(payment)
     await db.flush()
     db.add_all(PaymentAllocation(payment_id=payment.id, document_id=document_id, amount_usd=applied)
@@ -144,13 +150,22 @@ def editable(payment: Payment, now: datetime) -> bool:
 
 async def edit_payment(db: AsyncSession, payment: Payment, now: datetime, today: date, customer_id: UUID, paid_date: date,
                        currency: str, amount: Decimal, rate: Decimal, method: str, reference: str | None, notes: str | None,
-                       bank: str | None, allocations: list[tuple[UUID, Decimal]] | None):
+                       bank: str | None, allocations: list[tuple[UUID, Decimal]] | None, account_id: UUID | None = None):
     """Corrige un cobro reciente: se quitan sus abonos y se vuelven a aplicar con los datos nuevos."""
     await lock_tenant(db, payment.tenant_id)
     await db.refresh(payment)
     if not editable(payment, now):
         raise DocumentError(f"{receipt(payment)} ya no se puede editar. Anúlalo y registra un cobro nuevo.")
     amount_usd = usd_of(currency, amount, rate)
+    from app.services.treasury import resolve_account  # import local: evita el ciclo con receivables
+
+    if account_id is not None:
+        account = await resolve_account(db, payment.tenant_id, currency, bank, account_id)
+        payment.account_id = None if account is None else account.id
+    elif payment.account_id is not None:  # se conserva la asignación solo si sigue siendo compatible
+        kept = await db.get(CashAccount, payment.account_id)
+        if (kept is None or kept.tenant_id != payment.tenant_id or kept.currency != currency or not kept.is_active):
+            payment.account_id = None
     await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id == payment.id))
     await db.flush()
     allocations = await plan_allocations(db, payment.tenant_id, customer_id, today, amount_usd, allocations)
