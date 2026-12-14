@@ -217,6 +217,8 @@ def return_snapshots(document: SalesDocument, sale_lines: list[SalesDocumentLine
                 current = _return_slice(source, source_line.quantity, after)
                 result[line.id] = {"has_plan": source["has_plan"], "margin_pct": source["margin_pct"], "pct": source["pct"],
                                    **{key: current[key] - previous[key] for key in ("net", "profit", "commission")}}
+                if reconsider:  # NC ya registrada: su neto y utilidad cuadran con su subtotal oficial; solo cambian tasa y comisión
+                    result[line.id].update(net=stored["net"], profit=stored["profit"])
             active[line.source_line_id] += line.quantity
     for item_rows in grouped.values():
         item = item_rows[0][0]

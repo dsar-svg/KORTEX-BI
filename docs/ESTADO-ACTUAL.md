@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 14 de diciembre de 2026 (Comisiones hasta migración `0028`: pasan los cinco smokes y la migración limpia `0001→0028`; la cuarta ronda de Codex dejó 6 hallazgos, 2 por corregir antes de cerrar).
+Última actualización: 14 de diciembre de 2026 (Comisiones cerrado: corregidos COMM-01 y COMM-06 de la cuarta ronda de Codex; pasan los cinco smokes y la migración limpia `0001→0028`).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -190,7 +190,7 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
 2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
 3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
-4. **Comisiones por vendedor — implementado, cierre pendiente:** `/comisiones` con tabulador por vigencias, margen exacto, instantáneas, devoluciones/anulaciones y recuperación de intentos de Venta rápida. El 14 de diciembre pasaron los cinco smokes y la migración limpia `0001→0028`. Falta corregir COMM-01 y COMM-06 (ver «Revisión independiente») antes de iniciar Reportes.
+4. ~~Comisiones por vendedor~~ — hecho (migraciones 0025–0028: tabulador por vigencias, margen exacto, instantáneas, devoluciones y anulaciones, recuperación de intentos de Venta rápida). Cuatro rondas de Codex; la última dejó solo hallazgos de bases con datos antiguos, anotados abajo.
 5. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
 6. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
@@ -240,9 +240,9 @@ Comisiones tuvo tres rondas (12, 10 y 10 hallazgos), cada una en una sesión nue
 
 La cuarta ronda de Codex sobre Comisiones (`ea0f5e9..4945c52`) dejó 6 hallazgos:
 
-- **Por corregir antes de cerrar Comisiones:**
-  - COMM-01 (medio): al crear el primer tabulador retroactivo, la instantánea de una devolución ya registrada se recalcula con la parte de la venta en vez del subtotal oficial de la NC (ej.: dos líneas de $0,335 → NC de $0,34 queda en $0,33). Arreglo: al agregar tabulador a una instantánea existente, conservar su venta neta y utilidad y solo actualizar tasa y comisión.
-  - COMM-06 (alto): en Venta rápida, si se perdió la respuesta de una venta y al reintentar la sesión venció (401), la caja borra el intento pendiente; tras volver a entrar se puede cobrar dos veces. Arreglo: conservar el intento ante 401/403 y borrarlo solo con un resultado confirmado por el servidor.
+- **Corregidos el 14 de diciembre (cierran Comisiones):**
+  - COMM-01 (medio): al crear el primer tabulador retroactivo, la instantánea de una devolución ya registrada se recalcula con la parte de la venta en vez del subtotal oficial de la NC (ej.: dos líneas de $0,335 → NC de $0,34 queda en $0,33). Corregido: al agregar el tabulador a una NC ya registrada se conservan su venta neta y su utilidad; solo cambian tasa y comisión. `smoke_commissions.py` prueba el caso.
+  - COMM-06 (alto): en Venta rápida, si se perdió la respuesta de una venta y al reintentar la sesión venció (401), la caja borra el intento pendiente; tras volver a entrar se puede cobrar dos veces. Corregido: la caja conserva el intento ante 401/403 (y cualquier error que no sea un rechazo del servidor: 400, 404 o 422) y avisa que hay que volver a entrar y reintentar el mismo carrito.
 - **Solo afectan a una base con datos anteriores a `0025`–`0027` o a cajas con un intento pendiente de una versión vieja.** No hay producción desplegada ni base de cliente con esas versiones, así que quedan anotados y no bloquean: COMM-02 (ventas a crédito despachadas antes de `0027` sin fecha de confirmación o de anulación recuperable), COMM-03 (`0028` reescribe fechas de anulación de NC ya guardadas), COMM-04 (ventas sin instantánea tras subir desde `0025`), COMM-05 (la caja no lee la clave vieja `kortex-caja-intento`). Si algún día se migra una base con esos datos, revisarlos primero.
 
 Decisiones que siguen vigentes:

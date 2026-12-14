@@ -166,6 +166,26 @@ second_entry = next(row for row in entries if row["number"] == second_return["nu
 check("la primera NC conserva su reverso de 0,02 aunque la segunda sea retrofechada", close(first_entry["commission"], -0.02), first_entry)
 check("la segunda NC recibe el delta acumulado de 0,01 en ayer", close(second_entry["commission"], -0.01), second_entry)
 
+print("Tabulador retroactivo sobre una NC ya registrada (COMM-01)")
+LATE = f"Vendedor tardío {RUN}"
+odd = ok(c.post("/facturacion/documentos", json={"kind": "invoice", "customer_id": customer, "warehouse_id": store,
+                                                "doc_date": str(YESTERDAY), "payment_method": "credit", "salesperson": LATE,
+                                                "lines": [{"product_id": products["D"]["id"], "quantity": 1, "unit_price": 0.335},
+                                                          {"product_id": products["D"]["id"], "quantity": 1, "unit_price": 0.335}]}),
+         "venta sin tabulador: dos líneas de $0,335")
+ok(c.post(f"/facturacion/documentos/{odd['id']}/confirmar"), "confirmar venta sin tabulador")
+odd_lines = c.get(f"/facturacion/devoluciones/{odd['id']}").json()["lines"]
+late_returns = [ok(c.post("/facturacion/devoluciones", json={"invoice_id": odd["id"], "doc_date": str(TODAY), "refund_method": "credit",
+                                                             "lines": [{"source_line_id": row["id"], "quantity": 1}]}), f"NC de la línea {index}")
+                for index, row in enumerate(odd_lines, start=1)]
+ok(c.post("/comisiones/planes", json={"salesperson": LATE, "valid_from": "2020-01-01",
+                                      "rules": [{"min_margin_pct": 0, "commission_pct": 10}]}), "primer tabulador, retroactivo")
+late_entries = calculation(YESTERDAY, TODAY, LATE)["entries"]
+for item in late_returns:
+    entry = next(row for row in late_entries if row["number"] == item["number"] and row["kind"] == "return")
+    check(f"{item['number']} conserva su neto oficial {item['subtotal']} tras el tabulador",
+          close(entry["net"], -float(item["subtotal"])) and float(entry["commission_pct"]) > 0, (entry, item["subtotal"]))
+
 print("Anulaciones como contra-movimientos")
 ok(c.post(f"/facturacion/devoluciones/{second_return['id']}/anular"), "anular hoy la NC retrofechada")
 yesterday_after = calculation(YESTERDAY, YESTERDAY)["entries"]

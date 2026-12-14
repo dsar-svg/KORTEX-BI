@@ -211,8 +211,12 @@ export function QuickSale() {
       const status = reason instanceof ApiError ? reason.status : 0;
       if (status === 409) {
         setPending("Este carrito ya fue registrado con otros datos o ya está cobrado. Revisa Notas de entrega antes de volver a cobrar.");
-      } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      } else if (status === 400 || status === 404 || status === 422) {
+        // el servidor revisó el intento y rechazó la venta (stock, datos): no quedó nada registrado
         localStorage.removeItem(keys.pending); setPendingSeller(null);
+      } else if (status === 401 || status === 403) {
+        // la sesión venció antes de que el servidor viera el intento: la venta original pudo quedar hecha
+        setPending("Tu sesión venció y la venta pudo haberse registrado. Vuelve a entrar y reintenta el mismo carrito (no se cobra dos veces) o revisa Notas de entrega.");
       } else setPending("No hubo respuesta clara del servidor: la venta pudo registrarse. Reintenta el cuerpo guardado o revisa Notas de entrega.");
       setError(message);
     } finally { setBusy(false); search.current?.focus(); }
