@@ -30,7 +30,7 @@ type Summary = {
 type Installment = {
   id: string; number: number; due_date: string; amount_usd: number; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
   overdue: boolean;
-  payment_method: string | null; bank: string | null; reference: string | null;
+  payment_method: string | null; bank: string | null; reference: string | null; currency: string | null;
   bcv_rate?: number; usd_bcv?: number; differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
   binance_rate?: number; usd_binance?: number; margin_binance?: number; margin_binance_pct?: Num;
 };
@@ -246,7 +246,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         <td className={cn("whitespace-nowrap", item.overdue && "font-semibold text-crimson")}>{localDate(item.due_date)}{item.overdue && <small className="block">Vencida</small>}</td>
         <td className="text-right whitespace-nowrap">{usd(item.amount_usd)}</td>
         {item.paid_date ? <>
-          <td className="whitespace-nowrap">{localDate(item.paid_date)}<small className="block text-muted">{bs(item.paid_bs)}</small>
+          <td className="whitespace-nowrap">{localDate(item.paid_date)}<small className="block text-muted">{item.currency === "USD" ? "En divisas" : bs(item.paid_bs)}</small>
             {item.payment_method && <small className="block text-muted">{[item.payment_method, item.bank, item.reference && `Ref. ${item.reference}`].filter(Boolean).join(" · ")}</small>}</td>
           <td className="text-right">{number(item.bcv_rate, 4)}</td><td className="text-right">{usd(item.usd_bcv)}</td>
           <td className="text-right text-crimson">{usd(item.differential)}</td>
@@ -262,6 +262,8 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
   </Card>;
 }
 
+const usdMethods = new Set(["Efectivo USD", "Zelle"]);  // mismos que mark_paid en el backend: entra la cuota en USD
+
 type Payment = { paid_date: string; paid_bs: number | null; payment_method: string; bank: string | null; reference: string | null };
 
 function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate: string; busy: boolean; onPay: (payment: Payment) => void }) {
@@ -274,13 +276,13 @@ function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate:
     onPay({ paid_date: String(form.get("paid_date")), paid_bs: text("paid_bs") ? Number(form.get("paid_bs")) : null,
       payment_method: method, bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") });
   }}>
-    <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required min={saleDate} max={today} defaultValue={item.due_date > today ? today : item.due_date} /></label>
+    <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required min={saleDate} max={today} defaultValue={today} /></label>
     <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
       {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
     {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-installment-banks" required />
       <datalist id="kortex-installment-banks">{banksVe.map((value) => <option key={value} value={value} />)}</datalist></label>}
     <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
-    <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" min="0.01" step="0.01" placeholder="USD × BCV del día" /></label>
+    {!usdMethods.has(method) && <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" min="0.01" step="0.01" placeholder="USD × BCV del día" /></label>}
     <Button type="submit" variant="outline" disabled={busy}>Marcar cobrada</Button>
   </form>;
 }

@@ -156,7 +156,10 @@ Verificación rápida:
 - El cálculo de margen está en `margin()`, en `backend/app/services/financing.py`, y tiene una autoprueba.
   - Con cuotas en USD no hay pérdida contra el BCV.
   - La pérdida real es al cambiar los Bs al dólar Binance.
-  - El Excel `Diferencial_Cambiario_Venta_Cashea_100USD.xlsx` suponía cuotas fijas en Bs. Ese supuesto ya no aplica.
+  - El Excel `Diferencial_Cambiario_Venta_Cashea_100USD.xlsx` supone cuotas fijas en Bs. Si al marcar cada cuota se escriben esos Bs (17.785,11), el sistema reproduce sus cifras al céntimo (margen BCV 27,02, Binance 11,68, pérdida 18,32); la autoprueba lo comprueba.
+  - Un cobro en divisas (Efectivo USD o Zelle, o la inicial en USD en caja) no tiene pérdida contra Binance: no hubo Bs que cambiar.
+  - Costo y comisión se reparten por cuota según su parte del precio: la última fila de la tabla y el resumen dan el mismo margen.
+  - Si un cobro no tiene tasa Binance (de ese día o hasta 4 días antes), la pérdida mostrada es la de los demás cobros y el margen acumulado Binance se detiene en esa cuota.
 
 **Productos y almacén** (`/almacen`)
 - Productos, existencias por almacén y movimientos.
@@ -260,8 +263,14 @@ Decisiones que siguen vigentes:
 - La página del BCV se lee sin verificar su certificado, porque su cadena está incompleta. Una tasa automática se rechaza si varía más de 25 %, si es inválida o si su fecha está a más de 4 días, y nunca sobrescribe una tasa guardada.
 - Cuando no hay tasa BCV de la fecha exacta, se usa la publicada más cercana dentro de ±4 días: el BCV adelanta la «fecha valor» al siguiente día hábil, y esa es la tasa que rige fines de semana y feriados. La búsqueda mira hacia atrás primero y hacia adelante solo si no hay nada en esa fecha ni antes.
 
+Revisión de Codex sobre Ventas financiadas (14 dic, `d540a4b` + correcciones): corregidos la pérdida falsa en cobros en USD, la comisión distinta entre filas y resumen, la pérdida en cero cuando falta una tasa Binance, la tasa Binance vieja sin límite y la fecha de cobro por defecto (ahora hoy). Quedan anotados:
+
+- Un cobro con menos Bs de los debidos se cuenta como cuota cobrada; lo que faltó queda como pérdida («Faltó»), no como saldo por cobrar. Es lo que hace el Excel del cliente; confirmar con él.
+- El margen esperado de la venta financiada incluye el IVA en el precio (en la nota de entrega no). Hay que separarlo.
+- Deshacer un cobro o borrar una venta manual con cobros lo quita de Tesorería sin dejar rastro.
+- El cobro en lote no acepta el monto real del depósito: usa USD × BCV de cada cuota.
+- La caja acepta Zelle con moneda VES en la inicial; validar forma de pago y moneda juntas.
+
 Pendientes menores:
 
-- Registrar la moneda en que se pagó la inicial de una venta financiada.
-- Una consulta de financiadoras para quien tiene facturación pero no finanzas.
 - Proteger la caja si la tasa cambia entre que se abre la pantalla y se cobra.

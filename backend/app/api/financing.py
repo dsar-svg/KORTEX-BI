@@ -21,6 +21,7 @@ from app.services.treasury import resolve_account
 
 router = APIRouter(prefix="/financiamiento", tags=["ventas financiadas"])
 Percent = Field(ge=0, le=100)
+USD_METHODS = {"Efectivo USD", "Zelle"}  # cobros en divisas: entra la cuota en USD
 
 
 class LevelIn(BaseModel):
@@ -157,13 +158,15 @@ def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
     # El principal es la suma del calendario (sale del total redondeado de la nota); sin cuotas, la suma de las líneas.
     price = sum((item.amount_usd for item in installments), Decimal(0)) or sum((line.quantity * line.unit_price for line in lines), Decimal(0))
     cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
-    plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs) for item in installments]
+    # Antes de 0029 los cobros en divisas se guardaban como VES: la forma de pago dice la moneda real.
+    plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs,
+                        "USD" if item.payment_method in USD_METHODS else item.currency) for item in installments]
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
                     lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today())
     stored = {item.number: item for item in installments}
     for row in result["installments"]:
         item = stored[row["number"]]
-        row.update(id=item.id, payment_method=item.payment_method, bank=item.bank, reference=item.reference)
+        row.update(id=item.id, payment_method=item.payment_method, bank=item.bank, reference=item.reference, currency=item.currency)
     return result
 
 
@@ -256,12 +259,15 @@ async def mark_paid(db: AsyncSession, item: FinancedInstallment, sale: FinancedS
     rate = book.get("bcv", payload.paid_date)
     if rate is None:
         raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
-    item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or money(item.amount_usd * rate)
+    usd = payload.payment_method in USD_METHODS
+    # En divisas entra la cuota en USD (paid_bs queda solo como equivalente); en Bs, lo recibido o USD × BCV del día.
+    item.paid_date = payload.paid_date
+    item.paid_bs = money(item.amount_usd * rate) if usd else payload.paid_bs or money(item.amount_usd * rate)
     item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
     # Se cobra en Bs: entra al banco nombrado o a la caja en Bs. Un cobro en divisas no se imputa a una cuenta en Bs.
-    usd = payload.payment_method in {"Efectivo USD", "Zelle"}
     account = None if usd else await resolve_account(db, sale.tenant_id, "VES", payload.bank)
-    item.currency, item.paid_amount, item.account_id = "VES", item.paid_bs, account and account.id
+    item.currency, item.paid_amount = ("USD", item.amount_usd) if usd else ("VES", item.paid_bs)
+    item.account_id = account and account.id
 
 
 @router.patch("/cuotas/{installment_id}")

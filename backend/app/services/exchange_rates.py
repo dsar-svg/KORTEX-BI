@@ -127,8 +127,11 @@ class RateBook:
     def get(self, source: str, day: date) -> Decimal | None:
         days = self.days.get(source, [])
         index = bisect_right(days, day)
-        if index:
+        # Binance cotiza todos los días: una cotización de más de 4 días atrás no es la del cobro.
+        if index and (source != "binance" or day - days[index - 1] <= self.MAX_AHEAD):
             return self.values[source][index - 1]
+        if index:
+            return None
         # Hacia adelante solo el BCV: publica la «fecha valor» adelantada; una cotización futura de
         # Binance no cubre el día (es la tasa del momento del cobro).
         if source == "bcv" and days and days[0] - day <= self.MAX_AHEAD:
