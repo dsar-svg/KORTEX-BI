@@ -5,6 +5,7 @@ from enum import StrEnum
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, Identity, TenantScoped, enum_column
@@ -113,6 +114,8 @@ class SalesDocument(Identity, TenantScoped, Base):
     exchange_rate: Mapped[Decimal] = mapped_column(RATE)
     payment_method: Mapped[PaymentMethod] = mapped_column(enum_column(PaymentMethod, "payment_method"), server_default="cash")
     provider_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financing_providers.id", ondelete="RESTRICT"))
+    # Condiciones que aprobó la financiadora: {"level", "down_payment" (USD), "installments", "provider_ref"}
+    financing_terms: Mapped[dict | None] = mapped_column(JSONB)
     igtf_applies: Mapped[bool] = mapped_column(server_default=sa.false())
     is_fiscal: Mapped[bool] = mapped_column(server_default=sa.false())
     financed_sale_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="SET NULL"))

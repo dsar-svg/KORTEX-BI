@@ -315,6 +315,20 @@ class LineIn(BaseModel):
     source_line_id: UUID | None = None
 
 
+class FinancingTermsIn(BaseModel):
+    """Lo que aprobó la financiadora (Cashea, etc.) para esta venta, copiado de su app o portal."""
+    level: str | None = Field(default=None, max_length=60)
+    down_payment: Decimal | None = Field(default=None, ge=0, le=Decimal("1e12"))  # inicial en USD; vacío: la de la financiadora
+    installments: int | None = Field(default=None, ge=1, le=24)
+    provider_ref: str | None = Field(default=None, max_length=80)
+
+    def stored(self) -> dict | None:
+        data = {"level": (self.level or "").strip() or None,
+                "down_payment": None if self.down_payment is None else str(self.down_payment.quantize(Decimal("0.01"), ROUND_HALF_UP)),
+                "installments": self.installments, "provider_ref": (self.provider_ref or "").strip() or None}
+        return data if any(value is not None for value in data.values()) else None
+
+
 class DocumentIn(BaseModel):
     kind: DocumentKind
     customer_id: UUID
@@ -326,6 +340,7 @@ class DocumentIn(BaseModel):
     exchange_rate: Decimal | None = Field(default=None, gt=0)
     payment_method: PaymentMethod = PaymentMethod.CASH
     provider_id: UUID | None = None
+    financing_terms: FinancingTermsIn | None = None
     igtf_applies: bool = False
     notes: str | None = Field(default=None, max_length=1000)
     lines: list[LineIn] = Field(min_length=1, max_length=300)
@@ -426,6 +441,15 @@ def document_summary(document: SalesDocument, customer: str, lines, margins: boo
             "customer": customer, "doc_date": document.doc_date, "payment_method": document.payment_method, **result}
 
 
+@sales_router.get("/financiadoras")
+async def sale_providers(context=Depends(sales_access)):
+    """Financiadoras y sus niveles para la caja y la facturación. Sin comisión: eso es dato de Ventas financiadas."""
+    _, tenant, db = context
+    return [{"id": item.id, "name": item.name, "down_payment_pct": item.down_payment_pct, "installments": item.installments,
+             "interval_days": item.interval_days, "levels": item.levels or []}
+            for item in await db.scalars(select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id).order_by(FinancingProvider.name))]
+
+
 @sales_router.get("/vendedores")
 async def salespeople(context=Depends(sales_access)):
     """Vendedores ya usados, usuarios comerciales y tabuladores para asignar la venta sin escribir variantes del nombre."""
@@ -482,7 +506,7 @@ async def document_detail(document_id: UUID, context=Depends(sales_access)):
         "due_date": document.due_date, "cancellation_date": document.cancellation_date, "salesperson": document.salesperson, "rate_source": document.rate_source,
         "exchange_rate": document.exchange_rate, "provider": provider and {"id": provider.id, "name": provider.name},
         "igtf_applies": document.igtf_applies, "is_fiscal": document.is_fiscal, "notes": document.notes,
-        "financed_sale_id": document.financed_sale_id,
+        "financed_sale_id": document.financed_sale_id, "financing_terms": document.financing_terms,
         "related": [{"id": item.id, "kind": item.kind, "number": label(item), "status": item.status,
                      "relation": "source" if item.id == document.source_id else "child"} for item in related],
         "lines": [{"product_id": line.product_id, "sku": products[line.product_id].sku, "description": line.description,
@@ -511,6 +535,7 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
         setattr(document, key, getattr(payload, key))
     document.salesperson = clean_seller(payload.salesperson) or None
     document.provider_id = payload.provider_id if payload.payment_method == PaymentMethod.FINANCED else None
+    document.financing_terms = (payload.financing_terms.stored() if payload.financing_terms and document.provider_id else None)
     document.exchange_rate = await resolve_rate(db, payload.rate_source, payload.exchange_rate, payload.doc_date)
     await db.execute(delete(SalesDocumentLine).where(SalesDocumentLine.document_id == document.id))
     db.add_all(SalesDocumentLine(
@@ -681,7 +706,8 @@ class QuickSaleIn(BaseModel):
     method: str | None = Field(default=None, min_length=1, max_length=40)
     bank: str | None = Field(default=None, max_length=80)
     reference: str | None = Field(default=None, max_length=80)
-    provider_id: UUID | None = None  # venta por app de financiamiento (Cashea, etc.): no se cobra aquí
+    provider_id: UUID | None = None  # venta por app de financiamiento (Cashea, etc.): aquí solo se cobra la inicial
+    financing: FinancingTermsIn | None = None
     attempt_id: str | None = Field(default=None, min_length=8, max_length=64)  # lo genera la caja; un reintento no duplica
 
 
@@ -719,6 +745,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             matched = all(take(line, True) for line in payload.lines) and all(take(line, False) for line in payload.lines)
             receipt = await db.scalar(select(Payment).where(Payment.source_document_id == done.id))
             same = (matched and not remaining and done.warehouse_id == payload.warehouse_id and done.provider_id == payload.provider_id
+                    and done.financing_terms == (payload.financing.stored() if payload.financing and payload.provider_id else None)
                     and seller_key(done.salesperson) == seller_key(payload.salesperson)
                     and (payload.customer_id is None or payload.customer_id == done.customer_id)
                     and (receipt is None or (receipt.method == payload.method and receipt.currency == payload.currency)))
@@ -755,6 +782,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                              rate_source="bcv", exchange_rate=await resolve_rate(db, "bcv", None, today),
                              payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
                              provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD",
+                             financing_terms=payload.financing.stored() if payload.financing and financed else None,
                              client_ref=payload.attempt_id)
     db.add(document)
     await db.flush()
@@ -776,8 +804,13 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                 FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.number == 0))
             if down is not None and not payload.method:  # solo se pide si la inicial redondeada es mayor que cero
                 raise DocumentError("Elige la forma de pago de la inicial.")
-            if down is not None:
+            if down is not None:  # la inicial entra a la caja o al banco en la moneda en que se cobró
+                from app.services.treasury import resolve_account
+
+                account = await resolve_account(db, tenant.id, payload.currency, payload.bank)
                 down.paid_date, down.paid_bs = today, down.amount_bs
+                down.currency, down.paid_amount = payload.currency, down.amount_usd if payload.currency == "USD" else down.amount_bs
+                down.account_id = account and account.id
                 down.payment_method, down.bank, down.reference = payload.method, payload.bank, payload.reference
         if not financed:  # la financiada genera su calendario de cuotas en Ventas financiadas al confirmarse
             amount = total if payload.currency == "USD" else money(total * document.exchange_rate)

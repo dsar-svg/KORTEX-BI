@@ -11,11 +11,12 @@ import { api, ApiError } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../cobranzas/receivables";
 import { priceFor, type Customer, type Product } from "./billing";
+import { emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type FinancingProvider, type Terms } from "@/components/financing-terms";
 
 type Named = { id: string; name: string; channel: "wholesale" | "retail" };
 type Item = { product: Product; quantity: number; unit_price: number; manual?: boolean };  // manual: precio cambiado a mano
 type Done = { id: string; number: string; total: number; total_bs: number; financed_sale_id: string | null };
-type Provider = { id: string; name: string; down_payment_pct: number; installments: number; interval_days: number };
+type Provider = FinancingProvider;
 
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
@@ -52,6 +53,7 @@ export function QuickSale() {
   const [active, setActive] = useState(0);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerId, setProviderId] = useState("");  // vacío: venta de contado
+  const [terms, setTerms] = useState<Terms>(emptyTerms);
   // Venta enviada sin respuesta (se cayó la conexión o se recargó la página): se avisa antes de cobrar otra vez.
   const [pending, setPending] = useState<string | null>(null);
   const [pendingSeller, setPendingSeller] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export function QuickSale() {
     setProducts(undefined);
     Promise.all([api<Product[]>("/almacen/productos", { signal }), api<Customer[]>("/facturacion/clientes", { signal }),
       api<Named[]>("/almacen/almacenes", { signal }), api<{ bcv: number | null }>("/facturacion/tasa", { signal }),
-      api<Provider[]>("/financiamiento/proveedores", { signal }).catch(() => [] as Provider[]),
+      api<Provider[]>("/facturacion/financiadoras", { signal }).catch(() => [] as Provider[]),
       api<string[]>("/facturacion/vendedores", { signal })])
       .then(([productList, customerList, warehouseList, today, providerList, sellerList]) => {
         setProviders(providerList); setSalespeople(sellerList);
@@ -110,9 +112,10 @@ export function QuickSale() {
   const tax = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price * item.product.tax_rate / 100, 0));
   const total = subtotal + tax;
   const provider = providers.find((item) => item.id === providerId);
-  // Con financiadora el cliente solo paga aquí la inicial (si la hay); el resto lo cobra la app.
+  // Con financiadora el cliente solo paga aquí la inicial que aprobó la app (si la hay); el resto lo cobra la app.
   // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
-  const downPayment = provider ? cents(total * provider.down_payment_pct / 100) : 0;
+  const financing = provider ? resolveTerms(provider, total, terms) : null;
+  const downPayment = financing ? financing.down : 0;
   const downBs = rate ? cents(downPayment * rate) : 0;
   const paying = !provider || downPayment > 0;
   const usd = paying && usdMethods.has(method);
@@ -122,7 +125,6 @@ export function QuickSale() {
   const available = (product: Product) => Number(product.stock[warehouseName] ?? 0);
   const short = items.filter((item) => item.quantity > available(item.product));
   const cash = paying && method.startsWith("Efectivo");
-  const installment = provider && provider.installments ? (due - downPayment) / provider.installments : 0;
   const charged = provider ? downPayment : due;  // lo que se cobra en caja, en USD
   const owed = usd ? cents(charged) : provider ? downBs : rate ? cents(charged * rate) : 0;
   const change = received ? Number(received) - owed : null;
@@ -164,7 +166,7 @@ export function QuickSale() {
   type PendingRequest = Record<string, unknown>;
   function finishSale(result: Done) {
     localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null);
-    setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
+    setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId(""); setTerms(emptyTerms);
     api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);
   }
   async function retryPending() {
@@ -194,12 +196,14 @@ export function QuickSale() {
       if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
       if (change != null && change < 0) { setError("Lo recibido no alcanza para cobrar."); return; }
       if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
+      if (financing?.problem) { setError(financing.problem); return; }
     }
     setBusy(true); setError("");
     const attempt = retrying && saved ? saved.attempt : crypto.randomUUID();
     const sentSalesperson = retrying ? (saved?.salesperson ?? salesperson) : salesperson;
     const request = retrying && saved?.request ? saved.request : {
       customer_id: customerId || null, warehouse_id: warehouseId, salesperson: sentSalesperson || null, currency: usd ? "USD" : "VES", provider_id: providerId || null, attempt_id: attempt,
+      financing: provider ? termsPayload(provider, total, terms) : null,
       method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
       lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) };
     localStorage.setItem(keys.pending, JSON.stringify({ attempt, signature, salesperson: sentSalesperson, request }));
@@ -277,21 +281,20 @@ export function QuickSale() {
         <div className="grid gap-1 rounded-xl bg-canvas p-3">
           <div className="flex justify-between text-sm"><span>Total con IVA</span><span>{money(total)}</span></div>
           {usd && <div className="flex justify-between text-sm"><span>IGTF 3 %</span><span>{money(igtf)}</span></div>}
-          <div className="flex justify-between text-lg font-bold"><span>A cobrar</span><span>{money(due)}</span></div>
-          <div className="flex justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{dueBs != null ? `Bs ${number(dueBs, 2)}` : "—"}</span></div>
+          <div className="flex justify-between text-lg font-bold"><span>{provider ? "A cobrar hoy (inicial)" : "A cobrar"}</span><span>{money(provider ? downPayment : due)}</span></div>
+          <div className="flex justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{provider ? (rate ? `Bs ${number(downBs, 2)}` : "—") : dueBs != null ? `Bs ${number(dueBs, 2)}` : "—"}</span></div>
           <p className="text-xs text-muted">{rate ? `Tasa BCV ${number(rate, 4)} Bs/USD` : "No hay tasa BCV de hoy."}</p>
         </div>
         {providers.length > 0 && <fieldset className="grid gap-2"><legend className="field-label mb-1">Tipo de venta</legend>
           <div className="flex flex-wrap gap-2">
             <Button variant={!provider ? "default" : "outline"} aria-pressed={!provider} onClick={() => setProviderId("")}>De contado</Button>
             {providers.map((item) => <Button key={item.id} variant={providerId === item.id ? "default" : "outline"} aria-pressed={providerId === item.id}
-              onClick={() => setProviderId(item.id)}>{item.name}</Button>)}</div></fieldset>}
-        {provider ? <div className="grid gap-1 rounded-xl border border-line p-3 text-sm">
-          <p className="font-semibold">Venta financiada con {provider.name}</p>
-          {downPayment > 0 && <p>Inicial que paga el cliente hoy ({number(provider.down_payment_pct, 0)} %): <b>{money(downPayment)}</b></p>}
-          <p>{provider.installments} cuotas de {money(installment)} cada {provider.interval_days} días.</p>
+              onClick={() => { setProviderId(item.id); setTerms(emptyTerms); }}>{item.name}</Button>)}</div></fieldset>}
+        {provider ? <>
+          <p className="rounded-xl bg-brand-soft p-3 text-sm">Crea la orden por <b>{money(total)}</b> en {provider.name} y copia aquí lo que aprobó.</p>
+          <FinancingTermsFields idPrefix="caja" provider={provider} total={total} rate={rate} terms={terms} onChange={setTerms} />
           <p className="text-xs text-muted">{downPayment > 0 ? "Aquí solo cobras la inicial." : "No se cobra nada en caja."} Las cuotas se siguen en Ventas financiadas.</p>
-        </div> : null}
+        </> : null}
         {paying && <><fieldset className="grid gap-2"><legend className="field-label mb-1">{provider ? "Forma de pago de la inicial" : "Forma de pago"}</legend>
           <div className="flex flex-wrap gap-2">{methods.filter((item) => item !== "Otro").map((item) => <Button key={item} variant={method === item ? "default" : "outline"}
             aria-pressed={method === item} onClick={() => setMethod(item)}>{item}</Button>)}</div></fieldset>
@@ -308,7 +311,7 @@ export function QuickSale() {
         {error && <p role="alert" className="notice-error">{error}</p>}
         {done && <p role="status" className="notice-ok">Venta {done.number} {done.financed_sale_id ? "financiada" : "cobrada"}: {money(done.total)} (Bs {number(done.total_bs, 2)}).{" "}
           <Link className="font-semibold underline" href={`/facturacion/entregas?doc=${done.id}`}>Ver o imprimir</Link></p>}
-        <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || (change != null && change < 0)}>
+        <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || (change != null && change < 0) || Boolean(financing?.problem)}>
           {busy ? "Guardando…" : provider && !paying ? `Registrar venta con ${provider.name}`
             : `${provider ? "Cobrar inicial" : "Cobrar"} ${usd ? money(owed) : `Bs ${number(owed, 2)}`}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
       </form>

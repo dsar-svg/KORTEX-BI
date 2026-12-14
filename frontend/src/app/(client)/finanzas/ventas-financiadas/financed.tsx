@@ -13,11 +13,13 @@ import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, type DataRow } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { bankMethods, banksVe, methods } from "../../cobranzas/receivables";
+import { casheaLevels, emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type Level, type Terms } from "@/components/financing-terms";
 
 type Num = number | null;
-type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number };
+type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number; levels: Level[] };
 type Summary = {
   id: string; reference: string | null; customer_name: string; sale_date: string; provider: string; base_rate: number;
+  level: string | null; provider_ref: string | null;
   price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_usd: number;
   paid_installments: number; installments: number; complete: boolean; exchange_loss_binance: number;
   overdue_installments: number; status: "paid" | "overdue" | "current";
@@ -215,7 +217,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
-        <p className="text-sm text-muted">{sale.provider} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
+        <p className="text-sm text-muted">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
           {sale.commission ? ` · Comisión ${usd(sale.commission)}` : ""}</p></div>
       <div className="flex gap-2">
         <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>
@@ -291,6 +293,7 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
 }) {
   const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
   const [lines, setLines] = useState<Line[]>([{ ...emptyLine }]);
+  const [terms, setTerms] = useState<Terms>(emptyTerms);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const provider = providers.find((item) => item.id === providerId);
@@ -303,11 +306,15 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    if (!provider) return;
+    const problem = resolveTerms(provider, total, terms).problem;
+    if (problem) { setError(problem); return; }
+    const chosen = termsPayload(provider, total, terms);
     setBusy(true); setError("");
     try {
       const { id } = await api<{ id: string }>("/financiamiento/ventas", { method: "POST", body: JSON.stringify({
         provider_id: providerId, customer_name: form.get("customer_name"), reference: form.get("reference") || null, sale_date: form.get("sale_date"),
-        down_payment_pct: Number(form.get("down_payment_pct")), installments: Number(form.get("installments")), interval_days: Number(form.get("interval_days")),
+        down_payment: chosen.down_payment, installments: chosen.installments, level: chosen.level, provider_ref: chosen.provider_ref,
         lines: lines.map((line) => ({ sku: line.sku || null, product_name: line.product_name, quantity: Number(line.quantity),
           unit_price: Number(line.unit_price), unit_cost: Number(line.unit_cost) })),
       }) });
@@ -317,18 +324,12 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
   return <Card className="grid gap-4"><h2>Registrar venta financiada</h2>
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="field-label">Financiadora<select className="field" value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+        <label className="field-label">Financiadora<select className="field" value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
           {providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="field-label">Cliente<input className="field" name="customer_name" required maxLength={200} /></label>
         <label className="field-label">Factura o nota (opcional)<input className="field" name="reference" maxLength={80} /></label>
         <label className="field-label">Fecha de la venta<input className="field" type="date" name="sale_date" required max={businessDate()} defaultValue={businessDate()} /></label>
       </div>
-      <fieldset key={providerId} className="grid gap-4 rounded-xl border border-line p-3 sm:grid-cols-3">
-        <legend className="px-2 font-semibold">Plan de pago</legend>
-        <label className="field-label">Inicial (%)<input className="field" type="number" name="down_payment_pct" min="0" max="100" step="0.01" required defaultValue={provider?.down_payment_pct} /></label>
-        <label className="field-label">Número de cuotas<input className="field" type="number" name="installments" min="1" max="24" required defaultValue={provider?.installments} /></label>
-        <label className="field-label">Días entre cuotas<input className="field" type="number" name="interval_days" min="1" max="90" required defaultValue={provider?.interval_days} /></label>
-      </fieldset>
       <fieldset className="grid gap-3 rounded-xl border border-line p-3">
         <legend className="px-2 font-semibold">Productos (precios y costos en USD)</legend>
         {lines.map((line, index) => <div key={index} className="grid items-end gap-2 sm:grid-cols-[1fr_2fr_repeat(3,7rem)_auto]">
@@ -344,6 +345,7 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
           <p className="text-sm">Total {usd(total)} · Costo {usd(cost)} · Margen {usd(total - cost)}{provider?.commission_pct ? ` antes de comisión (${number(provider.commission_pct, 2)}%)` : ""}</p>
         </div>
       </fieldset>
+      {provider && <FinancingTermsFields idPrefix="manual" provider={provider} total={total} rate={null} terms={terms} onChange={setTerms} />}
       {error && <p role="alert" className="notice-error">{error}</p>}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={onCancel}>Cancelar</Button>
         <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar venta"}</Button></div>
@@ -351,28 +353,36 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
   </Card>;
 }
 
+type LevelRow = { name: string; pct: string; counts: string };
+const levelRow = (level: Level): LevelRow => ({ name: level.name, pct: String(level.down_payment_pct), counts: level.installments.join(", ") });
+
 function Providers({ providers, onSaved }: { providers: Provider[]; onSaved: () => void }) {
   const [editing, setEditing] = useState<Provider | null>(null);
+  const [levels, setLevels] = useState<LevelRow[]>([]);
+  const edit = (item: Provider | null) => { setEditing(item); setLevels((item?.levels ?? []).map(levelRow)); setNotice(undefined); };
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const body = JSON.stringify({ name: form.get("name"), commission_pct: Number(form.get("commission_pct")),
-      down_payment_pct: Number(form.get("down_payment_pct")), installments: Number(form.get("installments")), interval_days: Number(form.get("interval_days")) });
+      down_payment_pct: Number(form.get("down_payment_pct")), installments: Number(form.get("installments")), interval_days: Number(form.get("interval_days")),
+      levels: levels.map((row) => ({ name: row.name.trim(), down_payment_pct: Number(row.pct),
+        installments: row.counts.split(/[^0-9]+/).filter(Boolean).map(Number) })) });
     setBusy(true);
     try {
       await api(editing ? `/financiamiento/proveedores/${editing.id}` : "/financiamiento/proveedores", { method: editing ? "PUT" : "POST", body });
-      setNotice({ error: false, text: "Financiadora guardada." }); setEditing(null); onSaved();
+      edit(null); setNotice({ error: false, text: "Financiadora guardada." }); onSaved();
     } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
   }
   return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
     <Card className="grid content-start gap-3"><h2>Financiadoras</h2>
       {providers.length ? <ul className="grid gap-2">{providers.map((item) => <li key={item.id}>
-        <button type="button" onClick={() => { setEditing(item); setNotice(undefined); }}
+        <button type="button" onClick={() => edit(item)}
           className={cn("grid w-full gap-1 rounded-xl border border-line p-3 text-left hover:bg-canvas", editing?.id === item.id && "bg-brand-soft")}>
           <strong>{item.name}</strong>
-          <small className="text-muted">Inicial {number(item.down_payment_pct, 2)}% · {item.installments} cuotas cada {item.interval_days} días · Comisión {number(item.commission_pct, 2)}%</small>
+          <small className="text-muted">Inicial {number(item.down_payment_pct, 2)}% · {item.installments} cuotas cada {item.interval_days} días · Comisión {number(item.commission_pct, 2)}%
+            {item.levels.length ? ` · ${item.levels.length} niveles` : ""}</small>
         </button></li>)}</ul> : <p className="empty">Registra Cashea u otra app de financiamiento.</p>}
     </Card>
     <Card className="grid content-start gap-3"><h2>{editing ? `Editar ${editing.name}` : "Nueva financiadora"}</h2>
@@ -384,8 +394,23 @@ function Providers({ providers, onSaved }: { providers: Provider[]; onSaved: () 
           <label className="field-label">Cuotas<input className="field" type="number" name="installments" min="1" max="24" required defaultValue={editing?.installments ?? 3} /></label>
           <label className="field-label">Días entre cuotas<input className="field" type="number" name="interval_days" min="1" max="90" required defaultValue={editing?.interval_days ?? 14} /></label>
         </div>
+        <fieldset className="grid gap-2 rounded-xl border border-line p-3">
+          <legend className="px-2 font-semibold">Niveles del cliente</legend>
+          <p className="text-xs text-muted">Si la inicial y las cuotas dependen del nivel del cliente en la app (como en Cashea), regístralos aquí. Sin niveles se usan la inicial y las cuotas de arriba.</p>
+          {levels.map((row, index) => <div key={index} className="grid items-end gap-2 sm:grid-cols-[2fr_6rem_8rem_auto]">
+            <label className="field-label text-xs">Nivel<input className="field" required maxLength={60} value={row.name} onChange={(event) => setLevels(levels.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} /></label>
+            <label className="field-label text-xs">Inicial mín. (%)<input className="field" type="number" required min="0" max="100" step="0.01" value={row.pct} onChange={(event) => setLevels(levels.map((item, at) => at === index ? { ...item, pct: event.target.value } : item))} /></label>
+            <label className="field-label text-xs">Cuotas posibles<input className="field" required pattern="[0-9]+([ ,;]+[0-9]+)*" title="Números separados por coma, por ejemplo 3, 6, 9, 12" placeholder="3, 6" value={row.counts}
+              onChange={(event) => setLevels(levels.map((item, at) => at === index ? { ...item, counts: event.target.value } : item))} /></label>
+            <Button variant="ghost" aria-label={`Quitar ${row.name || "nivel"}`} onClick={() => setLevels(levels.filter((_, at) => at !== index))}>Quitar</Button>
+          </div>)}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setLevels([...levels, { name: "", pct: "40", counts: "3" }])}>Agregar nivel</Button>
+            <Button variant="outline" onClick={() => setLevels(casheaLevels.map(levelRow))}>Usar niveles de Cashea</Button></div>
+          <p className="text-xs text-muted">Los niveles de Cashea vienen de su Club Cashea. Cashea los cambia con sus promociones: revísalos de vez en cuando.</p>
+        </fieldset>
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
-        <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>}
+        <div className="flex justify-end gap-2">{editing && <Button variant="outline" onClick={() => edit(null)}>Cancelar</Button>}
           <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar"}</Button></div>
       </form>
     </Card>

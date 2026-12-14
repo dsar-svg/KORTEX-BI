@@ -20,10 +20,14 @@ class Installment:
     paid_bs: Decimal | None = None
 
 
-def schedule(price: Decimal, base_rate: Decimal, sale_date: date, down_pct: Decimal, count: int, interval: int) -> list[Installment]:
-    """Inicial (cuota 0) el día de la venta y cuotas iguales en USD cada `interval` días."""
+def schedule(price: Decimal, base_rate: Decimal, sale_date: date, down_pct: Decimal, count: int, interval: int,
+             down: Decimal | None = None) -> list[Installment]:
+    """Inicial (cuota 0) el día de la venta y cuotas iguales en USD cada `interval` días.
+    `down` es la inicial en USD que aprobó la financiadora; sin ella sale de `down_pct`."""
     price = price.quantize(CENT, ROUND_HALF_UP)
-    down = (price * down_pct / 100).quantize(CENT, ROUND_HALF_UP)  # igual que la caja: mitad hacia arriba
+    down = (price * down_pct / 100 if down is None else down).quantize(CENT, ROUND_HALF_UP)  # igual que la caja: mitad hacia arriba
+    if down < 0 or down > price:
+        raise ValueError("La inicial debe estar entre cero y el total de la venta.")
     # Reparto en céntimos enteros: las primeras cuotas llevan el céntimo que sobra; nunca hay cuotas negativas ni en cero.
     each, extra = divmod(int((price - down) * 100), count)
     items = [Installment(0, sale_date, down, (down * base_rate).quantize(CENT, ROUND_HALF_UP))] if down > 0 else []
@@ -113,7 +117,8 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
 
 async def create_financed_sale(db, tenant_id, provider, customer_name: str, reference: str | None, sale_date: date,
                                lines: list[dict], base_rate: Decimal, down_pct: Decimal | None = None,
-                               count: int | None = None, interval: int | None = None, total: Decimal | None = None):
+                               count: int | None = None, interval: int | None = None, total: Decimal | None = None,
+                               down: Decimal | None = None, level: str | None = None, provider_ref: str | None = None):
     """Guarda la venta financiada con sus líneas y su calendario de cuotas en Bs. No hace commit."""
     from app.models import FinancedInstallment, FinancedSale, FinancedSaleLine
 
@@ -122,12 +127,13 @@ async def create_financed_sale(db, tenant_id, provider, customer_name: str, refe
     if price.quantize(CENT) < CENT:
         raise ValueError("El precio total debe ser de al menos un céntimo.")
     sale = FinancedSale(tenant_id=tenant_id, provider_id=provider.id, customer_name=customer_name, reference=reference,
-                        sale_date=sale_date, commission_pct=provider.commission_pct, base_rate=base_rate)
+                        sale_date=sale_date, commission_pct=provider.commission_pct, base_rate=base_rate,
+                        level=level, provider_ref=provider_ref)
     db.add(sale)
     await db.flush()
     db.add_all(FinancedSaleLine(sale_id=sale.id, **line) for line in lines)
     plan = schedule(price, base_rate, sale_date, provider.down_payment_pct if down_pct is None else down_pct,
-                    count or provider.installments, interval or provider.interval_days)
+                    count or provider.installments, interval or provider.interval_days, down)
     db.add_all(FinancedInstallment(sale_id=sale.id, number=item.number, due_date=item.due_date,
                                    amount_usd=item.amount_usd, amount_bs=item.amount_bs)
                for item in plan)
@@ -162,4 +168,11 @@ if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD
     assert [item.amount_usd for item in late] == [40, 20, 20, 20] and sum(item.amount_bs for item in late) == D(90000)
     status = margin(D(100), D(70), D(0), D(900), sale, late, bcv_rates.get, binance_rates.get, today=date(2026, 11, 20))["summary"]
     assert status["status"] == "overdue" and status["overdue_installments"] == 2 and status["pending_usd"] == 100
+    approved = schedule(D(300), D(900), sale, D(60), 3, 14, down=D(120))  # inicial flexible: manda el monto aprobado
+    assert [item.amount_usd for item in approved] == [120, 60, 60, 60]
+    try:
+        schedule(D(100), D(900), sale, D(0), 3, 14, down=D("100.01"))
+        raise AssertionError("una inicial mayor que el total debe rechazarse")
+    except ValueError:
+        pass
     print("ok")

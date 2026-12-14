@@ -256,11 +256,14 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
         customer = await db.get(Customer, document.customer_id)
         products = {item.id: item for item in await db.scalars(select(Product).where(Product.id.in_([line.product_id for line in lines])))}
         # La venta financiada usa precios netos con IVA: es lo que el cliente paga en cuotas.
+        terms = document.financing_terms or {}  # lo que aprobó la financiadora; sin datos, las condiciones de la financiadora
         try:
             sale = await create_financed_sale(db, document.tenant_id, provider, customer.name, label(document), document.doc_date, [{
             "sku": products[line.product_id].sku, "product_name": line.description, "quantity": line.quantity,
             "unit_price": line.unit_price * (1 - line.discount_pct / 100) * (1 + line.tax_rate / 100), "unit_cost": line.unit_cost,
-        } for line in lines], document.exchange_rate, total=totals(lines, False, document.exchange_rate)["total"])
+        } for line in lines], document.exchange_rate, count=terms.get("installments"), total=totals(lines, False, document.exchange_rate)["total"],
+                down=None if terms.get("down_payment") is None else Decimal(str(terms["down_payment"])),
+                level=terms.get("level"), provider_ref=terms.get("provider_ref"))
         except ValueError as error:
             raise DocumentError(str(error)) from None
         document.financed_sale_id = sale.id
@@ -366,7 +369,7 @@ async def convert(db: AsyncSession, source: SalesDocument, kind: DocumentKind, r
         tenant_id=source.tenant_id, kind=kind, number=await next_number(db, source.tenant_id, kind), customer_id=source.customer_id,
         warehouse_id=source.warehouse_id, source_id=source.id, doc_date=doc_date, salesperson=source.salesperson,
         rate_source=rate_source, exchange_rate=rate, payment_method=source.payment_method, provider_id=source.provider_id,
-        igtf_applies=source.igtf_applies, notes=source.notes)
+        financing_terms=source.financing_terms, igtf_applies=source.igtf_applies, notes=source.notes)
     db.add(target)
     await db.flush()
     db.add_all(SalesDocumentLine(document_id=target.id, position=line.position, product_id=line.product_id,

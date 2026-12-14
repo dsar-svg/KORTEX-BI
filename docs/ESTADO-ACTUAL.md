@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 14 de diciembre de 2026 (Comisiones cerrado: corregidos COMM-01 y COMM-06 de la cuarta ronda de Codex; pasan los cinco smokes y la migración limpia `0001→0028`).
+Última actualización: 14 de diciembre de 2026 (Ventas financiadas por niveles: condiciones de Cashea por nivel del cliente, inicial flexible y entrada de la inicial a Tesorería; migración `0029` y smoke `smoke_financing.py`).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0028`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0029`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -36,6 +36,7 @@ Verificación rápida:
 - Prueba de punta a punta de Comisiones (tabulador, márgenes, devoluciones, anulaciones, permisos y aislamiento):
   - `python scripts/smoke_commissions.py` desde `backend`. Crea sus propios productos, ventas y tabuladores.
   - `python scripts/smoke_commissions.py --check-admin-surface` con el frontend en `KORTEX_SURFACE=admin`.
+  - `python scripts/smoke_financing.py` desde `backend`. Crea su propia financiadora con niveles, cuenta, producto y cliente.
 
 - Backend:
   - `python -m app.services.financing`
@@ -69,8 +70,9 @@ Verificación rápida:
 - Calcula el vuelto.
 - Recuerda la última forma de pago usada.
 - Tiene "Tipo de venta": de contado o con una financiadora, como Cashea. Con financiadora:
-  - En caja solo se cobra la inicial, con forma de pago, banco y referencia.
-  - La venta financiada y su calendario se crean solos.
+  - El cajero crea la orden en la ventana de la financiadora y copia lo que aprobó: nivel del cliente, inicial en USD, cuotas y número de orden (opcional).
+  - En caja solo se cobra la inicial, con forma de pago, banco y referencia. Entra a Tesorería en su moneda (caja o banco nombrado).
+  - La venta financiada y su calendario se crean solos con esas condiciones.
   - No pasa por cuentas por cobrar.
 
 **Mayor y detal**
@@ -138,11 +140,15 @@ Verificación rápida:
 - Gastos sencillos desde cualquier cuenta, con categoría y descripción; edición dentro de 72 h y anulación.
 - Cierre de caja diario por caja de efectivo: saldo esperado contra efectivo contado, con diferencia; un reintento del mismo día devuelve el cierre hecho y los valores guardados (idempotente).
 - Requiere módulo Finanzas con permiso de márgenes: los saldos son dato sensible, igual que Ventas financiadas.
-- Limitación conocida: la inicial cobrada en una venta rápida financiada no genera movimiento en caja (se sigue en la cuota 0 de Ventas financiadas); el cierre de caja puede mostrar un faltante por ese monto. Se resuelve con el pendiente «Registrar la moneda en que se pagó la inicial de una venta financiada».
+- La inicial de una venta financiada y las cuotas cobradas en Bs entran a su cuenta (caja o banco nombrado) y cuentan en el cierre de caja. Un cobro de cuota en divisas (Efectivo USD o Zelle) no se imputa a ninguna cuenta.
 
 **Ventas financiadas** (`/finanzas/ventas-financiadas`)
 - Las cuotas son fijas en USD. El cliente las paga en Bs a la tasa BCV del día de pago, como funciona Cashea.
 - Calendario: la inicial es la cuota 0 y las cuotas van cada 14 días, según la financiadora.
+- Niveles por financiadora (pestaña Financiadoras): cada nivel tiene inicial mínima y cuotas posibles. «Usar niveles de Cashea» carga la tabla del Club Cashea (Semilla 60 % y 3 cuotas; Raíz 50 % y 3; Hoja a Araguaney 40 % y 3/6/9/12) como punto de partida editable, porque Cashea cambia sus condiciones con promociones.
+- En cada venta (caja, nota de entrega financiada y registro manual) se elige el nivel; la inicial puede subirse (inicial flexible) y bajarse del mínimo solo confirmando que la financiadora la aprobó. La venta guarda nivel, inicial, cuotas y número de orden; cambiar la tabla después no altera ventas hechas.
+- La caja y la facturación leen las financiadoras con `GET /facturacion/financiadoras`, sin comisión ni permiso de márgenes.
+- Integración directa con Cashea: su API pública (docs.cashea.app) solo cubre el catálogo. La API de órdenes en tienda (QR, link, inicial, conciliación) la dan a integradores certificados (por ejemplo Altic con Odoo). Cuando se consiga, reemplaza la copia manual de nivel, inicial y cuotas sin cambiar el modelo de datos.
 - Al marcar una cuota cobrada se registran fecha, forma de pago, banco y referencia. Si los Bs se dejan vacíos, se calculan como USD × tasa BCV del día.
 - Cada venta muestra su estado: al día, atrasada (con cuotas vencidas) o saldada.
 - Cada venta muestra también el saldo por cobrar en USD y la pérdida frente al dólar Binance.
@@ -180,6 +186,7 @@ Verificación rápida:
 | 0026 | Instantáneas de margen/comisión por línea y fechas de anulación para conservar los movimientos por período |
 | 0027 | Primera confirmación, fecha/hora de anulación y tabulador aplicado; recuperación histórica desde movimientos de inventario |
 | 0028 | Orden real de anulación de NC y montos derivados de comisión sin precisión fija |
+| 0029 | Niveles por financiadora, condiciones de la venta financiada (nivel, número de orden, condiciones en la nota) y moneda, monto y cuenta de cada cuota cobrada |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -208,7 +215,9 @@ Pendientes de Ventas financiadas y migración:
    - Falta confirmar con el usuario cuál usa.
 3. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
 4. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
-5. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
+5. **API de órdenes de Cashea.** Pedir a Cashea acceso como integrador (documentación de órdenes en tienda y sandbox) para crear la orden con QR desde la caja y recibir nivel, inicial y cuotas sin copiarlos.
+6. **Inicial en pago mixto** (parte en USD y parte en Bs): hoy la inicial se cobra con una sola forma de pago.
+7. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
 
 
 ## Detalles conocidos sin resolver

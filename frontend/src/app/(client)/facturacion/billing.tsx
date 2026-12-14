@@ -13,6 +13,11 @@ import { api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { Customers } from "./customers";
 import { ReturnsPanel } from "./returns";
+import { emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type FinancingProvider, type Terms } from "@/components/financing-terms";
+
+type SavedTerms = { level: string | null; down_payment: string | null; installments: number | null; provider_ref: string | null };
+const savedTerms = (value?: SavedTerms | null): Terms => value ? { level: value.level ?? "", down: value.down_payment ?? "",
+  installments: value.installments ?? 0, provider_ref: value.provider_ref ?? "", below_ok: true } : emptyTerms;
 
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
@@ -32,10 +37,10 @@ type Named = { id: string; name: string; channel?: "wholesale" | "retail" };
 type Line = { product_id: string; sku?: string; description: string; quantity: number; unit_price: number; discount_pct: number; tax_rate: number; unit_cost?: number; source_line_id?: string | null };
 type Detail = Omit<Row, "customer"> & {
   customer: Customer; warehouse: Named; due_date: string | null; salesperson: string | null; rate_source: "bcv" | "custom"; exchange_rate: number;
-  provider: Named | null; igtf_applies: boolean; notes: string | null; financed_sale_id: string | null; lines: Line[];
+  provider: Named | null; financing_terms: SavedTerms | null; igtf_applies: boolean; notes: string | null; financed_sale_id: string | null; lines: Line[];
   related: { id: string; kind: Kind; number: string; status: Status; relation: "source" | "child" }[];
 };
-type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: Named[]; salespeople: string[] };
+type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: FinancingProvider[]; salespeople: string[] };
 
 const kinds: Record<Kind, { plural: string; single: string; next: Kind[] }> = {
   quote: { plural: "Cotizaciones", single: "Cotización", next: ["order"] },
@@ -88,7 +93,7 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
     const signal = controller.signal;
     // Sin el módulo de almacén igual se ven los clientes; el editor avisa que faltan productos.
     Promise.all([api<Customer[]>("/facturacion/clientes", { signal }), api<Product[]>("/almacen/productos", { signal }).catch(() => [] as Product[]),
-      api<Named[]>("/almacen/almacenes", { signal }).catch(() => [] as Named[]), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => []),
+      api<Named[]>("/almacen/almacenes", { signal }).catch(() => [] as Named[]), api<FinancingProvider[]>("/facturacion/financiadoras", { signal }).catch(() => []),
       api<string[]>("/facturacion/vendedores", { signal }).catch(() => [] as string[])])
       .then(([customers, products, warehouses, providers, salespeople]) => setCatalog({ customers, products, warehouses, providers, salespeople }))
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
@@ -180,6 +185,9 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Cliente</p><strong>{doc.customer.name}</strong>
         {doc.customer.tax_id && <p>RIF {doc.customer.tax_id}</p>}{doc.customer.address && <p className="text-muted">{doc.customer.address}</p>}</div>
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Pago</p><strong>{paymentLabel[doc.payment_method]}{doc.provider ? ` · ${doc.provider.name}` : ""}</strong>
+        {doc.financing_terms && <p>{[doc.financing_terms.level, doc.financing_terms.down_payment != null && `inicial ${money(doc.financing_terms.down_payment)}`,
+          doc.financing_terms.installments && `${doc.financing_terms.installments} cuotas`, doc.financing_terms.provider_ref && `orden ${doc.financing_terms.provider_ref}`]
+          .filter(Boolean).join(" · ")}</p>}
         <p>Tasa {doc.rate_source === "bcv" ? "BCV" : "personalizada"}: {number(doc.exchange_rate, 4)} Bs/USD</p>{doc.igtf_applies && <p>Pago en divisas (IGTF 3 %)</p>}</div>
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Documentos relacionados</p>
         {doc.related.length ? doc.related.map((item) => <button key={item.id} type="button" className="block text-left text-primary hover:underline print:no-underline"
@@ -263,6 +271,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   const [payment, setPayment] = useState<Payment>(initial?.payment_method ?? "cash");
   const [providerId, setProviderId] = useState(initial?.provider?.id ?? catalog.providers[0]?.id ?? "");
   const [igtf, setIgtf] = useState(initial?.igtf_applies ?? false);
+  const [terms, setTerms] = useState<Terms>(savedTerms(initial?.financing_terms));
   const [lines, setLines] = useState<Line[]>(initial?.lines ?? []);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -274,6 +283,8 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   }, [docDate]);
   const rate = rateSource === "bcv" ? bcv ?? 0 : Number(customRate) || 0;
   const totals = useMemo(() => preview(lines, igtf, rate), [lines, igtf, rate]);
+  const provider = payment === "financed" ? catalog.providers.find((item) => item.id === providerId) : undefined;
+  const financedTotal = useMemo(() => preview(lines, false, rate).total, [lines, rate]);  // la financiada no lleva IGTF
   const matches = query.trim().length < 2 ? [] : catalog.products.filter((product) =>
     `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8);
   const warehouseName = catalog.warehouses.find((item) => item.id === warehouseId)?.name ?? "";
@@ -286,13 +297,16 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!lines.length) { setError("Agrega al menos un producto."); return; }
+    const problem = provider && resolveTerms(provider, financedTotal, terms).problem;
+    if (problem) { setError(problem); return; }
     const form = new FormData(event.currentTarget);
     setBusy(true); setError("");
     try {
       const body = JSON.stringify({ kind, customer_id: customerId, warehouse_id: warehouseId, doc_date: docDate,
         due_date: form.get("due_date") || null, salesperson: form.get("salesperson") || null, rate_source: rateSource,
         exchange_rate: rateSource === "custom" ? Number(customRate) : null, payment_method: payment,
-        provider_id: payment === "financed" ? providerId : null, igtf_applies: igtf, notes: form.get("notes") || null,
+        provider_id: payment === "financed" ? providerId : null,
+        financing_terms: provider ? termsPayload(provider, financedTotal, terms) : null, igtf_applies: igtf, notes: form.get("notes") || null,
         lines: lines.map(({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id }) => ({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id: source_line_id ?? null })) });
       const result = await api<{ id: string }>(initial ? `/facturacion/documentos/${initial.id}` : "/facturacion/documentos", { method: initial ? "PUT" : "POST", body });
       onSaved(result.id);
@@ -319,11 +333,13 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
         <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
           {(Object.keys(paymentLabel) as Payment[]).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
-        {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => setProviderId(event.target.value)}>
+        {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
           {catalog.providers.length ? catalog.providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
         {payment === "credit" && <label className="field-label">Vence<input className="field" type="date" name="due_date" min={docDate} defaultValue={initial?.due_date ?? ""} />
           <small className="text-xs text-muted">{customer?.credit_days ? `Vacío: ${customer.credit_days} días desde la fecha` : "Vacío: el mismo día"}</small></label>}
         <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" className="size-5" checked={igtf} onChange={(event) => setIgtf(event.target.checked)} /> Pago en divisas (IGTF 3 %)</label>
+        {provider && <div className="sm:col-span-2 xl:col-span-4"><FinancingTermsFields idPrefix="nota" provider={provider} total={financedTotal}
+          rate={rate || null} terms={terms} onChange={setTerms} /></div>}
         <details className="sm:col-span-2 xl:col-span-4" open={Boolean(initial?.salesperson) || rateSource === "custom"}>
           <summary className="cursor-pointer text-sm font-semibold text-primary">Más opciones: vendedor y tasa ({rateSource === "bcv" ? `BCV ${bcv ? number(bcv, 4) : "sin publicar"}` : "personalizada"})</summary>
           <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

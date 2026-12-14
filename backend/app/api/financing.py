@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,9 +17,24 @@ from app.models import (ExchangeRate, FinancedInstallment, FinancedSale, Finance
 from app.services.documents import label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
+from app.services.treasury import resolve_account
 
 router = APIRouter(prefix="/financiamiento", tags=["ventas financiadas"])
 Percent = Field(ge=0, le=100)
+
+
+class LevelIn(BaseModel):
+    """Nivel del cliente en la app de la financiadora: su inicial mínima y las cuotas que puede elegir."""
+    name: str = Field(min_length=1, max_length=60)
+    down_payment_pct: Decimal = Percent
+    installments: list[int] = Field(min_length=1, max_length=12)
+
+    @field_validator("installments")
+    @classmethod
+    def valid_counts(cls, value: list[int]) -> list[int]:
+        if any(count < 1 or count > 24 for count in value):
+            raise ValueError("Las cuotas de un nivel van de 1 a 24.")
+        return sorted(set(value))
 
 
 class ProviderIn(BaseModel):
@@ -28,6 +43,15 @@ class ProviderIn(BaseModel):
     down_payment_pct: Decimal = Percent
     installments: int = Field(ge=1, le=24)
     interval_days: int = Field(ge=1, le=90)
+    levels: list[LevelIn] = Field(default_factory=list, max_length=20)
+
+    @field_validator("levels")
+    @classmethod
+    def unique_names(cls, value: list[LevelIn]) -> list[LevelIn]:
+        names = [level.name.strip().casefold() for level in value]
+        if len(names) != len(set(names)):
+            raise ValueError("Hay dos niveles con el mismo nombre.")
+        return value
 
 
 class LineIn(BaseModel):
@@ -45,8 +69,11 @@ class SaleIn(BaseModel):
     sale_date: date
     lines: list[LineIn] = Field(min_length=1, max_length=200)
     down_payment_pct: Decimal | None = Field(default=None, ge=0, le=100)
+    down_payment: Decimal | None = Field(default=None, ge=0)  # inicial en USD que aprobó la financiadora; manda sobre el %
     installments: int | None = Field(default=None, ge=1, le=24)
     interval_days: int | None = Field(default=None, ge=1, le=90)
+    level: str | None = Field(default=None, max_length=60)
+    provider_ref: str | None = Field(default=None, max_length=80)
 
 
 class PaymentIn(BaseModel):
@@ -71,7 +98,8 @@ async def access(user: User = Depends(current_user), db: AsyncSession = Depends(
 
 
 def provider_data(item: FinancingProvider):
-    return {key: getattr(item, key) for key in ("id", "name", "commission_pct", "down_payment_pct", "installments", "interval_days")}
+    return {**{key: getattr(item, key) for key in ("id", "name", "commission_pct", "down_payment_pct", "installments", "interval_days")},
+            "levels": item.levels or []}
 
 
 @router.get("/proveedores")
@@ -98,8 +126,10 @@ async def update_provider(provider_id: UUID, payload: ProviderIn, context=Depend
 async def store_provider(item: FinancingProvider, payload: ProviderIn, context):
     _, tenant, db = context
     item.tenant_id = tenant.id
-    for key, value in payload.model_dump().items():
+    for key, value in payload.model_dump(exclude={"levels"}).items():
         setattr(item, key, value.strip() if isinstance(value, str) else value)
+    item.levels = [{"name": level.name.strip(), "down_payment_pct": float(level.down_payment_pct), "installments": level.installments}
+                   for level in payload.levels]
     db.add(item)
     try:
         await db.commit()
@@ -139,7 +169,8 @@ def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
 
 def sale_data(sale: FinancedSale, provider: str, summary: dict):
     return {"id": sale.id, "reference": sale.reference, "customer_name": sale.customer_name, "sale_date": sale.sale_date,
-            "provider": provider, "base_rate": sale.base_rate, "commission_pct": sale.commission_pct, **summary}
+            "provider": provider, "base_rate": sale.base_rate, "commission_pct": sale.commission_pct,
+            "level": sale.level, "provider_ref": sale.provider_ref, **summary}
 
 
 @router.get("/ventas")
@@ -200,7 +231,8 @@ async def create_sale(payload: SaleIn, context=Depends(access)):
     try:
         sale = await create_financed_sale(
             db, tenant.id, provider, payload.customer_name.strip(), (payload.reference or "").strip() or None, payload.sale_date,
-            [line.model_dump() for line in payload.lines], base_rate, payload.down_payment_pct, payload.installments, payload.interval_days)
+            [line.model_dump() for line in payload.lines], base_rate, payload.down_payment_pct, payload.installments, payload.interval_days,
+            down=payload.down_payment, level=(payload.level or "").strip() or None, provider_ref=(payload.provider_ref or "").strip() or None)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     await db.commit()
@@ -218,7 +250,7 @@ async def delete_sale(sale_id: UUID, context=Depends(access)):
     await db.commit()
 
 
-def mark_paid(item: FinancedInstallment, sale: FinancedSale, payload: PaymentIn, book: RateBook):
+async def mark_paid(db: AsyncSession, item: FinancedInstallment, sale: FinancedSale, payload: PaymentIn, book: RateBook):
     if payload.paid_date < sale.sale_date or payload.paid_date > business_today():
         raise HTTPException(422, f"La fecha de cobro debe estar entre la venta ({sale.sale_date:%d/%m/%Y}) y hoy.")
     rate = book.get("bcv", payload.paid_date)
@@ -226,6 +258,10 @@ def mark_paid(item: FinancedInstallment, sale: FinancedSale, payload: PaymentIn,
         raise HTTPException(422, f"No hay tasa BCV para el {payload.paid_date:%d/%m/%Y}.")
     item.paid_date, item.paid_bs = payload.paid_date, payload.paid_bs or money(item.amount_usd * rate)
     item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
+    # Se cobra en Bs: entra al banco nombrado o a la caja en Bs. Un cobro en divisas no se imputa a una cuenta en Bs.
+    usd = payload.payment_method in {"Efectivo USD", "Zelle"}
+    account = None if usd else await resolve_account(db, sale.tenant_id, "VES", payload.bank)
+    item.currency, item.paid_amount, item.account_id = "VES", item.paid_bs, account and account.id
 
 
 @router.patch("/cuotas/{installment_id}")
@@ -240,8 +276,9 @@ async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depe
         raise HTTPException(409, f"Esa cuota ya se cobró el {item.paid_date:%d/%m/%Y}. Deshaz ese cobro si hay que corregirlo.")
     if payload.paid_date is None:
         item.paid_date = item.paid_bs = item.payment_method = item.bank = item.reference = None
+        item.currency = item.paid_amount = item.account_id = None
     else:
-        mark_paid(item, sale, payload, await RateBook.load(db))
+        await mark_paid(db, item, sale, payload, await RateBook.load(db))
     await db.commit()
     return {"id": item.id}
 
@@ -281,7 +318,7 @@ async def pay_many(payload: BatchPaymentIn, context=Depends(access)):
     for item, sale in rows:
         await db.refresh(item)
         if item.paid_date is None:  # otra persona pudo cobrarla mientras tanto: no se cuenta dos veces
-            mark_paid(item, sale, payload, book)
+            await mark_paid(db, item, sale, payload, book)
             paid.append(item)
     await db.commit()
     return {"paid": len(paid), "already_paid": len(rows) - len(paid), "total_bs": sum((item.paid_bs for item in paid), Decimal(0)),

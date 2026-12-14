@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, Identity, TenantScoped
@@ -30,6 +31,8 @@ class FinancingProvider(Identity, TenantScoped, Base):
     down_payment_pct: Mapped[Decimal] = mapped_column(sa.Numeric(6, 3), server_default="0")
     installments: Mapped[int] = mapped_column(server_default="3")
     interval_days: Mapped[int] = mapped_column(server_default="14")
+    # Condiciones según el nivel del cliente en la app: [{"name", "down_payment_pct", "installments": [3, 6]}]
+    levels: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default=sa.text("'[]'::jsonb"))
 
 
 class FinancedSale(Identity, TenantScoped, Base):
@@ -42,6 +45,8 @@ class FinancedSale(Identity, TenantScoped, Base):
     sale_date: Mapped[date]
     commission_pct: Mapped[Decimal] = mapped_column(sa.Numeric(6, 3))
     base_rate: Mapped[Decimal] = mapped_column(RATE)
+    level: Mapped[str | None] = mapped_column(sa.String(60))  # nivel del cliente en la app al comprar
+    provider_ref: Mapped[str | None] = mapped_column(sa.String(80))  # número de orden en la financiadora
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
 
@@ -71,3 +76,7 @@ class FinancedInstallment(Identity, Base):
     payment_method: Mapped[str | None] = mapped_column(sa.String(40))
     bank: Mapped[str | None] = mapped_column(sa.String(80))
     reference: Mapped[str | None] = mapped_column(sa.String(80))
+    # Lo que entró de verdad (moneda, monto y cuenta): con cuenta, el cobro cuenta en Tesorería
+    currency: Mapped[str | None] = mapped_column(sa.String(3))
+    paid_amount: Mapped[Decimal | None] = mapped_column(MONEY)
+    account_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("cash_accounts.id", ondelete="RESTRICT"), index=True)
