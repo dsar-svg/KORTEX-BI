@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 13 de diciembre de 2026 (Comisiones implementado hasta migración `0028`; tres rondas de Codex corregidas, verificación final pendiente por timeout del proxy local).
+Última actualización: 14 de diciembre de 2026 (Comisiones hasta migración `0028`: pasan los cinco smokes y la migración limpia `0001→0028`; la cuarta ronda de Codex dejó 6 hallazgos, 2 por corregir antes de cerrar).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -24,7 +24,7 @@ Los datos de prueba que se cargaron a mano en la PC anterior no viajan con el re
 
 Verificación rápida:
 
-- Prueba de punta a punta de Operación (80 comprobaciones), con la API y el frontend corriendo:
+- Prueba de punta a punta de Operación (107 comprobaciones), con la API y el frontend corriendo:
   - `python scripts/smoke_operations.py` desde `backend`. Crea sus propios productos y clientes, así se puede repetir.
 - Prueba de punta a punta de Compras, Cuentas por pagar y Valuación FIFO/LIFO/Promedio:
   - `python scripts/smoke_purchases.py` desde `backend`. Requiere un usuario `owner_admin` y `dueno@techcore.kortex.com` con la clave de `seed.py` para probar el aislamiento entre empresas.
@@ -190,7 +190,7 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
 2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
 3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
-4. **Comisiones por vendedor — implementado, cierre pendiente:** `/comisiones` con tabulador por vigencias, margen exacto, instantáneas, devoluciones/anulaciones y recuperación de intentos de Venta rápida. Antes de iniciar Reportes hay que repetir el smoke completo y lanzar la ronda de cierre de Codex sobre `0028`.
+4. **Comisiones por vendedor — implementado, cierre pendiente:** `/comisiones` con tabulador por vigencias, margen exacto, instantáneas, devoluciones/anulaciones y recuperación de intentos de Venta rápida. El 14 de diciembre pasaron los cinco smokes y la migración limpia `0001→0028`. Falta corregir COMM-01 y COMM-06 (ver «Revisión independiente») antes de iniciar Reportes.
 5. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
 6. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
@@ -236,7 +236,14 @@ Codex revisó los módulos de Operación en siete rondas (25, 14, 14, 8, 8, 8 y 
 
 La séptima ronda (12 dic, commit posterior a `0e94056`) encontró y corrigió tres hallazgos en la idempotencia de la venta rápida: la caja conserva el intento ante un 409 (antes lo borraba y el siguiente envío duplicaba la venta), la comparación de líneas acepta el mismo producto con precios distintos y normaliza el precio a la escala de la columna (4 decimales), y la migración `0021` quedó corregida para las bases que aún no la ejecutan (no hay producción desplegada ni base que corrió la versión anterior).
 
-Comisiones tuvo tres rondas (12, 10 y 10 hallazgos), cada una en una sesión nueva. Se corrigieron rutas de superficie, precisión/redondeo, instantáneas por línea, vigencias protegidas por ID, anulaciones con contra-movimientos, evidencia histórica, reconstrucción cronológica de NC, aislamiento de intentos por empresa y recuperación del cuerpo completo de una venta pendiente. Hasta `0027` pasaron los cinco smokes, las autopruebas, `next build`, la migración limpia y las pruebas de superficie client/admin. Después se aplicaron las correcciones de la tercera ronda y `0028`: backend y TypeScript compilan y la migración local quedó aplicada. La última repetición del smoke no superó el login por un timeout del proxy local; no es una regresión de negocio confirmada. Al retomar: reiniciar el frontend si el puerto quedó ocupado, ejecutar `smoke_commissions.py` y los otros cuatro smokes, probar migración limpia `0001→0028` y lanzar una cuarta ronda de Codex. Si pasa, Comisiones se da por cerrado y sigue Reportes.
+Comisiones tuvo tres rondas (12, 10 y 10 hallazgos), cada una en una sesión nueva. Se corrigieron rutas de superficie, precisión/redondeo, instantáneas por línea, vigencias protegidas por ID, anulaciones con contra-movimientos, evidencia histórica, reconstrucción cronológica de NC, aislamiento de intentos por empresa y recuperación del cuerpo completo de una venta pendiente. Hasta `0027` pasaron los cinco smokes, las autopruebas, `next build`, la migración limpia y las pruebas de superficie client/admin. Después se aplicaron las correcciones de la tercera ronda y `0028`: backend y TypeScript compilan y la migración local quedó aplicada. La última repetición del smoke no superó el login por un timeout del proxy local; no es una regresión de negocio confirmada. El 14 de diciembre se repitieron los cinco smokes (todos pasan, Operación con 107 comprobaciones), las autopruebas de los 14 servicios, `tsc` y la migración limpia `0001→0028` con bajada y subida `0024↔0028` en una base vacía.
+
+La cuarta ronda de Codex sobre Comisiones (`ea0f5e9..4945c52`) dejó 6 hallazgos:
+
+- **Por corregir antes de cerrar Comisiones:**
+  - COMM-01 (medio): al crear el primer tabulador retroactivo, la instantánea de una devolución ya registrada se recalcula con la parte de la venta en vez del subtotal oficial de la NC (ej.: dos líneas de $0,335 → NC de $0,34 queda en $0,33). Arreglo: al agregar tabulador a una instantánea existente, conservar su venta neta y utilidad y solo actualizar tasa y comisión.
+  - COMM-06 (alto): en Venta rápida, si se perdió la respuesta de una venta y al reintentar la sesión venció (401), la caja borra el intento pendiente; tras volver a entrar se puede cobrar dos veces. Arreglo: conservar el intento ante 401/403 y borrarlo solo con un resultado confirmado por el servidor.
+- **Solo afectan a una base con datos anteriores a `0025`–`0027` o a cajas con un intento pendiente de una versión vieja.** No hay producción desplegada ni base de cliente con esas versiones, así que quedan anotados y no bloquean: COMM-02 (ventas a crédito despachadas antes de `0027` sin fecha de confirmación o de anulación recuperable), COMM-03 (`0028` reescribe fechas de anulación de NC ya guardadas), COMM-04 (ventas sin instantánea tras subir desde `0025`), COMM-05 (la caja no lee la clave vieja `kortex-caja-intento`). Si algún día se migra una base con esos datos, revisarlos primero.
 
 Decisiones que siguen vigentes:
 
