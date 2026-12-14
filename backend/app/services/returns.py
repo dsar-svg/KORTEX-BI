@@ -194,6 +194,9 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
            if line.id in {line_id for line_id, _ in items}):
         raise DocumentError("Un saldo inicial migrado no es mercancía: no genera existencia en el almacén.")
     already = await returned_by_line(db, tenant_id, invoice.id)
+    from app.services.commissions import assign_snapshot, freeze_invoice, new_return_snapshot, reconcile_return_amounts, stored_snapshot
+
+    await freeze_invoice(db, invoice)
     valuation = await tenant_valuation(db, tenant_id)
     return_item = Return(tenant_id=tenant_id, invoice_id=invoice.id, customer_id=invoice.customer_id,
                          warehouse_id=invoice.warehouse_id, doc_date=doc_date, exchange_rate=invoice.exchange_rate,
@@ -209,9 +212,17 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
             left = source.quantity - already.get(line_id, ZERO)
             raise DocumentError(f"{source.description}: quedan {left.normalize():f} por devolver.")
         new_quantities[line_id] = quantity
-        lines.append(ReturnLine(return_id=return_item.id, position=position, source_line_id=source.id, product_id=source.product_id,
-                                description=source.description, quantity=quantity, unit_price=source.unit_price,
-                                discount_pct=source.discount_pct, tax_rate=source.tax_rate, unit_cost=source.unit_cost))
+        return_line = ReturnLine(return_id=return_item.id, position=position, source_line_id=source.id, product_id=source.product_id,
+                                 description=source.description, quantity=quantity, unit_price=source.unit_price,
+                                 discount_pct=source.discount_pct, tax_rate=source.tax_rate, unit_cost=source.unit_cost)
+        snapshot = new_return_snapshot(source, already.get(line_id, ZERO), already.get(line_id, ZERO) + quantity)
+        return_line.commission_has_plan = snapshot["has_plan"]
+        return_line.commission_margin_pct = snapshot["margin_pct"]
+        return_line.commission_pct = snapshot["pct"]
+        return_line.commission_net = snapshot["net"]
+        return_line.commission_profit = snapshot["profit"]
+        return_line.commission_amount = snapshot["commission"]
+        lines.append(return_line)
     original = totals(list(original_lines.values()), invoice.igtf_applies, invoice.exchange_rate)
     prior_returns = list(await db.scalars(select(Return).where(
         Return.invoice_id == invoice.id, Return.status == DocumentStatus.CONFIRMED)))
@@ -221,6 +232,10 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
     amounts = cumulative_amounts(new_quantities, list(original_lines.values()), already, prior_totals, original)
     return_item.subtotal, return_item.tax = amounts["subtotal"], amounts["tax"]
     return_item.igtf, return_item.total = amounts["igtf"], amounts["total"]
+    reconciled = [(line, stored_snapshot(line)) for line in lines]
+    reconcile_return_amounts(reconciled, return_item.subtotal, force=True)
+    for line, snapshot in reconciled:
+        assign_snapshot(line, snapshot)
     return_item.credit_amount = await credit_generated(db, invoice, original["total"], amounts["total"])
     if refund_method == "cash":
         if return_item.credit_amount <= 0:
@@ -361,6 +376,12 @@ async def cancel_return(db: AsyncSession, item: Return):
         layer.remaining = ZERO
         product = await db.get(Product, layer.product_id)
         await refresh_layer_cost(db, item.tenant_id, product)
+    from app.core.access import business_today
+
+    item.cancellation_date = business_today()
+    item.cancelled_at = datetime.now(UTC)
+    last_number = await db.scalar(select(func.max(Return.number)).where(Return.invoice_id == item.invoice_id)) or item.number
+    item.cancel_order = Decimal(last_number) + Decimal("0.5")
     item.status = DocumentStatus.CANCELLED
 
 

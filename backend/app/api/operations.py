@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module
 from app.core.db import get_db
-from app.models import (Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
+from app.models import (CommissionPlan, Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancingProvider, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
+from app.services.commissions import clean_seller, seller_key
 from app.services.documents import (DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, label, lines_of,
                                     lock_tenant, money, move_stock, next_number, tenant_valuation, totals)
 from app.api.migration import import_products
@@ -425,6 +426,24 @@ def document_summary(document: SalesDocument, customer: str, lines, margins: boo
             "customer": customer, "doc_date": document.doc_date, "payment_method": document.payment_method, **result}
 
 
+@sales_router.get("/vendedores")
+async def salespeople(context=Depends(sales_access)):
+    """Vendedores ya usados, usuarios comerciales y tabuladores para asignar la venta sin escribir variantes del nombre."""
+    _, tenant, db = context
+    names = {}
+    queries = (
+        select(SalesDocument.salesperson).where(SalesDocument.tenant_id == tenant.id, SalesDocument.salesperson.is_not(None)).distinct(),
+        select(User.erp_salesperson_name).where(User.tenant_id == tenant.id, User.erp_salesperson_name.is_not(None)).distinct(),
+        select(CommissionPlan.salesperson).where(CommissionPlan.tenant_id == tenant.id).distinct(),
+    )
+    for query in queries:
+        for name in await db.scalars(query):
+            clean = clean_seller(name)
+            if clean:
+                names[seller_key(clean)] = clean
+    return sorted(names.values(), key=str.casefold)
+
+
 @sales_router.get("/documentos")
 async def documents(kind: DocumentKind | None = None, status: DocumentStatus | None = None, q: str | None = None,
                     context=Depends(sales_access)):
@@ -460,7 +479,7 @@ async def document_detail(document_id: UUID, context=Depends(sales_access)):
     return {
         **document_summary(document, customer.name, lines, user.can_view_margins),
         "customer": customer_data(customer), "warehouse": {"id": warehouse.id, "name": warehouse.name},
-        "due_date": document.due_date, "salesperson": document.salesperson, "rate_source": document.rate_source,
+        "due_date": document.due_date, "cancellation_date": document.cancellation_date, "salesperson": document.salesperson, "rate_source": document.rate_source,
         "exchange_rate": document.exchange_rate, "provider": provider and {"id": provider.id, "name": provider.name},
         "igtf_applies": document.igtf_applies, "is_fiscal": document.is_fiscal, "notes": document.notes,
         "financed_sale_id": document.financed_sale_id,
@@ -488,8 +507,9 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
         raise HTTPException(404, "Algún producto no existe.")
-    for key in ("customer_id", "warehouse_id", "doc_date", "due_date", "salesperson", "rate_source", "payment_method", "igtf_applies", "notes"):
+    for key in ("customer_id", "warehouse_id", "doc_date", "due_date", "rate_source", "payment_method", "igtf_applies", "notes"):
         setattr(document, key, getattr(payload, key))
+    document.salesperson = clean_seller(payload.salesperson) or None
     document.provider_id = payload.provider_id if payload.payment_method == PaymentMethod.FINANCED else None
     document.exchange_rate = await resolve_rate(db, payload.rate_source, payload.exchange_rate, payload.doc_date)
     await db.execute(delete(SalesDocumentLine).where(SalesDocumentLine.document_id == document.id))
@@ -655,6 +675,7 @@ class QuickLine(BaseModel):
 class QuickSaleIn(BaseModel):
     customer_id: UUID | None = None  # vacío: consumidor final
     warehouse_id: UUID
+    salesperson: str | None = Field(default=None, max_length=120)
     lines: list[QuickLine] = Field(min_length=1, max_length=300)
     currency: Literal["USD", "VES"] = "VES"
     method: str | None = Field(default=None, min_length=1, max_length=40)
@@ -698,6 +719,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             matched = all(take(line, True) for line in payload.lines) and all(take(line, False) for line in payload.lines)
             receipt = await db.scalar(select(Payment).where(Payment.source_document_id == done.id))
             same = (matched and not remaining and done.warehouse_id == payload.warehouse_id and done.provider_id == payload.provider_id
+                    and seller_key(done.salesperson) == seller_key(payload.salesperson)
                     and (payload.customer_id is None or payload.customer_id == done.customer_id)
                     and (receipt is None or (receipt.method == payload.method and receipt.currency == payload.currency)))
             if not same:
@@ -729,7 +751,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     wholesale = customer.price_list == "wholesale"
     document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=DocumentKind.INVOICE, status=DocumentStatus.DRAFT,
                              number=await next_number(db, tenant.id, DocumentKind.INVOICE), customer_id=customer.id,
-                             warehouse_id=payload.warehouse_id, doc_date=today,
+                             warehouse_id=payload.warehouse_id, doc_date=today, salesperson=clean_seller(payload.salesperson) or None,
                              rate_source="bcv", exchange_rate=await resolve_rate(db, "bcv", None, today),
                              payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
                              provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD",

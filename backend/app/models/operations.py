@@ -106,6 +106,7 @@ class SalesDocument(Identity, TenantScoped, Base):
     warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="RESTRICT"))
     source_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_documents.id", ondelete="SET NULL"))
     doc_date: Mapped[date]
+    cancellation_date: Mapped[date | None]
     due_date: Mapped[date | None]
     salesperson: Mapped[str | None] = mapped_column(sa.String(120))
     rate_source: Mapped[str] = mapped_column(sa.String(10), server_default="bcv")  # bcv o custom
@@ -119,6 +120,8 @@ class SalesDocument(Identity, TenantScoped, Base):
     opening_ref: Mapped[str | None] = mapped_column(sa.String(300))  # saldo inicial migrado: documento de origen
     client_ref: Mapped[str | None] = mapped_column(sa.String(64))  # intento de venta rápida: un reintento devuelve la misma venta
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+    confirmed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class SalesDocumentLine(Identity, Base):
@@ -133,6 +136,13 @@ class SalesDocumentLine(Identity, Base):
     discount_pct: Mapped[Decimal] = mapped_column(PCT, server_default="0")
     tax_rate: Mapped[Decimal] = mapped_column(PCT)
     unit_cost: Mapped[Decimal] = mapped_column(MONEY)
+    commission_has_plan: Mapped[bool | None]
+    commission_plan_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("commission_plans.id", ondelete="SET NULL"), index=True)
+    commission_margin_pct: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_pct: Mapped[Decimal | None] = mapped_column(PCT)
+    commission_net: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_profit: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric())
     source_line_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("sales_document_lines.id", ondelete="SET NULL"), index=True)
 
 

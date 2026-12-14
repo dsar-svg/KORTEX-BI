@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 // Operación (almacen, facturacion, cxc, compras, financiamiento, migracion) también vive en el portal del cliente.
-const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings", "almacen", "facturacion", "cxc", "compras", "financiamiento", "migracion", "tesoreria"]);
+const clientRoutes = new Set(["analytics", "agent", "billing", "team", "settings", "almacen", "facturacion", "cxc", "compras", "comisiones", "financiamiento", "migracion", "tesoreria"]);
 const MAX_EXPORT_BYTES = 1_000_000;
 type Context = { params: Promise<{ path: string[] }> };
 

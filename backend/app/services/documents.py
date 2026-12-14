@@ -1,5 +1,5 @@
 """Documentos de venta: totales en USD y Bs, numeración, existencias y paso de un documento al siguiente."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
@@ -216,6 +216,11 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
     await db.refresh(document)
     if document.status != DocumentStatus.DRAFT:
         raise DocumentError(f"{label(document)} ya está {'confirmado' if document.status == DocumentStatus.CONFIRMED else 'anulado'}.")
+    if document.kind == DocumentKind.INVOICE:
+        from app.core.access import business_today
+
+        if document.doc_date > business_today():
+            raise DocumentError("La nota de entrega no puede confirmarse con una fecha futura. Guárdala como borrador hasta ese día.")
     lines = await lines_of(db, document.id)
     if not lines:
         raise DocumentError("El documento no tiene productos.")
@@ -260,6 +265,11 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
             raise DocumentError(str(error)) from None
         document.financed_sale_id = sale.id
     document.status = DocumentStatus.CONFIRMED
+    document.confirmed_at = datetime.now(UTC)
+    if document.kind == DocumentKind.INVOICE:
+        from app.services.commissions import freeze_invoice
+
+        await freeze_invoice(db, document)
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CASH:
         from app.services.receivables import CASH_METHOD, register_payment
 
@@ -329,6 +339,10 @@ async def cancel(db: AsyncSession, document: SalesDocument):
     if document.financed_sale_id:
         await db.execute(delete(FinancedSale).where(FinancedSale.id == document.financed_sale_id))
         document.financed_sale_id = None
+    from app.core.access import business_today
+
+    document.cancellation_date = business_today()
+    document.cancelled_at = datetime.now(UTC)
     document.status = DocumentStatus.CANCELLED
 
 

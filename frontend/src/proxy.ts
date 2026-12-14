@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { purchasesPath, receivablesPath, routes } from "@/lib/api";
+import { commissionsPath, purchasesPath, receivablesPath, routes } from "@/lib/api";
 
-const clientPages = new Set([...Object.values(routes), receivablesPath, purchasesPath]);
+const clientPages = new Set([...Object.values(routes), receivablesPath, purchasesPath, commissionsPath]);
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

@@ -27,6 +27,7 @@ class Return(Identity, TenantScoped, Base):
     customer_id: Mapped[UUID] = mapped_column(sa.ForeignKey("customers.id", ondelete="RESTRICT"))
     warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="RESTRICT"))
     doc_date: Mapped[date]
+    cancellation_date: Mapped[date | None]
     exchange_rate: Mapped[Decimal] = mapped_column(RATE)
     subtotal: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
     tax: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
@@ -44,6 +45,8 @@ class Return(Identity, TenantScoped, Base):
     attempt_id: Mapped[str | None] = mapped_column(sa.String(64))  # un reintento tras perder la respuesta no duplica
     attempt_payload: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
+    cancelled_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    cancel_order: Mapped[Decimal | None] = mapped_column(sa.Numeric(20, 1))  # NC n + 0,5: queda entre las altas n y n+1
 
 
 class ReturnLine(Identity, Base):
@@ -60,6 +63,12 @@ class ReturnLine(Identity, Base):
     discount_pct: Mapped[Decimal] = mapped_column(PCT, server_default="0")
     tax_rate: Mapped[Decimal] = mapped_column(PCT)
     unit_cost: Mapped[Decimal] = mapped_column(MONEY)
+    commission_has_plan: Mapped[bool | None]
+    commission_margin_pct: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_pct: Mapped[Decimal | None] = mapped_column(PCT)
+    commission_net: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_profit: Mapped[Decimal | None] = mapped_column(sa.Numeric())
+    commission_amount: Mapped[Decimal | None] = mapped_column(sa.Numeric())
 
 
 class ReturnAllocation(Base):

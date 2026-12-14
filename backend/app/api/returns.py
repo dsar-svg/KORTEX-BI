@@ -45,7 +45,7 @@ class ApplyIn(BaseModel):
 
 def return_data(item: Return, unapplied: Decimal | None = None) -> dict:
     return {"id": item.id, "number": service.return_label(item), "invoice_id": item.invoice_id, "status": item.status,
-            "doc_date": item.doc_date, "subtotal": item.subtotal, "tax": item.tax, "igtf": item.igtf, "total": item.total,
+            "doc_date": item.doc_date, "cancellation_date": item.cancellation_date, "subtotal": item.subtotal, "tax": item.tax, "igtf": item.igtf, "total": item.total,
             "credit_amount": item.credit_amount, "refund_method": item.refund_method, "account_id": item.account_id,
             "refund_currency": item.refund_currency, "refund_amount": item.refund_amount, "refund_rate": item.refund_rate,
             "notes": item.notes, "created_at": item.created_at,

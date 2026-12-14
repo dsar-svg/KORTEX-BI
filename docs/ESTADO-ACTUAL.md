@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 13 de diciembre de 2026 (Tesorería commiteada; Devoluciones con notas de crédito parciales tras dos rondas de revisión con Codex).
+Última actualización: 13 de diciembre de 2026 (Comisiones implementado hasta migración `0028`; tres rondas de Codex corregidas, verificación final pendiente por timeout del proxy local).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0024`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0028`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -33,6 +33,9 @@ Verificación rápida:
   - `python scripts/smoke_treasury.py` desde `backend`. Crea sus propias cuentas, cobros, pagos, gastos y cierres.
 - Prueba de punta a punta de Devoluciones (notas de crédito parciales):
   - `python scripts/smoke_returns.py` desde `backend`. Crea sus propios productos, notas y devoluciones.
+- Prueba de punta a punta de Comisiones (tabulador, márgenes, devoluciones, anulaciones, permisos y aislamiento):
+  - `python scripts/smoke_commissions.py` desde `backend`. Crea sus propios productos, ventas y tabuladores.
+  - `python scripts/smoke_commissions.py --check-admin-surface` con el frontend en `KORTEX_SURFACE=admin`.
 
 - Backend:
   - `python -m app.services.financing`
@@ -117,6 +120,12 @@ Verificación rápida:
 - Si la nota ya estaba pagada, la devolución genera saldo a favor: se reembolsa en caja (salida en Tesorería; requiere módulo Finanzas con márgenes) o se aplica a otras notas abiertas del mismo cliente.
 - Fuera de alcance por ahora: saldos iniciales migrados (`SALDO-INICIAL`) y ventas financiadas no admiten devolución directa.
 
+**Comisiones** (`/comisiones`, requiere permiso de márgenes)
+- «Tabulador»: crea y edita escalas por vendedor con fecha de vigencia. El margen exacto de cada línea elige el porcentaje aplicado a su venta neta, sin IVA ni IGTF. Un tabulador con ventas calculadas queda protegido: para cambiarlo se crea otra vigencia.
+- «Cálculo»: resumen por vendedor y detalle por producto/documento. El margen usa la precisión almacenada y los centavos se reparten para cuadrar con el subtotal de la nota.
+- Ventas y devoluciones guardan margen, tasa, venta neta, utilidad y comisión. Las devoluciones reversan en su fecha; anular ventas o devoluciones agrega un contra-movimiento con fecha de anulación sin borrar el movimiento anterior.
+- El vendedor se asigna en Facturación y Venta rápida. Los reintentos de caja conservan el vendedor original y no duplican la venta si cambia su grafía.
+
 **Cuentas por cobrar** (`/cobranzas`)
 - Notas por cobrar con "Aplicar cobro": usa un cobro existente o registra uno nuevo.
 - Cobros con comprobante, banco y edición.
@@ -167,6 +176,10 @@ Verificación rápida:
 | 0022 | Proveedores, compras, pagos a proveedores, método de valuación por empresa, capas de costo y vínculo de movimientos y líneas de origen |
 | 0023 | Tesorería: cuentas de caja y bancos, gastos, cierres de caja y vínculo de cobros y pagos con su cuenta |
 | 0024 | Devoluciones: notas de crédito parciales (`returns`, `return_lines`) y crédito aplicado a otras notas (`return_allocations`) |
+| 0025 | Comisiones: tabuladores por vendedor, fecha de vigencia y tramos de margen |
+| 0026 | Instantáneas de margen/comisión por línea y fechas de anulación para conservar los movimientos por período |
+| 0027 | Primera confirmación, fecha/hora de anulación y tabulador aplicado; recuperación histórica desde movimientos de inventario |
+| 0028 | Orden real de anulación de NC y montos derivados de comisión sin precisión fija |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -177,10 +190,11 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
 2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
 3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
-4. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
-5. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
+4. **Comisiones por vendedor — implementado, cierre pendiente:** `/comisiones` con tabulador por vigencias, margen exacto, instantáneas, devoluciones/anulaciones y recuperación de intentos de Venta rápida. Antes de iniciar Reportes hay que repetir el smoke completo y lanzar la ronda de cierre de Codex sobre `0028`.
+5. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
+6. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
-Fuera de alcance por ahora: comisiones y contabilidad completa (plan de cuentas, asientos).
+Fuera de alcance por ahora: contabilidad completa (plan de cuentas y asientos).
 
 Pendientes de Ventas financiadas y migración:
 
@@ -221,6 +235,8 @@ Codex revisó los módulos de Operación en siete rondas (25, 14, 14, 8, 8, 8 y 
 - La venta rápida no se repite si se pierde la respuesta.
 
 La séptima ronda (12 dic, commit posterior a `0e94056`) encontró y corrigió tres hallazgos en la idempotencia de la venta rápida: la caja conserva el intento ante un 409 (antes lo borraba y el siguiente envío duplicaba la venta), la comparación de líneas acepta el mismo producto con precios distintos y normaliza el precio a la escala de la columna (4 decimales), y la migración `0021` quedó corregida para las bases que aún no la ejecutan (no hay producción desplegada ni base que corrió la versión anterior).
+
+Comisiones tuvo tres rondas (12, 10 y 10 hallazgos), cada una en una sesión nueva. Se corrigieron rutas de superficie, precisión/redondeo, instantáneas por línea, vigencias protegidas por ID, anulaciones con contra-movimientos, evidencia histórica, reconstrucción cronológica de NC, aislamiento de intentos por empresa y recuperación del cuerpo completo de una venta pendiente. Hasta `0027` pasaron los cinco smokes, las autopruebas, `next build`, la migración limpia y las pruebas de superficie client/admin. Después se aplicaron las correcciones de la tercera ronda y `0028`: backend y TypeScript compilan y la migración local quedó aplicada. La última repetición del smoke no superó el login por un timeout del proxy local; no es una regresión de negocio confirmada. Al retomar: reiniciar el frontend si el puerto quedó ocupado, ejecutar `smoke_commissions.py` y los otros cuatro smokes, probar migración limpia `0001→0028` y lanzar una cuarta ronda de Codex. Si pasa, Comisiones se da por cerrado y sigue Reportes.
 
 Decisiones que siguen vigentes:
 

@@ -35,7 +35,7 @@ type Detail = Omit<Row, "customer"> & {
   provider: Named | null; igtf_applies: boolean; notes: string | null; financed_sale_id: string | null; lines: Line[];
   related: { id: string; kind: Kind; number: string; status: Status; relation: "source" | "child" }[];
 };
-type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: Named[] };
+type Catalog = { customers: Customer[]; products: Product[]; warehouses: Named[]; providers: Named[]; salespeople: string[] };
 
 const kinds: Record<Kind, { plural: string; single: string; next: Kind[] }> = {
   quote: { plural: "Cotizaciones", single: "Cotización", next: ["order"] },
@@ -88,8 +88,9 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
     const signal = controller.signal;
     // Sin el módulo de almacén igual se ven los clientes; el editor avisa que faltan productos.
     Promise.all([api<Customer[]>("/facturacion/clientes", { signal }), api<Product[]>("/almacen/productos", { signal }).catch(() => [] as Product[]),
-      api<Named[]>("/almacen/almacenes", { signal }).catch(() => [] as Named[]), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => [])])
-      .then(([customers, products, warehouses, providers]) => setCatalog({ customers, products, warehouses, providers }))
+      api<Named[]>("/almacen/almacenes", { signal }).catch(() => [] as Named[]), api<Named[]>("/financiamiento/proveedores", { signal }).catch(() => []),
+      api<string[]>("/facturacion/vendedores", { signal }).catch(() => [] as string[])])
+      .then(([customers, products, warehouses, providers, salespeople]) => setCatalog({ customers, products, warehouses, providers, salespeople }))
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
   }, [version]);
@@ -326,7 +327,8 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         <details className="sm:col-span-2 xl:col-span-4" open={Boolean(initial?.salesperson) || rateSource === "custom"}>
           <summary className="cursor-pointer text-sm font-semibold text-primary">Más opciones: vendedor y tasa ({rateSource === "bcv" ? `BCV ${bcv ? number(bcv, 4) : "sin publicar"}` : "personalizada"})</summary>
           <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} defaultValue={initial?.salesperson ?? ""} /></label>
+            <label className="field-label">Vendedor (opcional)<input className="field" name="salesperson" maxLength={120} list="kortex-salespeople" defaultValue={initial?.salesperson ?? ""} />
+              <datalist id="kortex-salespeople">{catalog.salespeople.map((name) => <option key={name} value={name} />)}</datalist></label>
             <label className="field-label">Tasa de cambio<select className="field" value={rateSource} onChange={(event) => setRateSource(event.target.value as "bcv" | "custom")}>
               <option value="bcv">BCV del día {bcv ? `(${number(bcv, 4)})` : "(sin publicar)"}</option><option value="custom">Personalizada</option></select></label>
             {rateSource === "custom" && <label className="field-label">Bs por USD<input className="field" type="number" min="0.000001" step="any" required value={customRate} onChange={(event) => setCustomRate(event.target.value)} /></label>}

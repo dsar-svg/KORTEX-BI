@@ -44,8 +44,9 @@ Pantallas:
 3. **Facturación**: notas de entrega en USD y Bs con tasa BCV, IVA e IGTF, series y anulaciones. Una venta financiada nace de una nota de entrega.
 4. **Cuentas por cobrar** (hecha): saldo por nota de entrega a crédito, cobros en USD o Bs con abonos parciales, antigüedad por cliente y estado de cuenta. Las notas de contado se cobran solas al confirmarlas. Las financiadas no entran: el cliente le paga a la financiadora, y sus cuotas se siguen en Ventas financiadas.
 5. **Cuentas por pagar**: compras, proveedores, vencimientos y pagos.
-6. **Comisiones**: por vendedor, sobre lo vendido o lo cobrado, con reglas por producto o categoría.
-7. **Fiscal**: integración con una imprenta digital autorizada (número de control y PDF fiscal).
+6. **Comisiones**: por vendedor, con escalas según el margen exacto de utilidad de cada línea. Cada tramo determina el porcentaje sobre la venta neta (sin IVA ni IGTF). Reglas con vigencia; las ventas y devoluciones guardan su tasa e importe, y las anulaciones agregan contra-movimientos sin reescribir períodos anteriores. Queda antes de Reportes con datos propios.
+7. **Reportes con datos propios**: ventas y utilidad, inventario valorizado, cuentas por cobrar/pagar y flujo de caja.
+8. **Fiscal**: integración con una imprenta digital autorizada (número de control y PDF fiscal).
 
 ## Pendiente de verificar
 

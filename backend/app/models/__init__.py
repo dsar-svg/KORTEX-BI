@@ -1,5 +1,6 @@
 from app.models.accounts import ERPConnection, ERPType, PlanTier, Role, SyncLog, SyncStatus, Tenant, User
 from app.models.base import Base
+from app.models.commissions import CommissionPlan, CommissionRule
 from app.models.financing import ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider
 from app.models.finance import FinancePayable, FinancePosition, InvoiceReceipt, InvoiceSettlement, VendorSettlement
 from app.models.operations import (Customer, DocumentKind, DocumentStatus, InventoryLayer, InventoryLayerConsumption,
@@ -14,6 +15,7 @@ from app.models.unified import InvoiceStatus, UnifiedInvoice, UnifiedInvoiceLine
 
 __all__ = [
     "Base", "ERPConnection", "ERPType", "PlanTier", "Role", "SyncLog", "SyncStatus", "Tenant", "User",
+    "CommissionPlan", "CommissionRule",
     "InvoiceStatus", "UnifiedInvoice", "UnifiedInvoiceLine", "UnifiedProduct", "WarehouseStock",
     "FinancePayable", "FinancePosition", "InvoiceReceipt", "InvoiceSettlement", "VendorSettlement",
     "NotificationDelivery", "NotificationState",

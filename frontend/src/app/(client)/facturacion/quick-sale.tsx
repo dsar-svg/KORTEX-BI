@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { GettingStarted } from "../migracion/getting-started";
+import { useSession } from "@/components/layout/session";
 import { api, ApiError } from "@/lib/api";
 import { cn, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../cobranzas/receivables";
@@ -19,20 +20,28 @@ type Provider = { id: string; name: string; down_payment_pct: number; installmen
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
 const STORE_KEY = "kortex-caja-almacen";  // y el almacén de esta caja
+const SELLER_KEY = "kortex-caja-vendedor";
 const PENDING_KEY = "kortex-caja-intento";  // intento de venta enviado y aún sin respuesta
 
 // Caja al detal: buscar o escanear, cobrar y listo. Crea la nota de entrega confirmada, descuenta inventario y registra el cobro.
 export function QuickSale() {
+  const { tenant } = useSession();
+  const keys = useMemo(() => {
+    const suffix = tenant?.id ?? "sin-empresa";
+    return { method: `${METHOD_KEY}:${suffix}`, store: `${STORE_KEY}:${suffix}`, seller: `${SELLER_KEY}:${suffix}`, pending: `${PENDING_KEY}:${suffix}` };
+  }, [tenant?.id]);
   const [products, setProducts] = useState<Product[]>();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [warehouses, setWarehouses] = useState<Named[]>([]);
   const [rate, setRate] = useState<number | null>(null);
   const [warehouseId, setWarehouseId] = useState("");
   const [customerId, setCustomerId] = useState("");
+  const [salespeople, setSalespeople] = useState<string[]>([]);
+  const [salesperson, setSalesperson] = useState("");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [method, setMethodState] = useState("Efectivo USD");
-  const setMethod = (value: string) => { setMethodState(value); window.localStorage.setItem(METHOD_KEY, value); };
+  const setMethod = (value: string) => { setMethodState(value); window.localStorage.setItem(keys.method, value); };
   const [notice, setNotice] = useState("");  // avisos del buscador, junto al campo
   const formRef = useRef<HTMLFormElement>(null);
   const [bank, setBank] = useState("");
@@ -45,34 +54,49 @@ export function QuickSale() {
   const [providerId, setProviderId] = useState("");  // vacío: venta de contado
   // Venta enviada sin respuesta (se cayó la conexión o se recargó la página): se avisa antes de cobrar otra vez.
   const [pending, setPending] = useState<string | null>(null);
-  useEffect(() => { if (localStorage.getItem(PENDING_KEY)) setPending("La última venta de esta caja quedó sin respuesta y pudo haberse registrado. Revisa Notas de entrega antes de cobrarla otra vez."); }, []);
+  const [pendingSeller, setPendingSeller] = useState<string | null>(null);
+  useEffect(() => {
+    const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { salesperson?: string } | null;
+    if (saved) {
+      setPending("La última venta de esta caja quedó sin respuesta y pudo haberse registrado. Revisa Notas de entrega antes de cobrarla otra vez.");
+      setPendingSeller(saved.salesperson ?? "");
+    } else {
+      setPending(null); setPendingSeller(null);
+    }
+  }, [keys.pending]);
   const [received, setReceived] = useState("");
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const saved = window.localStorage.getItem(METHOD_KEY);
+    const saved = window.localStorage.getItem(keys.method);
     if (saved && methods.includes(saved)) setMethodState(saved);
     // Ctrl+Enter cobra desde cualquier campo de la caja.
     const onKey = (event: KeyboardEvent) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); formRef.current?.requestSubmit(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [keys.method]);
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
+    setProducts(undefined);
     Promise.all([api<Product[]>("/almacen/productos", { signal }), api<Customer[]>("/facturacion/clientes", { signal }),
       api<Named[]>("/almacen/almacenes", { signal }), api<{ bcv: number | null }>("/facturacion/tasa", { signal }),
-      api<Provider[]>("/financiamiento/proveedores", { signal }).catch(() => [] as Provider[])])
-      .then(([productList, customerList, warehouseList, today, providerList]) => {
-        setProviders(providerList);
+      api<Provider[]>("/financiamiento/proveedores", { signal }).catch(() => [] as Provider[]),
+      api<string[]>("/facturacion/vendedores", { signal })])
+      .then(([productList, customerList, warehouseList, today, providerList, sellerList]) => {
+        setProviders(providerList); setSalespeople(sellerList);
         setProducts(productList.filter((item) => item.is_active !== false)); setCustomers(customerList); // La caja vende del inventario al detal; si aún no hay almacén al detal, deja elegir cualquiera.
         const retail = warehouseList.filter((item) => item.channel === "retail");
         setWarehouses(retail.length ? retail : warehouseList);
-        const saved = localStorage.getItem(STORE_KEY);
+        const saved = localStorage.getItem(keys.store);
         setWarehouseId((warehouseList.find((item) => item.id === saved) ?? retail[0] ?? warehouseList[0])?.id ?? ""); setRate(today.bcv);
+        const savedSeller = localStorage.getItem(keys.seller) ?? "";
+        const pendingSale = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { salesperson?: string } | null;
+        if (pendingSale) setSalesperson(pendingSale.salesperson ?? "");
+        else setSalesperson(sellerList.includes(savedSeller) ? savedSeller : "");
       })
       .catch((reason: Error) => { if (!signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, []);
+  }, [keys.pending, keys.seller, keys.store]);
   const customer = customers.find((item) => item.id === customerId);
   const warehouseName = warehouses.find((item) => item.id === warehouseId)?.name ?? "";
   const matches = useMemo(() => {
@@ -137,38 +161,59 @@ export function QuickSale() {
     const next = customers.find((item) => item.id === id);
     setItems(items.map((item) => item.manual ? item : { ...item, unit_price: priceFor(item.product, next) }));
   }
+  type PendingRequest = Record<string, unknown>;
+  function finishSale(result: Done) {
+    localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null);
+    setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
+    api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);
+  }
+  async function retryPending() {
+    if (busy) return;
+    const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { request?: PendingRequest } | null;
+    if (!saved?.request) { setError("Este intento anterior no guardó el cuerpo completo. Revisa Notas de entrega antes de volver a cobrar."); return; }
+    setBusy(true); setError("");
+    try {
+      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(saved.request) }));
+    } catch (reason) {
+      setPending("La venta sigue pendiente. Puedes reintentar el cuerpo guardado o revisar Notas de entrega.");
+      setError((reason as Error).message);
+    } finally { setBusy(false); }
+  }
   async function charge(event: FormEvent) {
     event.preventDefault();
     if (busy) return;  // Ctrl+Enter repetido no cobra dos veces
-    if (!items.length) { setError("Agrega al menos un producto."); return; }
-    if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
-    if (change != null && change < 0) { setError("Lo recibido no alcanza para cobrar."); return; }
-    if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
-    setBusy(true); setError("");
-    // El mismo carrito reenviado usa el mismo identificador: el servidor devuelve la venta ya hecha en vez de repetirla.
-    // ordenada: el mismo carrito escaneado en otro orden es el mismo intento
     const signature = JSON.stringify([warehouseId, items.map((item) => [item.product.id, item.quantity]).sort()]);
-    const saved = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "null") as { attempt: string; signature: string } | null;
-    const attempt = saved?.signature === signature ? saved.attempt : crypto.randomUUID();
-    localStorage.setItem(PENDING_KEY, JSON.stringify({ attempt, signature }));
+    const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { attempt: string; signature: string; salesperson?: string; request?: PendingRequest } | null;
+    const retrying = saved?.signature === signature;
+    if (saved && !retrying) {
+      setPending("Hay una venta pendiente. Reinténtala o revisa Notas de entrega antes de cobrar un carrito distinto.");
+      setError("El carrito actual no reemplazó la venta pendiente."); return;
+    }
+    if (!retrying) {
+      if (!items.length) { setError("Agrega al menos un producto."); return; }
+      if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
+      if (change != null && change < 0) { setError("Lo recibido no alcanza para cobrar."); return; }
+      if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
+    }
+    setBusy(true); setError("");
+    const attempt = retrying && saved ? saved.attempt : crypto.randomUUID();
+    const sentSalesperson = retrying ? (saved?.salesperson ?? salesperson) : salesperson;
+    const request = retrying && saved?.request ? saved.request : {
+      customer_id: customerId || null, warehouse_id: warehouseId, salesperson: sentSalesperson || null, currency: usd ? "USD" : "VES", provider_id: providerId || null, attempt_id: attempt,
+      method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
+      lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) };
+    localStorage.setItem(keys.pending, JSON.stringify({ attempt, signature, salesperson: sentSalesperson, request }));
+    setPendingSeller(sentSalesperson);
     try {
-      const result = await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify({
-        customer_id: customerId || null, warehouse_id: warehouseId, currency: usd ? "USD" : "VES", provider_id: providerId || null, attempt_id: attempt,
-        method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
-        lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) }) });
-      localStorage.removeItem(PENDING_KEY); setPending(null);
-      setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId("");
-      api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);  // refrescar existencias no afecta el cobro
+      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(request) }));
     } catch (reason) {
       const message = (reason as Error).message;
-      // Solo un rechazo del servidor (400–499: stock, forma de pago, datos) asegura que no se registró nada.
-      // Sin respuesta o con error 5xx la venta pudo quedar hecha: el intento se conserva para reenviarlo igual.
       const status = reason instanceof ApiError ? reason.status : 0;
       if (status === 409) {
-        // el servidor ya registró este intento con otros datos: conservarlo evita que un envío nuevo duplique la venta
         setPending("Este carrito ya fue registrado con otros datos o ya está cobrado. Revisa Notas de entrega antes de volver a cobrar.");
-      } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) localStorage.removeItem(PENDING_KEY);
-      else setPending("No hubo respuesta clara del servidor: la venta pudo registrarse. Revisa Notas de entrega o vuelve a cobrar el mismo carrito.");
+      } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        localStorage.removeItem(keys.pending); setPendingSeller(null);
+      } else setPending("No hubo respuesta clara del servidor: la venta pudo registrarse. Reintenta el cuerpo guardado o revisa Notas de entrega.");
       setError(message);
     } finally { setBusy(false); search.current?.focus(); }
   }
@@ -177,12 +222,13 @@ export function QuickSale() {
   return <main className="workspace grid gap-5 xl:grid-cols-[3fr_2fr]">
     <GettingStarted key={done?.id} className="xl:col-span-2" />
     {pending && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3 xl:col-span-2">{pending}
-      <span className="flex gap-2"><Link className="font-semibold underline" href="/facturacion/entregas">Ver notas de entrega</Link>
-        <button type="button" className="font-semibold underline" onClick={() => { localStorage.removeItem(PENDING_KEY); setPending(null); }}>Ya revisé</button></span></div>}
+      {pendingSeller !== null && <strong>Vendedor del intento: {pendingSeller || "Sin asignar"}.</strong>}
+      <span className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={retryPending}>{busy ? "Reintentando…" : "Reintentar venta guardada"}</Button><Link className="font-semibold underline" href="/facturacion/entregas">Ver notas de entrega</Link>
+        <button type="button" className="font-semibold underline" onClick={() => { localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null); }}>Ya revisé</button></span></div>}
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2>Venta rápida</h2>
-        <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => { setWarehouseId(event.target.value); localStorage.setItem(STORE_KEY, event.target.value); }}>
+        <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => { setWarehouseId(event.target.value); localStorage.setItem(keys.store, event.target.value); }}>
           {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       </div>
       <div className="relative">
@@ -220,6 +266,10 @@ export function QuickSale() {
         <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => changeCustomer(event.target.value)}>
           <option value="">Consumidor final</option>
           {customers.filter((item) => item.name !== "Consumidor final").map((item) => <option key={item.id} value={item.id}>{item.name}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
+        <label className="field-label">Vendedor<select className="field" value={salesperson} disabled={pendingSeller !== null} onChange={(event) => { setSalesperson(event.target.value); localStorage.setItem(keys.seller, event.target.value); }}>
+          {pendingSeller && !salespeople.includes(pendingSeller) && <option value={pendingSeller}>{pendingSeller}</option>}
+          <option value="">Sin asignar</option>{salespeople.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          {pendingSeller !== null && <small className="text-xs text-muted">Bloqueado hasta resolver el intento pendiente.</small>}</label>
         <div className="grid gap-1 rounded-xl bg-canvas p-3">
           <div className="flex justify-between text-sm"><span>Total con IVA</span><span>{money(total)}</span></div>
           {usd && <div className="flex justify-between text-sm"><span>IGTF 3 %</span><span>{money(igtf)}</span></div>}
