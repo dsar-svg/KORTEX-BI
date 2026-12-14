@@ -9,7 +9,8 @@ export function money(value: unknown, currency = "USD", compact = false) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
   const amount = Number(value);
   // es-VE escribe «$-50,00»; el signo va delante: «-$50,00».
-  return (amount < 0 ? "-" : "") + new Intl.NumberFormat("es-VE", {
+  // El signo sale del monto ya redondeado: una fracción de céntimo negativa no se muestra como «-$0,00».
+  return (Math.round(amount * 100) < 0 ? "-" : "") + new Intl.NumberFormat("es-VE", {
     style: "currency", currency, currencyDisplay: currency === "USD" ? "narrowSymbol" : "code", notation: compact ? "compact" : "standard",
     maximumFractionDigits: compact ? 1 : 2, minimumFractionDigits: compact ? 0 : 2,
   }).format(Math.abs(amount));
