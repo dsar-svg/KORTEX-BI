@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from sqlalchemy import func
 
-from app.models import InventoryLayer, PlanTier, Product, Role, Stock, Tenant, User
+from app.models import DocumentStatus, InventoryLayer, PlanTier, Product, Role, Stock, Tenant, User
 from app.models.accounts import DEMO_TENANT_ID
 from app.services.documents import DocumentError, add_layer, lock_tenant, refresh_layer_cost
 from app.services.kpi_service import Analytics

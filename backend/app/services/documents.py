@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancedSale, FinancingProvider, InventoryLayer,
-                        InventoryLayerConsumption, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
+                        InventoryLayerConsumption, PaymentMethod, Product, Return, SalesDocument, SalesDocumentLine, Stock,
                         StockMove, Tenant)
 from app.services.financing import create_financed_sale
 
@@ -68,11 +68,11 @@ async def tenant_valuation(db: AsyncSession, tenant_id: UUID) -> str:
 
 async def add_layer(db: AsyncSession, tenant_id: UUID, product_id: UUID, warehouse_id: UUID, quantity: Decimal,
                     unit_cost: Decimal, purchase_id: UUID | None = None, is_baseline: bool = False,
-                    move_id: UUID | None = None) -> InventoryLayer:
+                    move_id: UUID | None = None, return_id: UUID | None = None) -> InventoryLayer:
     current = await db.scalar(select(func.max(InventoryLayer.seq)).where(
         InventoryLayer.tenant_id == tenant_id, InventoryLayer.product_id == product_id))
     layer = InventoryLayer(tenant_id=tenant_id, product_id=product_id, warehouse_id=warehouse_id,
-                           purchase_id=purchase_id, move_id=move_id, quantity_in=quantity, remaining=quantity,
+                           purchase_id=purchase_id, move_id=move_id, return_id=return_id, quantity_in=quantity, remaining=quantity,
                            unit_cost=unit_cost, seq=(current or 0) + 1, is_baseline=is_baseline, active=True)
     db.add(layer)
     await db.flush()
@@ -290,6 +290,15 @@ async def cancel(db: AsyncSession, document: SalesDocument):
             raise DocumentError(f"{label(document)} tiene {paid} {'cuota cobrada' if paid == 1 else 'cuotas cobradas'} (incluida la inicial, si se cobró). "
                                 "Deshaz esos cobros en Ventas financiadas y luego anula la nota.")
     if document.kind == DocumentKind.INVOICE:
+        active_return = await db.scalar(select(Return).where(
+            Return.invoice_id == document.id, Return.status != DocumentStatus.CANCELLED).limit(1))
+        if active_return is not None:
+            raise DocumentError(f"Primero anula la devolución NC-{active_return.number:05d}.")
+        from app.models import ReturnAllocation
+
+        received_credit = await db.scalar(select(ReturnAllocation).where(ReturnAllocation.document_id == document.id).limit(1))
+        if received_credit is not None:
+            raise DocumentError("Esta nota tiene crédito aplicado desde otra devolución. Quita esa aplicación primero.")
         from app.services.receivables import release_invoice
 
         await release_invoice(db, document)

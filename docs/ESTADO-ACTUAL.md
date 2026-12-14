@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 12 de diciembre de 2026 (ronda 7 de revisión con Codex: idempotencia de la venta rápida y fallback de tasa BCV futura).
+Última actualización: 13 de diciembre de 2026 (Tesorería commiteada; Devoluciones con notas de crédito parciales tras dos rondas de revisión con Codex).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0021`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0024`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -31,6 +31,8 @@ Verificación rápida:
   - `python scripts/smoke_purchases.py --check-admin-surface` con el frontend en `KORTEX_SURFACE=admin`.
 - Prueba de punta a punta de Caja, bancos y gastos:
   - `python scripts/smoke_treasury.py` desde `backend`. Crea sus propias cuentas, cobros, pagos, gastos y cierres.
+- Prueba de punta a punta de Devoluciones (notas de crédito parciales):
+  - `python scripts/smoke_returns.py` desde `backend`. Crea sus propios productos, notas y devoluciones.
 
 - Backend:
   - `python -m app.services.financing`
@@ -108,6 +110,13 @@ Verificación rápida:
 - La dirección elige por empresa: Promedio ponderado (por defecto), FIFO o LIFO.
 - El cambio aplica desde ese momento: la existencia actual queda como capa base a su costo promedio. Las ventas en FIFO/LIFO consumen capas (`inventory_layers`) y guardan el costo efectivo por línea; al anular una venta se reponen las capas. En FIFO/LIFO el costo del producto no se edita a mano.
 
+**Devoluciones** (`/facturacion/entregas` → botón «Devoluciones»)
+- Devolución parcial o total de una nota de entrega confirmada (`NC-00001`), validando que nunca se devuelva más de lo entregado menos lo ya devuelto. Redondeo acumulativo: las parciales suman exactamente el total de la nota; se admiten líneas bonificadas ($0).
+- Repone la existencia del almacén: en promedio entra al costo vigente; en FIFO/LIFO crea capa vinculada a la devolución (si ya se consumió, no se puede anular). IGTF prorrateado acumulativo.
+- Idempotente con `attempt_id` (también al aplicar crédito). Anular la NC revierte inventario y saldo; no se puede anular la nota original ni el cobro que respalda un saldo a favor ya usado, ni la nota receptora con crédito aplicado.
+- Si la nota ya estaba pagada, la devolución genera saldo a favor: se reembolsa en caja (salida en Tesorería; requiere módulo Finanzas con márgenes) o se aplica a otras notas abiertas del mismo cliente.
+- Fuera de alcance por ahora: saldos iniciales migrados (`SALDO-INICIAL`) y ventas financiadas no admiten devolución directa.
+
 **Cuentas por cobrar** (`/cobranzas`)
 - Notas por cobrar con "Aplicar cobro": usa un cobro existente o registra uno nuevo.
 - Cobros con comprobante, banco y edición.
@@ -157,6 +166,7 @@ Verificación rápida:
 | 0021 | Vínculo fijo del cobro automático con su nota, referencia de los saldos iniciales e identificador de intento de la venta rápida |
 | 0022 | Proveedores, compras, pagos a proveedores, método de valuación por empresa, capas de costo y vínculo de movimientos y líneas de origen |
 | 0023 | Tesorería: cuentas de caja y bancos, gastos, cierres de caja y vínculo de cobros y pagos con su cuenta |
+| 0024 | Devoluciones: notas de crédito parciales (`returns`, `return_lines`) y crédito aplicado a otras notas (`return_allocations`) |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -166,7 +176,7 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
 2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
-3. **Devoluciones:** nota de crédito por devolución parcial (hoy solo se anula el documento completo).
+3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
 4. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
 5. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
@@ -201,7 +211,7 @@ Pendientes de Ventas financiadas y migración:
 
 ## Revisión independiente (diciembre 2026)
 
-Codex revisó los módulos de Operación en siete rondas (25, 14, 14, 8, 8, 8 y 3 hallazgos) y Tesorería en dos rondas (14 y 12 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
+Codex revisó los módulos de Operación en siete rondas (25, 14, 14, 8, 8, 8 y 3 hallazgos), Tesorería en dos rondas (14 y 12 hallazgos) y Devoluciones en dos rondas (12 y 11 hallazgos), cada una en una sesión nueva de solo lectura. Lo corregido incluye:
 
 - El proxy del portal del cliente bloqueaba en producción todas las rutas de Operación.
 - Operaciones simultáneas: un bloqueo por empresa serializa inventario, documentos, cobros e importaciones.

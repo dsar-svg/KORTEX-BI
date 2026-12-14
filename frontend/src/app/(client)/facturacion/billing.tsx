@@ -12,6 +12,7 @@ import { GettingStarted } from "../migracion/getting-started";
 import { api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { Customers } from "./customers";
+import { ReturnsPanel } from "./returns";
 
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
@@ -130,6 +131,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   const { can_view_margins, tenant } = useSession();
   const [doc, setDoc] = useState<Detail>();
   const [editing, setEditing] = useState(false);
+  const [showReturns, setShowReturns] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -151,7 +153,8 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   if (editing) return <Editor kind={doc.kind} catalog={catalog} initial={doc} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />;
   const draft = doc.status === "draft";
   const moves = doc.kind === "dispatch" || (doc.kind === "invoice" && !doc.related.some((item) => item.kind === "dispatch" && item.relation === "source"));
-  return <Card className="print-area grid gap-4">
+  return <>
+  <Card className="print-area grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">{kinds[doc.kind].single} · sin validez fiscal</p>
@@ -164,6 +167,8 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
         {draft && <Button disabled={busy} onClick={() => act("confirmar")}>Confirmar{moves ? " y descontar inventario" : ""}</Button>}
         {doc.status !== "cancelled" && kinds[doc.kind].next.filter((kind) => !doc.related.some((item) => item.relation === "child" && item.kind === kind && item.status !== "cancelled")).map((kind) => <Button key={kind} variant="outline" disabled={busy}
           onClick={() => act("convertir", { kind, rate_source: "bcv" }, kind)}>Crear {kinds[kind].single.toLowerCase()}</Button>)}
+        {doc.kind === "invoice" && doc.status === "confirmed" && doc.payment_method !== "financed" && !doc.financed_sale_id && <Button variant="outline" disabled={busy}
+          onClick={() => setShowReturns((value) => !value)}>Devoluciones</Button>}
         <DocumentActions doc={() => printable(doc, tenant?.company_name ?? "")} filename={doc.number} />
         {doc.status !== "cancelled" && <Button variant="ghost" className="text-crimson sm:ml-4" disabled={busy}
           onClick={() => { if (confirm(`¿Anular ${doc.number}?${moves && !draft ? " La mercancía vuelve al inventario." : ""}`)) act("anular"); }}>Anular</Button>}
@@ -193,7 +198,9 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       </tr>)}</tbody></table></div>
     <TotalsBox totals={doc} rate={doc.exchange_rate} margins={can_view_margins} />
     {doc.notes && <p className="text-sm"><strong>Notas:</strong> {doc.notes}</p>}
-  </Card>;
+  </Card>
+  {showReturns && doc.kind === "invoice" && doc.status === "confirmed" && doc.payment_method !== "financed" && !doc.financed_sale_id && <ReturnsPanel doc={doc} canViewMargins={can_view_margins} onChanged={onChanged} />}
+  </>;
 }
 
 function printable(doc: Detail, company: string): Printable {

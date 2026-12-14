@@ -7,6 +7,7 @@ from app.models.operations import (Customer, DocumentKind, DocumentStatus, Inven
 from app.models.purchases import (Purchase, PurchaseLine, Supplier, SupplierPayment, SupplierPaymentAllocation,
                                     SupplierPaymentApplication)
 from app.models.receivables import Payment, PaymentAllocation, PaymentAttachment
+from app.models.returns import Return, ReturnAllocation, ReturnAttempt, ReturnLine
 from app.models.treasury import CashAccount, CashClosing, Expense
 from app.models.notifications import NotificationDelivery, NotificationState
 from app.models.unified import InvoiceStatus, UnifiedInvoice, UnifiedInvoiceLine, UnifiedProduct, WarehouseStock
@@ -21,5 +22,6 @@ __all__ = [
     "PaymentMethod", "Product", "SalesDocument", "SalesDocumentLine", "Stock", "StockMove", "Warehouse",
     "Purchase", "PurchaseLine", "Supplier", "SupplierPayment", "SupplierPaymentAllocation", "SupplierPaymentApplication",
     "Payment", "PaymentAllocation", "PaymentAttachment",
+    "Return", "ReturnAllocation", "ReturnAttempt", "ReturnLine",
     "CashAccount", "CashClosing", "Expense",
 ]

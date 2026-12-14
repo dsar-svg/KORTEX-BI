@@ -7,8 +7,8 @@ from uuid import UUID
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (CashAccount, Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, SalesDocument,
-                        SalesDocumentLine)
+from app.models import (CashAccount, Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, Return,
+                        ReturnAllocation, SalesDocument, SalesDocumentLine)
 from app.services.documents import DocumentError, label, lock_tenant, totals
 
 ZERO = Decimal(0)
@@ -58,16 +58,30 @@ async def invoices(db: AsyncSession, tenant_id: UUID, today: date, customer_id: 
         lines[line.document_id].append(line)
     paid = dict((await db.execute(select(PaymentAllocation.document_id, func.sum(PaymentAllocation.amount_usd))
                                   .where(PaymentAllocation.document_id.in_(ids)).group_by(PaymentAllocation.document_id))).all())
+    returned = dict((await db.execute(select(Return.invoice_id, func.sum(Return.total))
+                                      .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
+                                             Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
+    used_elsewhere = dict((await db.execute(select(Return.invoice_id, func.sum(ReturnAllocation.amount_usd))
+                                            .join(ReturnAllocation, ReturnAllocation.return_id == Return.id)
+                                            .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
+                                                   Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
+    refunded = dict((await db.execute(select(Return.invoice_id, func.sum(Return.refunded_usd))
+                                      .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
+                                             Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
+    received_credit = dict((await db.execute(select(ReturnAllocation.document_id, func.sum(ReturnAllocation.amount_usd))
+                                             .where(ReturnAllocation.document_id.in_(ids)).group_by(ReturnAllocation.document_id))).all())
     rows = []
     for document, customer in documents:
         total = totals(lines[document.id], document.igtf_applies, document.exchange_rate)["total"]
-        balance = total - paid.get(document.id, ZERO)
+        # el saldo a favor deja de estar pendiente cuando se reembolsa en caja (+ refunded) o se aplica a otra nota (+ used_elsewhere)
+        balance = (total - paid.get(document.id, ZERO) - returned.get(document.id, ZERO) + refunded.get(document.id, ZERO)
+                   + used_elsewhere.get(document.id, ZERO) - received_credit.get(document.id, ZERO))
         if open_only and balance <= 0:
             continue
         due = document.due_date or document.doc_date
         rows.append({"id": document.id, "number": label(document), "customer_id": document.customer_id, "customer": customer,
                      "doc_date": document.doc_date, "due_date": due, "payment_method": document.payment_method,
-                     "total": total, "paid": paid.get(document.id, ZERO), "balance": balance,
+                     "total": total, "paid": paid.get(document.id, ZERO), "returned": returned.get(document.id, ZERO), "balance": balance,
                      "days_overdue": max((today - due).days, 0), "bucket": bucket((today - due).days)})
     return sorted(rows, key=lambda row: (row["due_date"], row["number"]))
 
@@ -166,6 +180,16 @@ async def edit_payment(db: AsyncSession, payment: Payment, now: datetime, today:
         kept = await db.get(CashAccount, payment.account_id)
         if (kept is None or kept.tenant_id != payment.tenant_id or kept.currency != currency or not kept.is_active):
             payment.account_id = None
+    from app.services.returns import ensure_credit_backed  # import local: evita el ciclo con returns
+
+    unchanged_terms = (amount_usd == payment.amount_usd and currency == payment.currency and customer_id == payment.customer_id)
+    if not unchanged_terms:
+        for invoice_id in [row[0] for row in await db.execute(
+                select(PaymentAllocation.document_id).where(PaymentAllocation.payment_id == payment.id))]:
+            await ensure_credit_backed(db, invoice_id, exclude_payment_id=payment.id)
+    if unchanged_terms and allocations is None:  # editar solo referencia/notas conserva los abonos ya hechos
+        payment.reference, payment.notes, payment.bank, payment.updated_at = reference, notes, bank, now
+        return
     await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id == payment.id))
     await db.flush()
     allocations = await plan_allocations(db, payment.tenant_id, customer_id, today, amount_usd, allocations)
@@ -199,6 +223,11 @@ async def cancel_payment(db: AsyncSession, payment: Payment):
     await db.refresh(payment)
     if payment.is_cancelled:
         raise DocumentError(f"{receipt(payment)} ya está anulado.")
+    from app.services.returns import ensure_credit_backed  # import local: evita el ciclo con returns
+
+    old_invoices = [row[0] for row in await db.execute(select(PaymentAllocation.document_id).where(PaymentAllocation.payment_id == payment.id))]
+    for invoice_id in old_invoices:
+        await ensure_credit_backed(db, invoice_id, exclude_payment_id=payment.id)
     await db.execute(delete(PaymentAllocation).where(PaymentAllocation.payment_id == payment.id))
     payment.is_cancelled = True
 
@@ -234,6 +263,30 @@ async def statement(db: AsyncSession, tenant_id: UUID, customer_id: UUID, today:
                 "detail": f"{item.method}{f' · {item.bank}' if item.bank else ''}{f' · {item.reference}' if item.reference else ''}"
                           f"{'' if item.currency == 'USD' else f' · Bs {ve(item.amount)} a {ve(item.exchange_rate, 4)}'}",
                 "debit": ZERO, "credit": item.amount_usd} for item in payments]
+    returns = list(await db.scalars(select(Return).where(Return.tenant_id == tenant_id, Return.customer_id == customer_id,
+                                                         Return.status == DocumentStatus.CONFIRMED)))
+    for item in returns:
+        code = f"NC-{item.number:05d}"
+        events.append({"date": item.doc_date, "document": code, "kind": "return",
+                       "detail": f"Devolución de nota{'' if item.refund_method == 'cash' else ' · saldo a favor'}",
+                       "debit": ZERO, "credit": item.total})
+        if item.refunded_usd > 0:
+            events.append({"date": item.doc_date, "document": code, "kind": "refund",
+                           "detail": "Reembolso de devolución entregado al cliente", "debit": item.refunded_usd, "credit": ZERO})
+        for allocation in await db.scalars(select(ReturnAllocation).where(ReturnAllocation.return_id == item.id)):
+            target = await db.get(SalesDocument, allocation.document_id)
+            target_label = label(target) if target else "otra nota"
+            events.append({"date": allocation.created_at.date(), "document": code, "kind": "allocation",
+                           "detail": f"Crédito de devolución aplicado a {target_label}", "debit": allocation.amount_usd, "credit": ZERO})
+    # contrapartida del crédito recibido: el traslado entre notas del mismo cliente suma cero en el saldo global
+    invoice_ids = [row["id"] for row in rows]
+    if invoice_ids:
+        for allocation in await db.scalars(select(ReturnAllocation).where(ReturnAllocation.document_id.in_(invoice_ids))):
+            source = await db.get(Return, allocation.return_id)
+            target = await db.get(SalesDocument, allocation.document_id)
+            if source is not None and source.status == DocumentStatus.CONFIRMED and target is not None:
+                events.append({"date": allocation.created_at.date(), "document": f"NC-{source.number:05d}", "kind": "allocation_in",
+                               "detail": f"Crédito aplicado a {label(target)}", "debit": ZERO, "credit": allocation.amount_usd})
     events.sort(key=lambda event: (event["date"], event["kind"] == "payment", event["document"]))
     balance = ZERO
     for event in events:

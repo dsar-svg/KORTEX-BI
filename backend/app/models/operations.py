@@ -142,6 +142,7 @@ class InventoryLayer(Identity, TenantScoped, Base):
     product_id: Mapped[UUID] = mapped_column(sa.ForeignKey("products.id", ondelete="CASCADE"), index=True)
     warehouse_id: Mapped[UUID] = mapped_column(sa.ForeignKey("warehouses.id", ondelete="CASCADE"))
     purchase_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("purchases.id", ondelete="SET NULL"), index=True)
+    return_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("returns.id", ondelete="SET NULL"), index=True)
     move_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("stock_moves.id", ondelete="SET NULL"), index=True)
     quantity_in: Mapped[Decimal] = mapped_column(MONEY)
     remaining: Mapped[Decimal] = mapped_column(MONEY)

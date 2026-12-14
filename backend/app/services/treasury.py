@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today
-from app.models import CashAccount, CashClosing, Customer, Expense, Payment, Supplier, SupplierPayment
+from app.models import CashAccount, CashClosing, Customer, DocumentStatus, Expense, Payment, Return, Supplier, SupplierPayment
 from app.services.documents import DocumentError, lock_tenant
 from app.services.receivables import EDIT_WINDOW, usd_of, ve
 
@@ -97,7 +97,10 @@ async def balance_until(db: AsyncSession, account: CashAccount, day: date) -> De
     spent = await db.scalar(select(func.coalesce(func.sum(Expense.amount), 0)).where(
         Expense.account_id == account.id, Expense.tenant_id == scope, Expense.is_cancelled.is_(False),
         Expense.spent_date <= day)) or ZERO
-    return account.opening_balance + income - paid - spent
+    refunded = await db.scalar(select(func.coalesce(func.sum(Return.refund_amount), 0)).where(
+        Return.account_id == account.id, Return.tenant_id == scope, Return.status == DocumentStatus.CONFIRMED,
+        Return.refund_method == "cash", Return.doc_date <= day)) or ZERO
+    return account.opening_balance + income - paid - spent - refunded
 
 
 async def account_movements(db: AsyncSession, account: CashAccount, limit: int = 300) -> dict:
@@ -129,6 +132,14 @@ async def account_movements(db: AsyncSession, account: CashAccount, limit: int =
         events.append({"date": day, "order": number, "seq": 2, "kind": "outcome",
                        "label": f"Gasto {receipt_label(number)}", "detail": f"{category} · {description}" if category else description,
                        "amount": amount, "updated_at": updated})
+    refunds = await db.execute(select(Return.doc_date, Return.number, Return.refund_currency, Return.refund_amount,
+                                      Return.notes, Customer.name)
+                               .join(Customer, Customer.id == Return.customer_id)
+                               .where(Return.account_id == account.id, Return.tenant_id == scope,
+                                      Return.status == DocumentStatus.CONFIRMED, Return.refund_method == "cash"))
+    for day, number, refund_currency, amount, notes, customer in refunds:
+        events.append({"date": day, "order": number, "seq": 3, "kind": "outcome", "label": f"Reembolso NC-{number:05d}",
+                       "detail": f"{customer} · {refund_currency}{f' · {notes}' if notes else ''}", "amount": amount, "updated_at": None})
     events.sort(key=lambda event: (event["date"], event["seq"], event["order"]))
     today = business_today()  # el saldo «disponible» corta hoy: cobros y pagos futuros no cuentan todavía
     events = [event for event in events if event["date"] <= today]
@@ -216,6 +227,13 @@ async def day_book(db: AsyncSession, account: CashAccount, day: date) -> dict:
         movements.append({"date": spent_date, "order": number, "seq": 2, "kind": "outcome",
                           "label": f"Gasto {receipt_label(number)}", "detail": f"{category} · {description}" if category else description,
                           "amount": amount})
+    refunds = await db.execute(select(Return.doc_date, Return.number, Return.refund_currency, Return.refund_amount, Return.notes)
+                               .where(Return.account_id == account.id, Return.tenant_id == scope,
+                                      Return.status == DocumentStatus.CONFIRMED, Return.refund_method == "cash",
+                                      Return.doc_date == day))
+    for refund_date, number, refund_currency, amount, notes in refunds:
+        movements.append({"date": refund_date, "order": number, "seq": 3, "kind": "outcome", "label": f"Reembolso NC-{number:05d}",
+                          "detail": f"{refund_currency}{f' · {notes}' if notes else ''}", "amount": amount})
     movements.sort(key=lambda event: (event["seq"], event["order"]))
     closing = await db.scalar(select(CashClosing).where(CashClosing.tenant_id == account.tenant_id,
                                                         CashClosing.account_id == account.id, CashClosing.closing_date == day))
