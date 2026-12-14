@@ -170,6 +170,11 @@ Verificación rápida:
 - Traslados entre almacenes. Ninguna salida deja existencia negativa.
 - Importación por Excel.
 
+### Recorrido guiado
+- Cada pantalla del panel tiene un recorrido paso a paso: se abre solo la primera vez que el usuario entra (se recuerda por usuario y pantalla en el navegador) y se repite con «¿Cómo funciona?» en el encabezado.
+- Motor en `frontend/src/components/tour/guided-tour.tsx`; textos en `tour/steps/` (análisis, facturación, almacén y compras, finanzas). 38 pantallas.
+- Cada paso apunta a un elemento por su texto visible o por selector; si el elemento no está (sin datos, otro rol), el paso se muestra centrado. Al cambiar el texto de un botón o título, actualizar el paso.
+
 ## Migraciones recientes
 
 | Migración | Qué agrega |

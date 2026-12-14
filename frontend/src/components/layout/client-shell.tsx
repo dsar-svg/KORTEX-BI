@@ -9,6 +9,7 @@ import { useLogout, useSession } from "./session";
 import { financedSalesPath, cashPlannerPath, channelLabels, commissionsPath, labels, purchasesPath, receivablesPath, routes, treasuryPath, type Module, type SalesChannel } from "@/lib/api";
 import { businessDate, cn, localDate } from "@/lib/utils";
 import { KortexLogo } from "./kortex-logo";
+import { useGuidedTour } from "@/components/tour/guided-tour";
 
 type Filters = { start: string; end: string; warehouse: string; channel: SalesChannel | ""; company: string };
 const FilterContext = createContext<Filters>({ start: "", end: "", warehouse: "", channel: "", company: "" });
@@ -56,6 +57,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const logout = useLogout();
   const pathname = usePathname();
   const router = useRouter();
+  const tour = useGuidedTour(pathname, session.id);
   const operation = operationEntries.find((entry) => entry.href === pathname || entry.sections?.some((section) => section.href === pathname));
   const financeHref = pathname;
   const financeSection = financeLinks.find(link => link.href === financeHref);
@@ -230,6 +232,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
                 <option value="retail">{channelLabels.retail}</option>
               </select></label>}
             </div>}
+            {tour.available && <Button variant="outline" onClick={tour.start}><SolarIcon name="play" />¿Cómo funciona?</Button>}
             <span role="status" className={cn("pill", (simulated || status === "healthy") && "border-transparent bg-teal-soft text-[#005049]", !simulated && status === "error" && "border-transparent bg-crimson-soft text-[#920028]", !simulated && status === "syncing" && "border-transparent bg-brand-soft text-primary")}
               title={!simulated && lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
               <span className={cn("size-2 rounded-full bg-slate-400", (simulated || status === "healthy") && "bg-teal", !simulated && status === "error" && "bg-crimson", !simulated && status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
@@ -243,6 +246,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
         {session.modules.includes(module) || (module === "clientes" && lockedCustomers)
           ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
       </FilterContext.Provider>
+      {tour.element}
     </div>
   </div>;
 }
