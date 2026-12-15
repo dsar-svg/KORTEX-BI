@@ -1,6 +1,6 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 14 de diciembre de 2026 (Ventas financiadas por niveles: condiciones de Cashea por nivel del cliente, inicial flexible y entrada de la inicial a Tesorería; migración `0029` y smoke `smoke_financing.py`).
+Última actualización: 15 de diciembre de 2026 (recorrido guiado en todas las pantallas, ventas financiadas en la empresa demo, y diseño y plan de los depósitos de financiadora y del pago mixto en la venta rápida, listos para construir).
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -200,6 +200,28 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ## Siguiente trabajo
 
+### Lo próximo: depósitos de financiadora y pago mixto (antes de Reportes)
+
+El cliente pide sobre todo dos cosas: saber cuánto pierde por vender financiado y cuadrar los cobros con Cashea. Por eso esto va antes que Reportes y Fiscal.
+
+- **Diseño aprobado:** [superpowers/specs/2026-12-14-depositos-financiadora-design.md](superpowers/specs/2026-12-14-depositos-financiadora-design.md). Tiene dos partes:
+  1. el depósito semanal de Cashea ligado a sus cuotas, con la comisión real en el margen;
+  2. la venta rápida con varias formas de pago, con el IGTF opcional y nunca automático.
+- **Plan de trabajo:** [superpowers/plans/2026-12-15-depositos-financiadora-y-pago-mixto.md](superpowers/plans/2026-12-15-depositos-financiadora-y-pago-mixto.md). Son 11 tareas, con sus pruebas, en orden.
+- **Cómo se ejecuta (decidido por el usuario):** una tarea a la vez con revisión por tarea. Usar la skill `superpowers:subagent-driven-development`: un agente implementa cada tarea, otro la revisa antes de pasar a la siguiente, y al final hay una revisión completa.
+- **Usar las skills y los plugins para agilizar el trabajo.** Están instalados en Claude Code. No hacerlo todo a mano:
+  - `superpowers:subagent-driven-development` para ejecutar el plan; `superpowers:systematic-debugging` cuando algo falle; `superpowers:verification-before-completion` antes de dar una tarea por terminada;
+  - el plugin de Codex (`/codex:review`, `/codex:adversarial-review` o `/codex:rescue`) para una segunda revisión de la lógica de montos, comisiones e IGTF;
+  - `impeccable` para revisar las pantallas nuevas (Cobros, depósitos y venta rápida) en teléfono y escritorio;
+  - el navegador integrado de Claude para probar en pantalla, con la API en 8001 y el frontend en 3000. El `.claude/launch.json` de los previews no se sube al repo: hay que crearlo en la otra PC;
+  - `code-review` sobre el diff antes de cada commit grande.
+- **Supuestos que el cliente debe confirmar:** ver «Preguntas para el cliente sobre Cashea» más abajo. Si contesta distinto, se ajusta la regla del bruto y de la comisión del diseño, no la estructura.
+- **Pendiente aparte:** en el servidor, la demo solo muestra una venta financiada porque allá casi no hay tasas BCV históricas. Cargar el histórico de tasas o generar las ventas demo solo en días con tasa.
+
+Pospuesto: el **módulo de Caja** para el punto de venta, con turnos, arqueo y un cajero que solo ve la caja. Quedó conversado: el turno empieza en cero, al cerrar se entrega lo contado a una cuenta de Caja y bancos, y en Finanzas falta un «traslado entre cuentas». Falta definir cómo se maneja el sencillo para el vuelto al abrir.
+
+### Orden general de los módulos
+
 Los módulos existentes de Operación se dan por cerrados tras la revisión independiente. Orden acordado para los módulos que faltan, buscando lo necesario y flujos simples:
 
 1. ~~Compras y proveedores (cuentas por pagar)~~ — hecho (incluye método de valuación FIFO/LIFO/Promedio por empresa).
@@ -220,12 +242,36 @@ Pendientes de Ventas financiadas y migración:
 2. **Modalidad Base o Exprés por financiadora.**
    - En Base, el cliente le paga al comercio.
    - En Exprés, Cashea liquida cada semana, descontando la comisión.
-   - Falta confirmar con el usuario cuál usa.
+   - Mientras el cliente lo confirma (preguntas abajo), se asume que Cashea deposita una vez por semana, en una sola transferencia que cubre varias cuotas y ya trae descontada la comisión. Sobre eso se diseñan los depósitos de financiadora.
 3. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
 4. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
 5. **API de órdenes de Cashea.** Pedir a Cashea acceso como integrador (documentación de órdenes en tienda y sandbox) para crear la orden con QR desde la caja y recibir nivel, inicial y cuotas sin copiarlos.
 6. **Inicial en pago mixto** (parte en USD y parte en Bs): hoy la inicial se cobra con una sola forma de pago.
 7. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
+
+Preguntas para el cliente sobre Cashea (próxima reunión):
+
+1. ¿Cashea les paga cada cuota a medida que el cliente la paga, o les liquida la venta completa de una vez (Exprés)?
+2. ¿Cada cuánto deposita (semanal, quincenal, por venta) y a qué cuenta: en Bs a un banco nacional o en USD?
+3. ¿Cuánto descuenta y sobre qué? ¿Un % del total de la venta, de cada cuota o un monto fijo? ¿Hay otros cargos, como IVA sobre la comisión o retenciones?
+4. ¿A qué tasa convierte las cuotas a Bs: la BCV del día en que pagó el cliente o la del día del depósito?
+5. ¿El portal de comercios trae un reporte por depósito con el detalle de cuotas y clientes? Pedir un Excel o PDF de ejemplo con datos reales.
+6. ¿Algún cliente paga su cuota directamente en la tienda en vez de pagarle a Cashea?
+
+Pendientes de Análisis (anotados el 14/12/2026; van después de administración, finanzas y ventas financiadas):
+
+1. **Separar bien mayor y detal.** Hoy cada reporte se puede filtrar por canal y hay una comparación entre ambos. Falta un análisis propio del detal:
+   - días de la semana con más compras;
+   - horas con más compras. Hoy las facturas del ERP se guardan solo con fecha: hay que traer la hora de Odoo y de la venta rápida;
+   - quiénes compran: clientes nuevos y recurrentes, frecuencia y ticket promedio;
+   - de dónde vienen: ciudad o zona del cliente. Hay que traerla del ERP o pedirla en la ficha del cliente.
+   Además, cada canal debe distinguirse a simple vista, por ejemplo con un color propio para mayor y otro para detal en todo el análisis.
+2. **Modelo de reposición de inventario.** Hoy «Sugerencias de reordenamiento» sugiere comprar hasta cubrir 30 días de venta al ritmo del período, y en Almacén hay una existencia mínima por producto. Falta:
+   - tiempo de entrega por proveedor;
+   - existencia de seguridad;
+   - descontar lo ya pedido y no recibido;
+   - temporada;
+   - agrupar la sugerencia por proveedor para armar la orden de compra.
 
 
 ## Detalles conocidos sin resolver
