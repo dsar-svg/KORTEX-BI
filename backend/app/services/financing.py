@@ -18,6 +18,7 @@ class Installment:
     amount_bs: Decimal  # referencia: los Bs que valía la cuota con la tasa del día de la venta
     paid_date: date | None = None
     paid_bs: Decimal | None = None
+    paid_usd: Decimal | None = None
     currency: str | None = None  # "USD": se cobró en divisas, no hubo Bs que cambiar
 
 
@@ -62,12 +63,14 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
         row = {"number": item.number, "due_date": item.due_date, "amount_usd": item.amount_usd, "amount_bs": item.amount_bs,
                "paid_date": item.paid_date, "paid_bs": item.paid_bs, "expected_usd": price * share,
                "overdue": item.paid_date is None and item.due_date < today}
-        if item.paid_date is not None and item.paid_bs is not None:
+        if item.paid_date is not None and (item.paid_bs is not None or item.paid_usd is not None):
             rate, parallel = bcv(item.paid_date), binance(item.paid_date)
+            dollars = item.paid_usd is not None or item.currency == "USD"
+            if dollars:  # dólares recibidos: la tasa del día solo sirve de referencia
+                rate, parallel = rate or base_rate, parallel or rate or base_rate
             if rate is None:
                 raise ValueError(f"Falta la tasa BCV del {item.paid_date:%d/%m/%Y}.")
-            dollars = item.currency == "USD"
-            usd = item.amount_usd if dollars else item.paid_bs / rate
+            usd = item.paid_usd if item.paid_usd is not None else (item.amount_usd if dollars else item.paid_bs / rate)
             totals["bcv"] += usd
             # Costo y comisión se reparten por cuota según su parte del precio, igual en cada fila y en el resumen.
             totals["cost"] += (cost + commission) * share
@@ -192,6 +195,10 @@ if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD
     assert [item.amount_usd for item in late] == [40, 20, 20, 20] and sum(item.amount_bs for item in late) == D(90000)
     status = margin(D(100), D(70), D(0), D(900), sale, late, bcv_rates.get, binance_rates.get, today=date(2026, 11, 20))["summary"]
     assert status["status"] == "overdue" and status["overdue_installments"] == 2 and status["pending_usd"] == 100
+    cash = schedule(D(100), D(900), sale, D(50), 1, 14)
+    cash[0].paid_date, cash[0].paid_bs, cash[0].paid_usd = sale, D(45000), D(50)  # inicial en efectivo USD
+    cash_summary = margin(D(100), D(70), D(0), D(900), sale, cash, bcv_rates.get, binance_rates.get, today=sale)["summary"]
+    assert q(cash_summary["collected_usd_bcv"]) == D(50) and q(cash_summary["collected_usd_binance"]) == D(50)  # sin pérdida cambiaria
     approved = schedule(D(300), D(900), sale, D(60), 3, 14, down=D(120))  # inicial flexible: manda el monto aprobado
     assert [item.amount_usd for item in approved] == [120, 60, 60, 60]
     try:

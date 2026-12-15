@@ -17,7 +17,7 @@ import { emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type Fina
 
 type SavedTerms = { level: string | null; down_payment: string | null; installments: number | null; provider_ref: string | null };
 const savedTerms = (value?: SavedTerms | null): Terms => value ? { level: value.level ?? "", down: value.down_payment ?? "",
-  installments: value.installments ?? 0, provider_ref: value.provider_ref ?? "", below_ok: true } : emptyTerms;
+  installments: value.installments ?? 0, provider_ref: value.provider_ref ?? "", below_ok: "" } : emptyTerms;  // una excepción bajo el mínimo se vuelve a confirmar
 
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
@@ -55,7 +55,8 @@ const paymentLabel: Record<Payment, string> = { cash: "Contado", credit: "Crédi
 const bs = (value: unknown) => `Bs ${number(value, 2)}`;
 
 function preview(lines: Line[], igtf: boolean, rate: number): Totals {
-  const round = (value: number) => Math.round(value * 100) / 100;
+  // «Mitad hacia arriba» como Decimal en el servidor: 1,005 → 1,01 aunque el binario guarde 1,00499…
+  const round = (value: number) => Math.round(Number((value * 100).toFixed(6))) / 100;
   const gross = lines.reduce((sum, line) => sum + line.quantity * line.unit_price, 0);
   const net = lines.map((line) => line.quantity * line.unit_price * (1 - line.discount_pct / 100));
   const subtotal = round(net.reduce((sum, value) => sum + value, 0));
@@ -155,6 +156,18 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       if (open) onOpen(result.id, open);
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
   }
+  function confirmDocument() {
+    // La excepción «inicial bajo el mínimo» se confirma otra vez al concretar la venta, no solo al guardar el borrador.
+    const provider = doc?.provider && catalog.providers.find((item) => item.id === doc.provider?.id);
+    if (doc && provider && doc.kind === "invoice" && doc.payment_method === "financed" && doc.financing_terms) {
+      const terms = savedTerms(doc.financing_terms);
+      const resolved = resolveTerms(provider, preview(doc.lines, false, doc.exchange_rate).total, terms);
+      const blocking = resolveTerms(provider, preview(doc.lines, false, doc.exchange_rate).total, { ...terms, below_ok: resolved.signature }).problem;
+      if (blocking) { setError(`${blocking} Edita la nota antes de confirmarla.`); return; }
+      if (resolved.problem && !window.confirm(`La inicial de ${money(resolved.down)} está por debajo del mínimo de ${resolved.level?.name ?? provider.name} (${number(resolved.minPct, 0)} %). ¿Confirmas que ${provider.name} la aprobó?`)) return;
+    }
+    act("confirmar");
+  }
   if (!doc) return error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Cargando documento…" />;
   if (editing) return <Editor kind={doc.kind} catalog={catalog} initial={doc} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />;
   const draft = doc.status === "draft";
@@ -170,7 +183,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       </div>
       <div className="flex flex-wrap gap-2 print:hidden">
         {draft && <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>Editar</Button>}
-        {draft && <Button disabled={busy} onClick={() => act("confirmar")}>Confirmar{moves ? " y descontar inventario" : ""}</Button>}
+        {draft && <Button disabled={busy} onClick={confirmDocument}>Confirmar{moves ? " y descontar inventario" : ""}</Button>}
         {doc.status !== "cancelled" && kinds[doc.kind].next.filter((kind) => !doc.related.some((item) => item.relation === "child" && item.kind === kind && item.status !== "cancelled")).map((kind) => <Button key={kind} variant="outline" disabled={busy}
           onClick={() => act("convertir", { kind, rate_source: "bcv" }, kind)}>Crear {kinds[kind].single.toLowerCase()}</Button>)}
         {doc.kind === "invoice" && doc.status === "confirmed" && doc.payment_method !== "financed" && !doc.financed_sale_id && <Button variant="outline" disabled={busy}

@@ -157,6 +157,13 @@ refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines"
         "venta rápida sin existencia")
 refused(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}]}), "venta rápida sin forma de pago")
 providers = c.get("/financiamiento/proveedores").json()
+# Los cobros financiados por banco deben caer en una cuenta de Tesorería con ese nombre exacto.
+for bank_name in ("Banesco", "Mercantil"):
+    account = next((item for item in c.get("/tesoreria/cuentas").json()["accounts"] if item["name"] == bank_name), None)
+    if account is None:
+        ok(c.post("/tesoreria/cuentas", json={"name": bank_name, "kind": "bank", "currency": "VES", "opening_balance": 0}), f"cuenta {bank_name}")
+    elif not account["is_active"]:
+        ok(c.put(f"/tesoreria/cuentas/{account['id']}", json={"is_active": True}), f"reactivar cuenta {bank_name}")
 if providers:
     provider = providers[0]
     financed = ok(c.post("/facturacion/venta-rapida", json={"warehouse_id": detal, "lines": [{"product_id": pid, "quantity": 1}],

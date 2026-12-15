@@ -12,7 +12,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, type DataRow } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
-import { bankMethods, banksVe, methods } from "../../cobranzas/receivables";
+import { bankMethods, banksUs, banksVe, methods } from "../../cobranzas/receivables";
 import { casheaLevels, emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type Level, type Terms } from "@/components/financing-terms";
 
 type Num = number | null;
@@ -166,7 +166,7 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
         <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
           {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
         {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-batch-banks" required />
-          <datalist id="kortex-batch-banks">{banksVe.map((value) => <option key={value} value={value} />)}</datalist></label>}
+          <datalist id="kortex-batch-banks">{(method === "Zelle" ? banksUs : banksVe).map((value) => <option key={value} value={value} />)}</datalist></label>}
         <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
         <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Marcar cobradas"}</Button>
       </div>
@@ -280,7 +280,7 @@ function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate:
     <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
       {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
     {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-installment-banks" required />
-      <datalist id="kortex-installment-banks">{banksVe.map((value) => <option key={value} value={value} />)}</datalist></label>}
+      <datalist id="kortex-installment-banks">{(method === "Zelle" ? banksUs : banksVe).map((value) => <option key={value} value={value} />)}</datalist></label>}
     <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
     {!usdMethods.has(method) && <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" min="0.01" step="0.01" placeholder="USD × BCV del día" /></label>}
     <Button type="submit" variant="outline" disabled={busy}>Marcar cobrada</Button>
@@ -296,6 +296,7 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
   const [providerId, setProviderId] = useState(providers[0]?.id ?? "");
   const [lines, setLines] = useState<Line[]>([{ ...emptyLine }]);
   const [terms, setTerms] = useState<Terms>(emptyTerms);
+  const [intervalDays, setIntervalDays] = useState("");  // vacío: el de la financiadora
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const provider = providers.find((item) => item.id === providerId);
@@ -317,6 +318,7 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
       const { id } = await api<{ id: string }>("/financiamiento/ventas", { method: "POST", body: JSON.stringify({
         provider_id: providerId, customer_name: form.get("customer_name"), reference: form.get("reference") || null, sale_date: form.get("sale_date"),
         down_payment: chosen.down_payment, installments: chosen.installments, level: chosen.level, provider_ref: chosen.provider_ref,
+        interval_days: Number(intervalDays || provider.interval_days),
         lines: lines.map((line) => ({ sku: line.sku || null, product_name: line.product_name, quantity: Number(line.quantity),
           unit_price: Number(line.unit_price), unit_cost: Number(line.unit_cost) })),
       }) });
@@ -326,11 +328,12 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
   return <Card className="grid gap-4"><h2>Registrar venta financiada</h2>
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="field-label">Financiadora<select className="field" value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
+        <label className="field-label">Financiadora<select className="field" value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); setIntervalDays(""); }}>
           {providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="field-label">Cliente<input className="field" name="customer_name" required maxLength={200} /></label>
         <label className="field-label">Factura o nota (opcional)<input className="field" name="reference" maxLength={80} /></label>
         <label className="field-label">Fecha de la venta<input className="field" type="date" name="sale_date" required max={businessDate()} defaultValue={businessDate()} /></label>
+        <label className="field-label">Días entre cuotas<input className="field" type="number" min="1" max="90" step="1" required value={intervalDays || (provider?.interval_days ?? "")} onChange={(event) => setIntervalDays(event.target.value)} /></label>
       </div>
       <fieldset className="grid gap-3 rounded-xl border border-line p-3">
         <legend className="px-2 font-semibold">Productos (precios y costos en USD)</legend>
@@ -347,7 +350,7 @@ function SaleForm({ providers, onCancel, onSaved, onNeedProvider }: {
           <p className="text-sm">Total {usd(total)} · Costo {usd(cost)} · Margen {usd(total - cost)}{provider?.commission_pct ? ` antes de comisión (${number(provider.commission_pct, 2)}%)` : ""}</p>
         </div>
       </fieldset>
-      {provider && <FinancingTermsFields idPrefix="manual" provider={provider} total={total} rate={null} terms={terms} onChange={setTerms} />}
+      {provider && <FinancingTermsFields idPrefix="manual" provider={{ ...provider, interval_days: Number(intervalDays || provider.interval_days) }} total={total} rate={null} terms={terms} onChange={setTerms} />}
       {error && <p role="alert" className="notice-error">{error}</p>}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={onCancel}>Cancelar</Button>
         <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Guardar venta"}</Button></div>

@@ -1,12 +1,12 @@
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,21 +14,20 @@ from app.core.access import business_today, current_user, require_module, requir
 from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider, Role,
                         SalesDocument, Tenant, User)
-from app.services.documents import label, lock_tenant, money
+from app.services.documents import DocumentError, label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
-from app.services.treasury import resolve_account
+from app.services.treasury import USD_METHODS, require_account
 
 router = APIRouter(prefix="/financiamiento", tags=["ventas financiadas"])
 Percent = Field(ge=0, le=100)
-USD_METHODS = {"Efectivo USD", "Zelle"}  # cobros en divisas: entra la cuota en USD
 
 
 class LevelIn(BaseModel):
     """Nivel del cliente en la app de la financiadora: su inicial mínima y las cuotas que puede elegir."""
-    name: str = Field(min_length=1, max_length=60)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
     down_payment_pct: Decimal = Percent
-    installments: list[int] = Field(min_length=1, max_length=12)
+    installments: list[int] = Field(min_length=1, max_length=100)  # se ordenan y depuran: quedan a lo sumo las 24 posibles
 
     @field_validator("installments")
     @classmethod
@@ -160,7 +159,8 @@ def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
     cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
     # Antes de 0029 los cobros en divisas se guardaban como VES: la forma de pago dice la moneda real.
     plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs,
-                        "USD" if item.payment_method in USD_METHODS else item.currency) for item in installments]
+                        paid_usd=item.paid_amount if item.currency == "USD" else None,
+                        currency="USD" if item.payment_method in USD_METHODS else item.currency) for item in installments]
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
                     lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today())
     stored = {item.number: item for item in installments}
@@ -249,6 +249,10 @@ async def delete_sale(sale_id: UUID, context=Depends(access)):
     source = await db.scalar(select(SalesDocument).where(SalesDocument.financed_sale_id == sale_id, SalesDocument.tenant_id == tenant.id))
     if source is not None:  # la venta salió de una nota de entrega: se anula desde ahí para devolver inventario e inicial
         raise HTTPException(409, f"Esta venta viene de {label(source)}. Anula esa nota de entrega en Facturación.")
+    paid = await db.scalar(select(func.count()).select_from(FinancedInstallment).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
+                           .where(FinancedSale.id == sale_id, FinancedSale.tenant_id == tenant.id, FinancedInstallment.paid_date.is_not(None)))
+    if paid:  # los cobros ya cuentan en Tesorería: no se borran sin dejar rastro
+        raise HTTPException(409, f"Esta venta tiene {paid} {'cuota cobrada' if paid == 1 else 'cuotas cobradas'}. Deshaz esos cobros antes de borrarla.")
     await db.execute(delete(FinancedSale).where(FinancedSale.id == sale_id, FinancedSale.tenant_id == tenant.id))
     await db.commit()
 
@@ -264,9 +268,11 @@ async def mark_paid(db: AsyncSession, item: FinancedInstallment, sale: FinancedS
     item.paid_date = payload.paid_date
     item.paid_bs = money(item.amount_usd * rate) if usd else payload.paid_bs or money(item.amount_usd * rate)
     item.payment_method, item.bank, item.reference = payload.payment_method, payload.bank, payload.reference
-    # Se cobra en Bs: entra al banco nombrado o a la caja en Bs. Un cobro en divisas no se imputa a una cuenta en Bs.
-    account = None if usd else await resolve_account(db, sale.tenant_id, "VES", payload.bank)
     item.currency, item.paid_amount = ("USD", item.amount_usd) if usd else ("VES", item.paid_bs)
+    try:
+        account = await require_account(db, sale.tenant_id, item.currency, payload.payment_method, payload.bank)
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from None
     item.account_id = account and account.id
 
 

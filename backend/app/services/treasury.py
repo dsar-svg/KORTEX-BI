@@ -94,6 +94,34 @@ async def resolve_account(db: AsyncSession, tenant_id: UUID, currency: str, bank
     return pick_account(rows, bank)
 
 
+BANK_METHODS = {"Pago móvil", "Transferencia Bs", "Punto de venta", "Zelle"}
+USD_METHODS = {"Efectivo USD", "Zelle"}
+PAYMENT_METHODS = BANK_METHODS | {"Efectivo USD", "Efectivo Bs", "Otro"}
+
+
+async def require_account(db: AsyncSession, tenant_id: UUID, currency: str, method: str | None, bank: str | None) -> CashAccount | None:
+    """Cuenta donde entra un cobro de venta financiada. Si la empresa ya usa Tesorería en esa moneda, el cobro debe
+    caer en una cuenta: nunca se registra en silencio fuera de los saldos y del cierre de caja."""
+    if method not in PAYMENT_METHODS:
+        raise DocumentError("Elige una forma de pago válida.")
+    if method in BANK_METHODS and not (bank or "").strip():
+        raise DocumentError(f"Indica el banco donde entró el {method}.")
+    if method not in BANK_METHODS and (bank or "").strip():
+        raise DocumentError("Elige una forma de pago bancaria para indicar un banco.")
+    account = await resolve_account(db, tenant_id, currency, bank)
+    if account is not None:
+        return account
+    active = list(await db.scalars(select(CashAccount).where(
+        CashAccount.tenant_id == tenant_id, CashAccount.is_active.is_(True), CashAccount.currency == currency).order_by(CashAccount.name)))
+    if not active:
+        return None  # la empresa no lleva Tesorería en esa moneda
+    kind = "bank" if bank else "cash"
+    names = ", ".join(account.name for account in active if account.kind == kind) or "ninguna"
+    where = f"la cuenta «{bank.strip()}»" if bank else "una sola caja de efectivo"
+    raise DocumentError(f"No hay {where} activa en {'USD' if currency == 'USD' else 'Bs'} en Tesorería. "
+                        f"{'Cuentas bancarias' if bank else 'Cajas'} en esa moneda: {names}. Escribe el nombre exacto de la cuenta.")
+
+
 async def owned_account(db: AsyncSession, tenant_id: UUID, account_id: UUID, for_expense: bool = False) -> CashAccount:
     account = await db.get(CashAccount, account_id)
     if account is None or account.tenant_id != tenant_id:

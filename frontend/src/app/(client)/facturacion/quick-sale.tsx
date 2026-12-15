@@ -17,6 +17,7 @@ type Named = { id: string; name: string; channel: "wholesale" | "retail" };
 type Item = { product: Product; quantity: number; unit_price: number; manual?: boolean };  // manual: precio cambiado a mano
 type Done = { id: string; number: string; total: number; total_bs: number; financed_sale_id: string | null };
 type Provider = FinancingProvider;
+type Account = { name: string; currency: "USD" | "VES"; kind: "cash" | "bank" };
 
 const usdMethods = new Set(["Efectivo USD", "Zelle"]);
 const METHOD_KEY = "kortex-caja-metodo";  // la caja recuerda la última forma de pago usada en este equipo
@@ -54,6 +55,7 @@ export function QuickSale() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerId, setProviderId] = useState("");  // vacío: venta de contado
   const [terms, setTerms] = useState<Terms>(emptyTerms);
+  const [accounts, setAccounts] = useState<Account[]>([]);  // cuentas de Tesorería: el banco se escribe con su nombre exacto
   // Venta enviada sin respuesta (se cayó la conexión o se recargó la página): se avisa antes de cobrar otra vez.
   const [pending, setPending] = useState<string | null>(null);
   const [pendingSeller, setPendingSeller] = useState<string | null>(null);
@@ -83,9 +85,10 @@ export function QuickSale() {
     Promise.all([api<Product[]>("/almacen/productos", { signal }), api<Customer[]>("/facturacion/clientes", { signal }),
       api<Named[]>("/almacen/almacenes", { signal }), api<{ bcv: number | null }>("/facturacion/tasa", { signal }),
       api<Provider[]>("/facturacion/financiadoras", { signal }).catch(() => [] as Provider[]),
-      api<string[]>("/facturacion/vendedores", { signal })])
-      .then(([productList, customerList, warehouseList, today, providerList, sellerList]) => {
-        setProviders(providerList); setSalespeople(sellerList);
+      api<string[]>("/facturacion/vendedores", { signal }),
+      api<Account[]>("/facturacion/cuentas", { signal }).catch(() => [] as Account[])])
+      .then(([productList, customerList, warehouseList, today, providerList, sellerList, accountList]) => {
+        setProviders(providerList); setSalespeople(sellerList); setAccounts(accountList);
         setProducts(productList.filter((item) => item.is_active !== false)); setCustomers(customerList); // La caja vende del inventario al detal; si aún no hay almacén al detal, deja elegir cualquiera.
         const retail = warehouseList.filter((item) => item.channel === "retail");
         setWarehouses(retail.length ? retail : warehouseList);
@@ -164,6 +167,19 @@ export function QuickSale() {
     setItems(items.map((item) => item.manual ? item : { ...item, unit_price: priceFor(item.product, next) }));
   }
   type PendingRequest = Record<string, unknown>;
+  // Lo que reenviaría «Reintentar venta guardada», para que el cajero lo compare con la pantalla.
+  function pendingSummary(): string {
+    const request = (JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { request?: PendingRequest } | null)?.request;
+    if (!request) return "";
+    const lines = (request.lines as { product_id: string; quantity: number; unit_price: number }[] | undefined) ?? [];
+    const names = lines.map((line) => `${number(line.quantity)} × ${products?.find((item) => item.id === line.product_id)?.name ?? "producto"} a ${money(line.unit_price)}`).join(", ");
+    const who = customers.find((item) => item.id === request.customer_id)?.name ?? "Consumidor final";
+    const store = warehouses.find((item) => item.id === request.warehouse_id)?.name;
+    const financing = request.financing as { level: string | null; down_payment: number; installments: number; provider_ref: string | null } | null;
+    const via = request.provider_id ? `${providers.find((item) => item.id === request.provider_id)?.name ?? "financiadora"}${financing ? `, inicial ${money(financing.down_payment)} en ${financing.installments} cuotas${financing.level ? ` (${financing.level})` : ""}${financing.provider_ref ? `, orden ${financing.provider_ref}` : ""}` : ""}` : "";
+    const tender = request.method ? [`${request.method} en ${request.currency}`, request.bank, request.reference && `ref. ${request.reference}`].filter(Boolean).join(", ") : "";
+    return [who, store, names, via, tender, request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
+  }
   function finishSale(result: Done) {
     localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null);
     setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId(""); setTerms(emptyTerms);
@@ -184,12 +200,20 @@ export function QuickSale() {
   async function charge(event: FormEvent) {
     event.preventDefault();
     if (busy) return;  // Ctrl+Enter repetido no cobra dos veces
-    const signature = JSON.stringify([warehouseId, items.map((item) => [item.product.id, item.quantity]).sort()]);
+    // La venta tal como se ve en pantalla (carrito, precios, cliente, forma de pago y condiciones de la financiadora).
+    const fresh = {
+      customer_id: customerId || null, warehouse_id: warehouseId, salesperson: salesperson || null, currency: usd ? "USD" : "VES", provider_id: providerId || null,
+      rate,  // el servidor rechaza el cobro si la tasa BCV ya no es la que vio el cajero
+      financing: provider ? termsPayload(provider, total, terms) : null,
+      method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
+      lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) };
+    const signature = JSON.stringify(fresh);
     const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { attempt: string; signature: string; salesperson?: string; request?: PendingRequest } | null;
+    // Cobrar de nuevo solo reintenta si la pantalla muestra exactamente la venta pendiente; si algo cambió, se usa «Reintentar venta guardada».
     const retrying = saved?.signature === signature;
     if (saved && !retrying) {
-      setPending("Hay una venta pendiente. Reinténtala o revisa Notas de entrega antes de cobrar un carrito distinto.");
-      setError("El carrito actual no reemplazó la venta pendiente."); return;
+      setPending("Hay una venta pendiente con otros datos. Usa «Reintentar venta guardada» o revisa Notas de entrega antes de cobrar algo distinto.");
+      setError("Lo que ves en pantalla no es la venta pendiente: no se cobró."); return;
     }
     if (!retrying) {
       if (!items.length) { setError("Agrega al menos un producto."); return; }
@@ -200,12 +224,8 @@ export function QuickSale() {
     }
     setBusy(true); setError("");
     const attempt = retrying && saved ? saved.attempt : crypto.randomUUID();
-    const sentSalesperson = retrying ? (saved?.salesperson ?? salesperson) : salesperson;
-    const request = retrying && saved?.request ? saved.request : {
-      customer_id: customerId || null, warehouse_id: warehouseId, salesperson: sentSalesperson || null, currency: usd ? "USD" : "VES", provider_id: providerId || null, attempt_id: attempt,
-      financing: provider ? termsPayload(provider, total, terms) : null,
-      method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
-      lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) };
+    const sentSalesperson = fresh.salesperson ?? "";
+    const request = { ...fresh, attempt_id: attempt };
     localStorage.setItem(keys.pending, JSON.stringify({ attempt, signature, salesperson: sentSalesperson, request }));
     setPendingSeller(sentSalesperson);
     try {
@@ -216,8 +236,9 @@ export function QuickSale() {
       if (status === 409) {
         setPending("Este carrito ya fue registrado con otros datos o ya está cobrado. Revisa Notas de entrega antes de volver a cobrar.");
       } else if (status === 400 || status === 404 || status === 422) {
-        // el servidor revisó el intento y rechazó la venta (stock, datos): no quedó nada registrado
+        // el servidor revisó el intento y rechazó la venta (stock, datos, tasa cambiada): no quedó nada registrado
         localStorage.removeItem(keys.pending); setPendingSeller(null);
+        api<{ bcv: number | null }>("/facturacion/tasa").then((today) => setRate(today.bcv)).catch(() => undefined);
       } else if (status === 401 || status === 403) {
         // la sesión venció antes de que el servidor viera el intento: la venta original pudo quedar hecha
         setPending("Tu sesión venció y la venta pudo haberse registrado. Vuelve a entrar y reintenta el mismo carrito (no se cobra dos veces) o revisa Notas de entrega.");
@@ -231,6 +252,7 @@ export function QuickSale() {
     <GettingStarted key={done?.id} className="xl:col-span-2" />
     {pending && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3 xl:col-span-2">{pending}
       {pendingSeller !== null && <strong>Vendedor del intento: {pendingSeller || "Sin asignar"}.</strong>}
+      {pendingSummary() && <span className="w-full text-sm">Venta guardada: {pendingSummary()}.</span>}
       <span className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={retryPending}>{busy ? "Reintentando…" : "Reintentar venta guardada"}</Button><Link className="font-semibold underline" href="/facturacion/entregas">Ver notas de entrega</Link>
         <button type="button" className="font-semibold underline" onClick={() => { localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null); }}>Ya revisé</button></span></div>}
     <Card className="grid content-start gap-3">
@@ -300,7 +322,9 @@ export function QuickSale() {
             aria-pressed={method === item} onClick={() => setMethod(item)}>{item}</Button>)}</div></fieldset>
         {bankMethods.has(method) && <label className="field-label">{method === "Zelle" ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
           <input className="field" list="kortex-quick-banks" value={bank} onChange={(event) => setBank(event.target.value)} required />
-          <datalist id="kortex-quick-banks">{(method === "Zelle" ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist></label>}
+          <datalist id="kortex-quick-banks">{(accounts.some((item) => item.kind === "bank" && item.currency === (usd ? "USD" : "VES"))
+            ? accounts.filter((item) => item.kind === "bank" && item.currency === (usd ? "USD" : "VES")).map((item) => item.name)
+            : method === "Zelle" ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist></label>}
         {cash && <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">Recibido {usd ? "USD" : "Bs"}<input className="field text-right" type="number" min="0" step="0.01" inputMode="decimal"
             value={received} onChange={(event) => setReceived(event.target.value)} placeholder={number(owed, 2)} /></label>

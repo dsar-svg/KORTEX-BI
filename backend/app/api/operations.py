@@ -450,6 +450,16 @@ async def sale_providers(context=Depends(sales_access)):
             for item in await db.scalars(select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id).order_by(FinancingProvider.name))]
 
 
+@sales_router.get("/cuentas")
+async def till_accounts(context=Depends(sales_access)):
+    """Nombres de las cuentas activas de Tesorería, para escribir exacto el banco del cobro. Sin saldos."""
+    from app.models import CashAccount
+
+    _, tenant, db = context
+    return [{"name": item.name, "currency": item.currency, "kind": item.kind} for item in await db.scalars(
+        select(CashAccount).where(CashAccount.tenant_id == tenant.id, CashAccount.is_active.is_(True)).order_by(CashAccount.name))]
+
+
 @sales_router.get("/vendedores")
 async def salespeople(context=Depends(sales_access)):
     """Vendedores ya usados, usuarios comerciales y tabuladores para asignar la venta sin escribir variantes del nombre."""
@@ -709,12 +719,22 @@ class QuickSaleIn(BaseModel):
     provider_id: UUID | None = None  # venta por app de financiamiento (Cashea, etc.): aquí solo se cobra la inicial
     financing: FinancingTermsIn | None = None
     attempt_id: str | None = Field(default=None, min_length=8, max_length=64)  # lo genera la caja; un reintento no duplica
+    rate: Decimal | None = Field(default=None, gt=0)  # tasa BCV con que la caja mostró los Bs; si cambió, no se cobra a ciegas
+
+    def financed_terms(self) -> dict | None:
+        """Condiciones de la financiadora más la forma de pago de la inicial: la financiada no deja cobro (Payment)
+        con qué comparar un reintento, y deshacer la inicial borra sus datos de la cuota."""
+        if self.provider_id is None:
+            return None
+        return {**((self.financing.stored() if self.financing else None) or {}),
+                "tender": {"currency": self.currency, "method": self.method, "bank": self.bank, "reference": self.reference}}
 
 
 @sales_router.post("/venta-rapida")
 async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     """Venta al detal en un paso: nota de entrega confirmada, inventario descontado y cobro registrado."""
     from app.services.receivables import register_payment, till_note
+    from app.services.treasury import USD_METHODS, require_account
 
     user, tenant, db = context
     await lock_tenant(db, tenant.id)  # siempre antes que el bloqueo de numeración, como en convertir e importar
@@ -744,8 +764,19 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             # primero las líneas con precio explícito: las implícitas consumen lo que quede de su producto
             matched = all(take(line, True) for line in payload.lines) and all(take(line, False) for line in payload.lines)
             receipt = await db.scalar(select(Payment).where(Payment.source_document_id == done.id))
+            if done.status == DocumentStatus.CANCELLED:
+                raise HTTPException(409, f"Esta venta ya se registró como {label(done)} y luego se anuló. Revisa Notas de entrega antes de cobrarla otra vez.")
+            if payload.provider_id is None or "tender" in (done.financing_terms or {}):
+                terms_match = done.financing_terms == payload.financed_terms()
+            else:  # Las primeras ventas de 0029 guardaban condiciones sin la forma de pago.
+                down = await db.scalar(select(FinancedInstallment).where(
+                    FinancedInstallment.sale_id == done.financed_sale_id, FinancedInstallment.number == 0)) if done.financed_sale_id else None
+                previous_terms = payload.financing.stored() if payload.financing else None
+                terms_match = done.financing_terms == previous_terms and (down is None or down.paid_date is None or (
+                    down.payment_method == payload.method and down.bank == payload.bank and down.reference == payload.reference
+                    and (down.currency is None or down.currency == payload.currency)))
             same = (matched and not remaining and done.warehouse_id == payload.warehouse_id and done.provider_id == payload.provider_id
-                    and done.financing_terms == (payload.financing.stored() if payload.financing and payload.provider_id else None)
+                    and terms_match
                     and seller_key(done.salesperson) == seller_key(payload.salesperson)
                     and (payload.customer_id is None or payload.customer_id == done.customer_id)
                     and (receipt is None or (receipt.method == payload.method and receipt.currency == payload.currency)))
@@ -756,6 +787,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             payment = await db.scalar(select(Payment.id).where(Payment.source_document_id == done.id))
             return {"id": done.id, "number": label(done), "total": total, "total_bs": money(total * done.exchange_rate),
                     "payment_id": payment, "financed_sale_id": done.financed_sale_id}
+    if payload.method and (payload.method in USD_METHODS) != (payload.currency == "USD"):
+        raise HTTPException(422, "La moneda no corresponde a la forma de pago.")
     if payload.customer_id:
         customer = await owned(db, Customer, payload.customer_id, tenant, "Cliente")
     else:
@@ -775,14 +808,17 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     if len(products) != len({line.product_id for line in payload.lines}):
         raise HTTPException(404, "Algún producto no existe.")
     today = business_today()
+    bcv = await resolve_rate(db, "bcv", None, today)
+    if payload.rate is not None and abs(payload.rate - bcv) > Decimal("0.0000005"):
+        raise HTTPException(422, f"La tasa BCV cambió a {bcv:,.4f} Bs/USD. Revisa el monto en Bs y cobra de nuevo.")
     wholesale = customer.price_list == "wholesale"
     document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=DocumentKind.INVOICE, status=DocumentStatus.DRAFT,
                              number=await next_number(db, tenant.id, DocumentKind.INVOICE), customer_id=customer.id,
                              warehouse_id=payload.warehouse_id, doc_date=today, salesperson=clean_seller(payload.salesperson) or None,
-                             rate_source="bcv", exchange_rate=await resolve_rate(db, "bcv", None, today),
+                             rate_source="bcv", exchange_rate=bcv,
                              payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
                              provider_id=payload.provider_id, igtf_applies=not financed and payload.currency == "USD",
-                             financing_terms=payload.financing.stored() if payload.financing and financed else None,
+                             financing_terms=payload.financed_terms(),
                              client_ref=payload.attempt_id)
     db.add(document)
     await db.flush()
@@ -805,9 +841,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             if down is not None and not payload.method:  # solo se pide si la inicial redondeada es mayor que cero
                 raise DocumentError("Elige la forma de pago de la inicial.")
             if down is not None:  # la inicial entra a la caja o al banco en la moneda en que se cobró
-                from app.services.treasury import resolve_account
-
-                account = await resolve_account(db, tenant.id, payload.currency, payload.bank)
+                account = await require_account(db, tenant.id, payload.currency, payload.method, payload.bank)
                 down.paid_date, down.paid_bs = today, down.amount_bs
                 down.currency, down.paid_amount = payload.currency, down.amount_usd if payload.currency == "USD" else down.amount_bs
                 down.account_id = account and account.id
