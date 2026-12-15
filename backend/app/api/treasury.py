@@ -35,14 +35,14 @@ class Stripped(BaseModel):
 
 
 class AccountIn(Stripped):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=80)  # el banco de cada cobro guarda este nombre en 80 caracteres
     currency: Literal["USD", "VES"]
     kind: Literal["cash", "bank"]
     opening_balance: Decimal = Field(default=Decimal(0), ge=0, max_digits=16, decimal_places=4)
 
 
 class AccountPatch(Stripped):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     is_active: bool | None = None
     opening_balance: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=4)
 

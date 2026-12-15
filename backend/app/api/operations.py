@@ -538,7 +538,13 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
     if payload.payment_method == PaymentMethod.FINANCED:
         if payload.provider_id is None:
             raise HTTPException(422, "Elige la financiadora de la venta.")
-        await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
+        provider = await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
+        if payload.financing_terms:  # el borrador no guarda un nivel borrado ni cuotas que el nivel ya no admite
+            from app.services.financing import check_level
+            try:
+                check_level(provider, payload.financing_terms.level, payload.financing_terms.installments)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
     products = {item.id: item for item in await db.scalars(select(Product).where(
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
@@ -701,12 +707,15 @@ async def export_document(body: Printable, context=Depends(sales_access)):
 
 
 WALK_IN = "Consumidor final"
+TOTAL_LIMIT = Decimal("1e15")  # holgura bajo Numeric(20, 4) para el total en USD y su equivalente en Bs
 
 
 class QuickLine(BaseModel):
     product_id: UUID
     quantity: Decimal = Field(gt=0, max_digits=16, decimal_places=4)
-    unit_price: Decimal | None = Field(default=None, ge=0)
+    # Cabe en Numeric(20, 4). Los decimales se limitan solo en ventas nuevas: un reintento anterior con 5 decimales
+    # debe poder encontrar su venta ya registrada (la comparación redondea a 4).
+    unit_price: Decimal | None = Field(default=None, ge=0, lt=Decimal("1e16"))
 
 
 class QuickPaymentIn(BaseModel):
@@ -736,6 +745,8 @@ class QuickSaleIn(BaseModel):
     financing: FinancingTermsIn | None = None
     attempt_id: str | None = Field(default=None, min_length=8, max_length=64)  # lo genera la caja; un reintento no duplica
     rate: Decimal | None = Field(default=None, gt=0)  # tasa BCV con que la caja mostró los Bs; si cambió, no se cobra a ciegas
+    # Total en USD (con IVA, sin IGTF) que vio el cajero y que copió a la financiadora; si cambió, no se registra.
+    total: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
 
     def financed_terms(self) -> dict | None:
         """Conserva el intento original incluso si luego se deshace el cobro de la inicial."""
@@ -868,12 +879,17 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                                          "Revisa Cuentas por cobrar antes de cobrarla otra vez.")
             same = (matched and not remaining and done.warehouse_id == payload.warehouse_id and done.provider_id == payload.provider_id
                     and seller_key(done.salesperson) == seller_key(payload.salesperson)
-                    and (payload.customer_id is None or payload.customer_id == done.customer_id)
+                    and (payload.customer_id or await db.scalar(select(Customer.id).where(
+                        Customer.tenant_id == tenant.id, Customer.name == WALK_IN))) == done.customer_id
+                    and (payload.rate is None or abs(payload.rate - done.exchange_rate) <= Decimal("0.0000005"))
+                    and (payload.total is None or payload.total == totals(saved_lines, False, done.exchange_rate)["total"])
                     and await same_payments(db, done, payload, receipts))
             if not same:
                 raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")
 
             return quick_result(done, saved_lines, receipts)
+    if any(line.unit_price is not None and line.unit_price.normalize().as_tuple().exponent < -4 for line in payload.lines):
+        raise HTTPException(422, "El precio admite hasta 4 decimales.")
     if payload.payments is None and payload.method and (payload.method in USD_METHODS) != (payload.currency == "USD"):
         raise HTTPException(422, "La moneda no corresponde a la forma de pago.")
     if payload.customer_id:
@@ -894,6 +910,9 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
         raise HTTPException(404, "Algún producto no existe.")
+    inactive = [item.name for item in products.values() if not item.is_active]
+    if inactive:
+        raise HTTPException(422, f"{', '.join(inactive)} está desactivado. Quítalo de la venta.")
     today = business_today()
     bcv = await resolve_rate(db, "bcv", None, today)
     if payload.rate is not None and abs(payload.rate - bcv) > Decimal("0.0000005"):
@@ -918,6 +937,14 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
          else products[line.product_id].price)) for index, line in enumerate(payload.lines))
     await db.flush()
     try:
+        # Antes de confirmar: confirmar ya guarda cuotas y cobros en Bs, que no deben desbordar sus columnas.
+        lines = await lines_of(db, document.id)
+        shown = totals(lines, False, document.exchange_rate)["total"]
+        if shown >= TOTAL_LIMIT or shown * document.exchange_rate >= TOTAL_LIMIT:
+            raise DocumentError("El total de la venta está fuera del rango permitido.")
+        if payload.total is not None and payload.total != shown:
+            raise DocumentError(f"El total cambió a {shown:,.2f} USD (IVA de algún producto actualizado). "
+                                "Revisa la venta y, si es financiada, la orden de la financiadora antes de cobrar.")
         await confirm(db, document, check_credit=False)  # se cobra en el acto
         await db.flush()
         lines = await lines_of(db, document.id)

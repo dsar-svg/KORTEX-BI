@@ -9,7 +9,7 @@ import { DocumentActions } from "@/components/ui/document-actions";
 import type { Printable } from "@/lib/printable";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { GettingStarted } from "../migracion/getting-started";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { Customers } from "./customers";
 import { ReturnsPanel } from "./returns";
@@ -282,6 +282,8 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   const [customRate, setCustomRate] = useState(initial?.rate_source === "custom" ? String(initial.exchange_rate) : "");
   const [bcv, setBcv] = useState<number | null>(null);
   const [payment, setPayment] = useState<Payment>(initial?.payment_method ?? "cash");
+  // Las financiadoras se recargan si el servidor rechaza un nivel que otra persona borró o cambió mientras se editaba.
+  const [providers, setProviders] = useState(catalog.providers);
   const [providerId, setProviderId] = useState(initial?.provider?.id ?? catalog.providers[0]?.id ?? "");
   const [igtf, setIgtf] = useState(initial?.igtf_applies ?? false);
   const [terms, setTerms] = useState<Terms>(savedTerms(initial?.financing_terms));
@@ -296,7 +298,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
   }, [docDate]);
   const rate = rateSource === "bcv" ? bcv ?? 0 : Number(customRate) || 0;
   const totals = useMemo(() => preview(lines, igtf, rate), [lines, igtf, rate]);
-  const provider = payment === "financed" ? catalog.providers.find((item) => item.id === providerId) : undefined;
+  const provider = payment === "financed" ? providers.find((item) => item.id === providerId) : undefined;
   const financedTotal = useMemo(() => preview(lines, false, rate).total, [lines, rate]);  // la financiada no lleva IGTF
   const matches = query.trim().length < 2 ? [] : catalog.products.filter((product) =>
     `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8);
@@ -323,7 +325,11 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         lines: lines.map(({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id }) => ({ product_id, description, quantity, unit_price, discount_pct, tax_rate, source_line_id: source_line_id ?? null })) });
       const result = await api<{ id: string }>(initial ? `/facturacion/documentos/${initial.id}` : "/facturacion/documentos", { method: initial ? "PUT" : "POST", body });
       onSaved(result.id);
-    } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+    } catch (reason) {
+      setError((reason as Error).message);
+      if (reason instanceof ApiError && reason.status === 422 && provider)
+        api<FinancingProvider[]>("/facturacion/financiadoras").then(setProviders).catch(() => undefined);
+    } finally { setBusy(false); }
   }
   return <Card className="grid gap-4">
     <h2>{initial ? `Editar ${initial.number}` : newLabel(kind)}</h2>
@@ -347,7 +353,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
           {(Object.keys(paymentLabel) as Payment[]).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
         {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
-          {catalog.providers.length ? catalog.providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
+          {providers.length ? providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
         {payment === "credit" && <label className="field-label">Vence<input className="field" type="date" name="due_date" min={docDate} defaultValue={initial?.due_date ?? ""} />
           <small className="text-xs text-muted">{customer?.credit_days ? `Vacío: ${customer.credit_days} días desde la fecha` : "Vacío: el mismo día"}</small></label>}
         <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" className="size-5" checked={igtf} onChange={(event) => setIgtf(event.target.checked)} /> Pago en divisas (IGTF 3 %)</label>

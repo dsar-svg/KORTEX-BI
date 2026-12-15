@@ -30,6 +30,27 @@ type Tender = { method: string; amount: number; bank: string | null; reference: 
 const newPayment = (method: string): Payment => ({ method, amount: null, bank: "", reference: "", received: "" });
 const paymentMethods = methods.filter((method) => method !== "Otro");
 // Mitad hacia arriba como Decimal, incluso cuando 10,075 se representa como 10,07499…
+// Igual que documents.totals con Decimal: enteros exactos y mitad hacia arriba (cantidad y precio con 4 decimales, IVA con 3).
+// Con números de punto flotante, un IVA de 0,0049999968 se redondeaba a 0,01 y el servidor rechazaba el total.
+function exactTotals(items: { quantity: number; unit_price: number; product: { tax_rate: number } }[]) {
+  // Fuera de lo que admite el servidor (o 1e305, NaN…): no se calcula, se avisa y no se cobra.
+  if (items.some((item) => ![item.quantity, item.unit_price].every((value) => Number.isFinite(value) && value >= 0 && value < 1e12)))
+    return { subtotal: 0, tax: 0, total: 0, invalid: true };
+  const scaled = (value: number, digits: number) => BigInt(Math.round(Number(value) * 10 ** digits));
+  const halfUp = (value: bigint, divisor: bigint) => Number((2n * value + divisor) / (2n * divisor)) / 100;
+  let net = 0n, taxed = 0n;
+  for (const item of items) {
+    const line = scaled(item.quantity, 4) * scaled(item.unit_price, 4);  // escala 10⁸
+    net += line;
+    taxed += line * scaled(item.product.tax_rate, 3);  // escala 10¹¹ del IVA en porcentaje
+  }
+  const subtotal = halfUp(net, 10n ** 6n), tax = halfUp(taxed, 10n ** 11n);
+  return { subtotal, tax, total: Math.round((subtotal + tax) * 100) / 100, invalid: false };
+}
+
+// Cantidad con la escala del servidor (4 decimales): 0,14 + 1 da 1,14 y no 1,1400000000000001.
+const qty = (value: number) => Math.round(value * 10_000) / 10_000;
+
 function cents(value: number) {
   const rounded = Math.round(Number((Math.abs(value) * 100).toFixed(6)));
   return rounded > 0 && value < 0 ? -rounded / 100 : rounded / 100;
@@ -153,15 +174,15 @@ export function QuickSale() {
     return () => controller.abort();
   }, [keys.pending, keys.seller, keys.store]);
   const customer = customers.find((item) => item.id === customerId);
+  const customerRef = useRef(customer);
+  customerRef.current = customer;  // lo leen las respuestas que llegan después de cambiar de cliente
   const warehouseName = warehouses.find((item) => item.id === warehouseId)?.name ?? "";
   const matches = useMemo(() => {
     const text = query.trim().toLowerCase();
     if (!text || !products) return [];
     return products.filter((item) => item.sku.toLowerCase().includes(text) || item.name.toLowerCase().includes(text)).slice(0, 8);
   }, [query, products]);
-  const subtotal = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
-  const tax = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price * item.product.tax_rate / 100, 0));
-  const total = cents(subtotal + tax);
+  const { subtotal, tax, total, invalid: invalidCart } = exactTotals(items);
   const provider = providers.find((item) => item.id === providerId);
   // Con financiadora el cliente solo paga aquí la inicial que aprobó la app (si la hay); el resto lo cobra la app.
   // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
@@ -184,14 +205,14 @@ export function QuickSale() {
 
   function add(product: Product) {
     const index = items.findIndex((item) => item.product.id === product.id);
-    const wanted = (index >= 0 ? items[index].quantity : 0) + 1;
+    const wanted = qty((index >= 0 ? items[index].quantity : 0) + 1);
     if (wanted > available(product)) {
       setNotice(`No hay suficiente ${product.name} en ${warehouseName}: quedan ${number(available(product))}.`);
       search.current?.focus();
       return;
     }
     setNotice("");
-    if (index >= 0) setItems(items.map((item, at) => at === index ? { ...item, quantity: item.quantity + 1 } : item));
+    if (index >= 0) setItems(items.map((item, at) => at === index ? { ...item, quantity: wanted } : item));
     else setItems([...items, { product, quantity: 1, unit_price: priceFor(product, customer) }]);
     setQuery("");
     search.current?.focus();
@@ -233,10 +254,34 @@ export function QuickSale() {
       ?? [request.method, request.currency, request.bank, request.reference].filter(Boolean).join(", ");
     return [who, store, names, via, tender, request.igtf && "IGTF incluido", request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
   }
-  function finishSale(result: Done) {
+  // Otra pestaña de la misma caja pudo guardar otro intento: solo se borra si sigue siendo el que respondió.
+  function clearPending(attempt: string) {
+    const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { attempt?: string } | null;
+    if (saved && saved.attempt !== attempt) return;
     localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null);
+  }
+  function finishSale(result: Done, attempt: string) {
+    clearPending(attempt);
     setDone(result); setItems([]); setPayments([newPayment(payments[0].method)]); setChargeIgtf(false); setCustomerId(""); setProviderId(""); setTerms(emptyTerms);
-    api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);
+    api<Product[]>("/almacen/productos").then((list) => setProducts(list.filter((product) => product.is_active !== false))).catch(() => undefined);
+  }
+  // El servidor revisó el intento y rechazó la venta (stock, datos, tasa o total cambiados): no quedó nada registrado.
+  // Se descarta el intento y se cargan la tasa y los precios vigentes para que el cajero revise antes de cobrar.
+  function rejected(attempt: string) {
+    clearPending(attempt);
+    api<{ bcv: number | null }>("/facturacion/tasa").then((today) => setRate(today.bcv)).catch(() => undefined);
+    // Los niveles de la financiadora pudieron cambiar (check_level rechazó la venta): se recargan para marcar el nivel viejo.
+    api<Provider[]>("/facturacion/financiadoras").then(setProviders).catch(() => undefined);
+    // El carrito toma el IVA y el precio vigentes con el cliente elegido al llegar la respuesta; un precio escrito a mano se respeta.
+    api<Product[]>("/almacen/productos").then((list) => {
+      const active = list.filter((product) => product.is_active !== false);
+      setProducts(active);
+      setItems((current) => current.flatMap((item) => {
+        const fresh = active.find((product) => product.id === item.product.id);
+        if (!fresh) return [];  // desactivado mientras tanto: sale del carrito
+        return [{ ...item, product: fresh, unit_price: item.manual ? item.unit_price : priceFor(fresh, customerRef.current) }];
+      }));
+    }).catch(() => undefined);
   }
   async function retryPending() {
     if (busy) return;
@@ -244,9 +289,11 @@ export function QuickSale() {
     if (!saved?.request) { setError("Este intento anterior no guardó el cuerpo completo. Revisa Notas de entrega antes de volver a cobrar."); return; }
     setBusy(true); setError("");
     try {
-      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(saved.request) }));
+      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(saved.request) }), String(saved.request.attempt_id));
     } catch (reason) {
-      setPending("La venta sigue pendiente. Puedes reintentar el cuerpo guardado o revisar Notas de entrega.");
+      const status = reason instanceof ApiError ? reason.status : 0;
+      if (status === 400 || status === 404 || status === 422) rejected(String(saved.request.attempt_id));
+      else setPending("La venta sigue pendiente. Puedes reintentar el cuerpo guardado o revisar Notas de entrega.");
       setError((reason as Error).message);
     } finally { setBusy(false); }
   }
@@ -257,6 +304,7 @@ export function QuickSale() {
     const fresh = {
       customer_id: customerId || null, warehouse_id: warehouseId, salesperson: salesperson || null, provider_id: providerId || null,
       rate,  // el servidor rechaza el cobro si la tasa BCV ya no es la que vio el cajero
+      total,  // y si el total en USD ya no es el que vio (y copió a la financiadora)
       financing: provider ? termsPayload(provider, total, terms) : null,
       igtf, payments: lines.map(({ method, applied, bank, reference }) => ({
         method, amount: applied, bank: bankMethods.has(method) ? bank.trim() : null, reference: reference.trim() || null,
@@ -273,6 +321,7 @@ export function QuickSale() {
     }
     if (!retrying) {
       if (!items.length) { setError("Agrega al menos un producto."); return; }
+      if (invalidCart) { setError("Revisa las cantidades y los precios: hay un valor fuera de rango."); return; }
       if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
       if (paymentProblem) { setError(paymentProblem); return; }
       if (fresh.payments.some((row) => bankMethods.has(row.method) && !row.bank)) { setError("Indica el banco de cada pago bancario."); return; }
@@ -285,16 +334,14 @@ export function QuickSale() {
     localStorage.setItem(keys.pending, JSON.stringify({ attempt, signature, salesperson: sentSalesperson, request }));
     setPendingSeller(sentSalesperson);
     try {
-      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(request) }));
+      finishSale(await api<Done>("/facturacion/venta-rapida", { method: "POST", body: JSON.stringify(request) }), attempt);
     } catch (reason) {
       const message = (reason as Error).message;
       const status = reason instanceof ApiError ? reason.status : 0;
       if (status === 409) {
         setPending("Este carrito ya fue registrado con otros datos o ya está cobrado. Revisa Notas de entrega antes de volver a cobrar.");
       } else if (status === 400 || status === 404 || status === 422) {
-        // el servidor revisó el intento y rechazó la venta (stock, datos, tasa cambiada): no quedó nada registrado
-        localStorage.removeItem(keys.pending); setPendingSeller(null);
-        api<{ bcv: number | null }>("/facturacion/tasa").then((today) => setRate(today.bcv)).catch(() => undefined);
+        rejected(attempt);
       } else if (status === 401 || status === 403) {
         // la sesión venció antes de que el servidor viera el intento: la venta original pudo quedar hecha
         setPending("Tu sesión venció y la venta pudo haberse registrado. Vuelve a entrar y reintenta el mismo carrito (no se cobra dos veces) o revisa Notas de entrega.");
@@ -340,7 +387,7 @@ export function QuickSale() {
           <td className="max-sm:col-span-3"><b>{item.product.sku}</b> · {item.product.name}
             {item.quantity > available(item.product) && <small className="block font-semibold text-crimson">Solo hay {number(available(item.product))} en {warehouseName}</small>}</td>
           <td data-label="Cantidad" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-20 text-right max-sm:w-full" type="number" min="0.01" max={available(item.product)} step="any" aria-label={`Cantidad de ${item.product.name}`} value={item.quantity}
-            onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, quantity: Number(event.target.value) } : row))} /></td>
+            onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, quantity: qty(Number(event.target.value)) } : row))} /></td>
           <td data-label="Precio" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-24 text-right max-sm:w-full" type="number" min="0" step="0.01" aria-label={`Precio de ${item.product.name}`} value={item.manual ? item.unit_price : item.unit_price.toFixed(2)}
             onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, unit_price: Number(event.target.value), manual: true } : row))} /></td>
           <td className="text-right whitespace-nowrap max-sm:order-last max-sm:col-span-2 max-sm:text-left max-sm:font-semibold">{money(item.quantity * item.unit_price * (1 + item.product.tax_rate / 100))}</td>

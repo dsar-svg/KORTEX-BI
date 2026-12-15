@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0030`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0031`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -196,6 +196,7 @@ Verificación rápida:
 | 0028 | Orden real de anulación de NC y montos derivados de comisión sin precisión fija |
 | 0029 | Niveles por financiadora, condiciones de la venta financiada (nivel, número de orden, condiciones en la nota) y moneda, monto y cuenta de cada cuota cobrada |
 | 0030 | Esquema para depósitos, detalle histórico de cuotas, partes de la inicial y base del IGTF |
+| 0031 | Nombres de cuentas de Tesorería de hasta 80 caracteres, el largo del banco en cada cobro. Los nombres más largos se recortan sin repetirse |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -215,6 +216,19 @@ Las 11 tareas del plan están hechas. Se verificó el ciclo 0029 → 0030 → 00
 - **Margen con la comisión real:** el margen de la venta financiada usa lo que la financiadora retuvo en los depósitos, no solo la comisión configurada.
 - **Venta rápida con varias formas de pago:** hasta seis pagos por venta o por inicial, cada uno en su moneda y su cuenta. La última forma se llena sola con lo que falta. El IGTF (3 %) es opcional, solo sobre la parte en USD, y queda guardado en `igtf_base` de la nota. Se acepta una diferencia de 1 céntimo por redondeo en Bs.
 - **Demo:** depósitos semanales de muestra de Cashea y Krece, con unas cuotas vencidas sin depositar.
+
+Después del commit `d4210bb` se cerraron los hallazgos pendientes de la tercera ronda de Codex y de tres rondas más, que ya encontraban solo casos límite. Lo corregido:
+
+- la caja envía el total que vio el cajero y el servidor lo compara;
+- la caja calcula los totales con enteros exactos, igual que el servidor;
+- los reintentos comparan el cliente, la tasa y el total;
+- el nivel y las cuotas se validan contra la financiadora al guardar y al confirmar;
+- los productos desactivados no se venden;
+- los importes fuera de rango dan 422 y no 500;
+- la caja borra la venta pendiente solo si es del mismo intento, aunque haya dos pestañas abiertas;
+- la migración 0031 limita los nombres de cuenta a 80 caracteres.
+
+Las rondas se cerraron por decisión del usuario.
 
 Verificado el 15 dic. 2026: los seis smokes, las autopruebas y TypeScript pasan. En el navegador se registró y anuló un depósito desde Cobros y se revisó la caja con tres formas de pago a 375 px, sin desborde.
 
@@ -293,7 +307,7 @@ Pendientes de Análisis (anotados el 14/12/2026; van después de administración
 
 El usuario definió planes, complementos y precios nuevos. Nada está aplicado en el código. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
 
-- **KÓRTEX ERP** (Operación y Análisis): $105, $210 y $375 al mes.
+- **KÓRTEX ERP** (Operación y Análisis): $105 y $210 al mes, y Estratega a $55 por usuario con mínimo de 8.
 - **KÓRTEX Conectado** (solo Análisis sobre el ERP del cliente): $69, $139 y $249. Solo para Odoo y fuera de la landing.
 - **Complementos:**
   - Ventas financiadas en Pulso: $45;
@@ -322,7 +336,9 @@ Pendientes, en orden:
 6. **Separar operación y análisis de Ventas financiadas.** Pulso con el complemento solo registra cuotas y depósitos. La pérdida cambiaria y el margen real quedan para Brújula y Estratega.
 7. **Roles en Pulso:** solo administrador. Revisar `team.py`.
 8. **Tope de consultas del agente IA.**
-   - Brújula: 100 al mes. Estratega: 2,000 al mes. Máximo 100 por usuario al día.
+   - Brújula: 100 al mes para la empresa.
+   - Estratega: el administrador elige desde la gestión del equipo qué usuarios tienen acceso. La empresa recibe 200 consultas al mes por cada usuario con acceso, sumadas para todos.
+   - Máximo 100 por usuario al día.
    - Contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro.
    - El paquete de IA suma 1,000 consultas al mes.
 
@@ -338,6 +354,10 @@ Pendientes, en orden:
     - backup externo de Postgres desde Coolify a S3, con una prueba de restauración al mes;
     - `EXECUTIONS_DATA_PRUNE` de 7 días en n8n;
     - monitoreo de caídas, RAM y disco.
+17. **Estratega cobrado por usuario.**
+    - El límite de usuarios es el de usuarios pagados, con un mínimo de 8.
+    - El complemento «Usuario extra» de $8 no aplica a Estratega.
+    - El cotizador de setup cobra $1,250 hasta 10 usuarios y suma $50 por cada usuario por encima de 10.
 
 El análisis del detal por hora y día y el modelo de reposición siguen en «Pendientes de Análisis».
 

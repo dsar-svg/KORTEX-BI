@@ -28,7 +28,9 @@ export const casheaLevels: Level[] = [
 const toCents = (value: number) => Math.round(Number((value * 100).toFixed(6)));
 
 export function resolveTerms(provider: FinancingProvider, total: number, terms: Terms) {
-  const level = provider.levels?.find((item) => item.name === terms.level);
+  // Igual que el servidor: el nombre se compara sin mayúsculas ni espacios de más.
+  const same = (name: string) => name.trim().toLowerCase() === terms.level.trim().toLowerCase();
+  const level = terms.level ? provider.levels?.find((item) => same(item.name)) : undefined;
   const options = level?.installments ?? [];
   const minPct = Number(level?.down_payment_pct ?? provider.down_payment_pct);
   const totalC = toCents(total);
@@ -43,7 +45,8 @@ export function resolveTerms(provider: FinancingProvider, total: number, terms: 
   const plan = [...(extra ? [{ times: extra, amount: (each + 1) / 100 }] : []), ...(each ? [{ times: count - extra, amount: each / 100 }] : [])];
   const signature = `${provider.id}|${level?.name ?? ""}|${totalC}|${downC}`;
   const below = downC < minDownC;
-  const problem = !(downC >= 0) ? "La inicial no es un monto válido."
+  const problem = terms.level && !level ? `El nivel «${terms.level}» ya no existe en ${provider.name}. Elige otro nivel o «Sin nivel».`
+    : !(downC >= 0) ? "La inicial no es un monto válido."
     : downC > totalC ? "La inicial no puede superar el total de la venta."
     : !Number.isInteger(count) || count < 1 || count > 24 ? "Las cuotas van de 1 a 24."
     : level && !options.includes(count) ? `${level.name} solo permite ${options.join(", ")} cuotas.`
@@ -67,9 +70,9 @@ export function FinancingTermsFields({ provider, total, rate, terms, onChange, i
   return <div className="grid gap-3 rounded-xl border border-line p-3 text-sm">
     <p className="font-semibold">Condiciones que aprobó {provider.name}</p>
     <p className="text-xs text-muted">Copia lo que muestra la ventana de {provider.name}: el nivel del cliente, la inicial y las cuotas.</p>
-    {levels.length > 0 && <fieldset className="grid gap-2"><legend className="field-label mb-1">Nivel del cliente</legend>
+    {(levels.length > 0 || terms.level) && <fieldset className="grid gap-2"><legend className="field-label mb-1">Nivel del cliente</legend>
       <div className="flex flex-wrap items-start gap-2">
-        {levels.map((item) => <Button key={item.name} variant={terms.level === item.name ? "default" : "outline"} aria-pressed={terms.level === item.name}
+        {levels.map((item) => <Button key={item.name} variant={resolved.level?.name === item.name ? "default" : "outline"} aria-pressed={resolved.level?.name === item.name}
           onClick={() => set({ level: item.name, down: "", installments: 0, below_ok: "" })}>{item.name}</Button>)}
         <Button variant={!terms.level ? "default" : "outline"} aria-pressed={!terms.level}
           onClick={() => set({ level: "", down: "", installments: 0, below_ok: "" })}>Sin nivel</Button></div></fieldset>}

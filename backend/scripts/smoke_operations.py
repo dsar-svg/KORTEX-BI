@@ -369,6 +369,31 @@ zero = {**cart, "provider_id": provider["id"], "financing": {"down_payment": 0},
 ok(c.post(url, json=zero), "inicial cero sin pagos")
 check("inicial cero no admite cobro", c.post(url, json={**zero, "payments": [dollars(1)]}).status_code == 422)
 
+print("Venta rápida: total visto y cliente del reintento")
+seen = {**cart, "payments": [dollars(100)], "attempt_id": f"visto-{RUN}"}
+refused(c.post(url, json={**seen, "total": 90}), "total distinto al que vio el cajero rechazado")
+check("el rechazo no registra nada", c.post(url, json={**seen, "total": 100}).status_code == 200)
+anonymous = {k: v for k, v in seen.items() if k != "customer_id"}
+check("reintento sin el cliente de la venta original no se da por igual",
+      c.post(url, json={**anonymous, "total": 100}).status_code == 409)
+check("reintento con otra tasa no se da por igual", c.post(url, json={**seen, "total": 100, "rate": rate + 1}).status_code == 409)
+
+priced = {**cart, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "50.1234"}], "payments": [dollars(50.12)]}
+check("precio con 5 decimales rechazado en una venta nueva",
+      c.post(url, json={**priced, "attempt_id": f"p5-{RUN}", "lines": [{**priced["lines"][0], "unit_price": "50.12345"}]}).status_code == 422)
+check("precio de 17 dígitos rechazado sin error 500",
+      c.post(url, json={**priced, "attempt_id": f"p17-{RUN}", "lines": [{**priced["lines"][0], "unit_price": "10000000000000000"}]}).status_code == 422)
+huge = c.post(url, json={**priced, "attempt_id": f"p15-{RUN}", "lines": [{**priced["lines"][0], "unit_price": "999999999999999"}]})
+check("total que desborda en Bs rechazado sin error 500", huge.status_code == 422, huge.text[:200])
+first = c.post(url, json={**priced, "attempt_id": f"p4-{RUN}"})
+check("venta con precio de 4 decimales", first.status_code == 200, first.text[:200])
+legacy = c.post(url, json={**priced, "attempt_id": f"p4-{RUN}", "lines": [{**priced["lines"][0], "unit_price": "50.12341"}]})
+check("reintento de una caja anterior con 5 decimales encuentra su venta", legacy.status_code == 200 and legacy.json().get("id") == first.json().get("id"), legacy.text[:200])
+retired = ok(c.post("/almacen/productos", json={"sku": f"Z-{RUN}", "name": f"Retirado {RUN}", "unit_cost": 1, "price": 2,
+                                                "is_active": False}), "producto desactivado")
+blocked = c.post(url, json={**cart, "lines": [{"product_id": retired["id"], "quantity": 1}], "payments": [dollars(2.32)]})
+check("la caja no vende un producto desactivado", blocked.status_code == 422 and "desactivado" in blocked.text, blocked.text[:200])
+
 print("Migración inicial")
 result = ok(c.post("/migracion/productos", content=xlsx([("Nombre del producto", "Precio de venta", "Costo", "Cantidad", "Almacén"),
                                                           (f"Migrado {RUN}", "1,50", "1,10", 7, MAYOR)]),

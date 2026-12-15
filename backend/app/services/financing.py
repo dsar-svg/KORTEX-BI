@@ -168,6 +168,18 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
     return {"summary": summary, "installments": rows}
 
 
+def check_level(provider, level: str | None, count: int | None):
+    """Las cuotas deben ser de las que admite el nivel. Un nivel renombrado o borrado obliga a revisar la venta."""
+    if level is None:
+        return
+    match = next((item for item in provider.levels or [] if item["name"].strip().lower() == level.strip().lower()), None)
+    if match is None:
+        raise ValueError(f"El nivel «{level}» ya no existe en {provider.name}. Elige el nivel otra vez.")
+    if (count or provider.installments) not in match["installments"]:
+        options = ", ".join(str(value) for value in match["installments"])
+        raise ValueError(f"El nivel «{match['name']}» de {provider.name} admite {options} cuotas, no {count or provider.installments}.")
+
+
 async def create_financed_sale(db, tenant_id, provider, customer_name: str, reference: str | None, sale_date: date,
                                lines: list[dict], base_rate: Decimal, down_pct: Decimal | None = None,
                                count: int | None = None, interval: int | None = None, total: Decimal | None = None,
@@ -177,8 +189,11 @@ async def create_financed_sale(db, tenant_id, provider, customer_name: str, refe
 
     # El calendario sale del total de la nota de entrega (ya redondeado), no de la suma bruta de las líneas.
     price = total if total is not None else sum((line["quantity"] * line["unit_price"] for line in lines), ZERO)
-    if price.quantize(CENT) < CENT:
+    if price.quantize(CENT, ROUND_HALF_UP) < CENT:  # mismo redondeo que el calendario: $0,005 es un céntimo
         raise ValueError("El precio total debe ser de al menos un céntimo.")
+    check_level(provider, level, count)
+    if price * base_rate >= Decimal("1e15"):  # cuotas en Bs en Numeric(20, 4): se rechaza antes de guardar
+        raise ValueError("El total de la venta está fuera del rango permitido.")
     sale = FinancedSale(tenant_id=tenant_id, provider_id=provider.id, customer_name=customer_name, reference=reference,
                         sale_date=sale_date, commission_pct=provider.commission_pct, base_rate=base_rate,
                         level=level, provider_ref=provider_ref)
@@ -244,6 +259,25 @@ if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD
     cash[0].paid_date, cash[0].paid_bs, cash[0].paid_usd = sale, D(45000), D(50)  # inicial en efectivo USD
     cash_summary = margin(D(100), D(70), D(0), D(900), sale, cash, bcv_rates.get, binance_rates.get, today=sale)["summary"]
     assert q(cash_summary["collected_usd_bcv"]) == D(50) and q(cash_summary["collected_usd_binance"]) == D(50)  # sin pérdida cambiaria
+    class P:  # financiadora mínima para probar los niveles
+        name, installments = "Cashea", 3
+        levels = [{"name": "Hoja", "down_payment_pct": 40, "installments": [3, 6]}]
+    check_level(P, "hoja", 6)
+    check_level(P, None, 5)
+    class Empty(P):
+        levels = []
+    try:
+        check_level(Empty, "Hoja", 3)  # el último nivel se borró: el borrador que lo usaba se revisa
+        raise AssertionError("nivel borrado aceptado")
+    except ValueError:
+        pass
+    for bad in [("Hoja", 4), ("Raíz", 3)]:
+        try:
+            check_level(P, *bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert schedule(D("0.005"), D(1), sale, D(0), 1, 14)[0].amount_usd == D("0.01")
     approved = schedule(D(300), D(900), sale, D(60), 3, 14, down=D(120))  # inicial flexible: manda el monto aprobado
     assert [item.amount_usd for item in approved] == [120, 60, 60, 60]
     try:

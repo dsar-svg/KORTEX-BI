@@ -133,6 +133,14 @@ draft = ok(c.post("/facturacion/documentos", json={
     "kind": "invoice", "customer_id": customer["id"], "warehouse_id": store, "doc_date": TODAY, "payment_method": "financed",
     "provider_id": provider["id"], "financing_terms": {"level": "Nivel 1 · Semilla", "down_payment": 30, "installments": 3},
     "lines": [{"product_id": product["id"], "quantity": 1, "unit_price": 100}]}), "borrador financiado con inicial de $30")
+stale = {"kind": "invoice", "customer_id": customer["id"], "warehouse_id": store, "doc_date": TODAY, "payment_method": "financed",
+         "provider_id": provider["id"], "financing_terms": {"level": "Nivel borrado", "down_payment": 30, "installments": 3},
+         "lines": [{"product_id": product["id"], "quantity": 1, "unit_price": 100}]}
+refused(c.post("/facturacion/documentos", json=stale), "borrador con un nivel que ya no existe rechazado al guardar")
+refused(c.post("/financiamiento/ventas", json={
+    "provider_id": provider["id"], "customer_name": f"Enorme {RUN}", "sale_date": TODAY, "installments": 3,
+    "lines": [{"product_name": "Exceso", "quantity": 1, "unit_price": 100000000000000, "unit_cost": 0}]}),
+    "venta con total fuera de rango rechazada sin error 500")
 quote = ok(c.post("/facturacion/documentos", json={
     "kind": "quote", "customer_id": customer["id"], "warehouse_id": store, "doc_date": TODAY, "payment_method": "financed",
     "provider_id": provider["id"], "financing_terms": {"installments": 9}, "lines": [{"product_id": product["id"], "quantity": 1, "unit_price": 100}]}),
@@ -147,12 +155,17 @@ check("usa la inicial y las cuotas de la nota", [item["amount_usd"] for item in 
 check("la inicial de la nota queda por cobrar", billed["installments"][0]["paid_date"] is None)
 
 print("Registro manual en Ventas financiadas")
-manual = ok(c.post("/financiamiento/ventas", json={
+manual_body = {
     "provider_id": provider["id"], "customer_name": f"Manual {RUN}", "sale_date": TODAY, "down_payment": 20, "installments": 4,
-    "level": "Nivel 3 · Hoja", "provider_ref": f"M-{RUN}", "lines": [{"product_name": "Equipo", "quantity": 1, "unit_price": 100, "unit_cost": 70}]}),
-    "venta manual con inicial de $20 en 4 cuotas")
+    "level": "Nivel 3 · Hoja", "provider_ref": f"M-{RUN}", "lines": [{"product_name": "Equipo", "quantity": 1, "unit_price": 100, "unit_cost": 70}]}
+refused(c.post("/financiamiento/ventas", json=manual_body), "4 cuotas no es una opción del nivel Hoja")
+refused(c.post("/financiamiento/ventas", json={**manual_body, "level": "Nivel que no existe"}), "nivel inexistente rechazado")
+manual = ok(c.post("/financiamiento/ventas", json={**manual_body, "installments": 6, "down_payment": 40}),
+            "venta manual con inicial de $40 en 6 cuotas")
+ok(c.delete(f"/financiamiento/ventas/{ok(c.post('/financiamiento/ventas', json={**manual_body, 'level': None, 'installments': 1, 'down_payment': 0, 'lines': [{'product_name': 'Tornillo', 'quantity': 0.5, 'unit_price': 0.01, 'unit_cost': 0}]}), 'venta de medio céntimo')['id']}"),
+   "borrar la venta de medio céntimo")
 detail = c.get(f"/financiamiento/ventas/{manual.get('id')}").json()
-check("venta manual con sus condiciones", [item["amount_usd"] for item in detail["installments"]] == [20, 20, 20, 20, 20]
+check("venta manual con sus condiciones", [item["amount_usd"] for item in detail["installments"]] == [40, 10, 10, 10, 10, 10, 10]
       and detail["level"] == "Nivel 3 · Hoja", detail["installments"])
 ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][0]['id']}", json={"paid_date": TODAY, "payment_method": "Transferencia Bs", "bank": f"Banco F{RUN}"}),
    "cobrar la inicial de la venta manual")
@@ -219,9 +232,11 @@ def deposits(collections, seller):
     vendor = login_member(seller, "sales_rep", ["finanzas"])
     if not collector or not vendor:
         return
-    name = f"Banco depósitos {RUN}".ljust(120, "X")
+    name = f"Banco depósitos {RUN}".ljust(80, "X")
+    refused(c.post("/tesoreria/cuentas", json={"name": name + "X", "kind": "bank", "currency": "VES"}),
+            "nombre de cuenta de 81 caracteres rechazado: no cabría en el banco de un cobro")
     account = ok(c.post("/tesoreria/cuentas", json={"name": name, "kind": "bank", "currency": "VES",
-                                                    "opening_balance": 0}), "cuenta VES de 120 caracteres")
+                                                    "opening_balance": 0}), "cuenta VES de 80 caracteres")
     sale = ok(c.post("/financiamiento/ventas", json={
         "provider_id": provider["id"], "customer_name": f"Depósitos {RUN}", "reference": f"DEP-{RUN}",
         "sale_date": TODAY, "down_payment": 40, "installments": 3,

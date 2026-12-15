@@ -106,7 +106,7 @@ function NewAccountCard({ onCreated }: { onCreated: (account: Account) => void }
   return <Card className="grid gap-3 p-4">
     <h3 className="font-semibold">Nueva cuenta</h3>
     <form className="grid gap-3" onSubmit={save}>
-      <label className="field-label">Nombre<input name="name" required maxLength={120} className="field" placeholder="Caja USD, Banesco…" /></label>
+      <label className="field-label">Nombre<input name="name" required maxLength={80} className="field" placeholder="Caja USD, Banesco…" /></label>
       <div className="grid grid-cols-2 gap-3">
         <label className="field-label">Tipo<select name="kind" className="field"><option value="cash">Caja de efectivo</option><option value="bank">Cuenta bancaria</option></select></label>
         <label className="field-label">Moneda<select name="currency" className="field"><option value="USD">USD</option><option value="VES">VES</option></select></label>

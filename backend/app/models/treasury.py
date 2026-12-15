@@ -16,7 +16,7 @@ class CashAccount(Identity, TenantScoped, Base):
     __tablename__ = "cash_accounts"
     __table_args__ = (sa.UniqueConstraint("tenant_id", "name"),)
 
-    name: Mapped[str] = mapped_column(sa.String(120))
+    name: Mapped[str] = mapped_column(sa.String(80))  # el banco de cada cobro guarda este nombre en 80 caracteres
     currency: Mapped[str] = mapped_column(sa.String(3))  # USD o VES
     kind: Mapped[str] = mapped_column(sa.String(10))  # cash | bank
     opening_balance: Mapped[Decimal] = mapped_column(MONEY, server_default="0")

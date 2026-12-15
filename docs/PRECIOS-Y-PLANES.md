@@ -15,9 +15,15 @@ Todos los precios son en USD.
 
 | | **Pulso** | **Brújula** | **Estratega** |
 |---|---|---|---|
-| **Mensual** | $105 | $210 | $375 |
-| **Anual** (2 meses gratis) | $1,050 | $2,100 | $3,750 |
+| **Mensual** | $105 | $210 | $55 por usuario, con un mínimo de 8 usuarios ($440) |
+| **Anual** (2 meses gratis) | $1,050 | $2,100 | $550 por usuario, con un mínimo de 8 usuarios ($4,400) |
 | **Para quién** | Una tienda o un negocio | Tienda o comercio que vende con Cashea u otras financiadoras | Grupo de empresas, varias sucursales o un equipo grande |
+
+Estratega se cobra por usuario porque es el plan de los equipos grandes: el precio crece junto con el cliente. El mínimo de 8 usuarios evita que salga más barato que Brújula. Por ejemplo, con 3 usuarios costaría $165, menos que los $210 de Brújula, y con la IA incluida.
+
+| Usuarios en Estratega | 8 | 10 | 15 | 20 | 30 |
+|---|---|---|---|---|---|
+| Mensual | $440 | $550 | $825 | $1,100 | $1,650 |
 
 ### Qué incluye cada plan
 
@@ -61,20 +67,28 @@ Todos los precios son en USD.
 |---|---|---|---|
 | Alertas | No | Operativas, como quiebre de stock | + Anomalías: caída de margen y cliente inactivo |
 | Resúmenes por correo | No | Semanal | Semanal y diario con IA |
-| Agente IA | No | Prueba: 100 consultas al mes | 2,000 consultas al mes, con tope de 100 por usuario al día |
+| Agente IA | No | Prueba: 100 consultas al mes | 200 consultas al mes por cada usuario con acceso al agente, sumadas para toda la empresa, con tope de 100 por usuario al día |
 | Razones sociales | 1 | 2 | 5 |
-| Usuarios | 3 | 10 | Ilimitados |
+| Usuarios | 3 | 10 | Los que se paguen, desde 8 |
 | Roles | Solo administrador | Por área y por vendedor | Por área y por vendedor |
 | Bitácora de cambios | No | No | Sí (próximamente) |
 | Soporte | Correo, respuesta en 48 h | WhatsApp en horario laboral, respuesta en 24 h | WhatsApp VIP, respuesta en 4 h, y 1 revisión mensual de resultados |
 
 "Próximamente" significa que la función se anuncia pero todavía no existe. Se publica así para no prometer como hecho algo que no está construido.
 
+### Quién usa el agente IA en Estratega
+
+- El administrador de la empresa elige qué usuarios pueden usar el agente. Por ejemplo, el dueño y los gerentes, y no los cajeros.
+- La empresa recibe 200 consultas al mes por cada usuario con acceso. Con 4 usuarios con acceso, son 800 consultas al mes para repartir entre ellos.
+- Cada usuario tiene un tope de 100 consultas al día, para que uno solo no gaste el cupo de todos.
+- Si la empresa necesita más, compra el paquete de 1,000 consultas o da acceso a más usuarios.
+- Así el costo de la IA crece igual que lo que paga el cliente: cada usuario con acceso cuesta entre $2 y $4 de IA al mes como máximo, y paga $55.
+
 ### Por qué cada plan
 
 - **Pulso** cubre la operación completa de una sola tienda. Tener un solo almacén empuja a Brújula a quien crece o separa mayor y detal.
 - **Brújula** es el plan principal. Incluye todo lo de Cashea, operación y análisis, porque muchas tiendas que venden con Cashea no son tan grandes como para pagar Estratega.
-- **Estratega** no es "más reportes". Es para dirigir varias empresas o un equipo grande con IA. Se sube a Estratega por tener más de 2 empresas o más de 10 usuarios, por el agente IA o por querer comparar sucursales y medir metas.
+- **Estratega** no es "más reportes". Es para dirigir varias empresas o un equipo grande con IA. Se sube a Estratega por tener más de 2 empresas o más de 10 usuarios, por el agente IA o por querer comparar sucursales y medir metas. Como se cobra por usuario, un grupo grande paga más que uno mediano.
 
 ---
 
@@ -84,7 +98,7 @@ Todos los precios son en USD.
 |---|---|---|---|---|
 | **Ventas financiadas** (solo operación: cuotas y depósitos, sin el análisis de pérdida cambiaria) | $45 | Disponible | Incluido | Incluido |
 | **Mayor y detal**: dos precios por producto, listas de precios por cliente, almacenes por canal y comparación entre canales | $30 | Disponible, incluye un 2.º almacén | Disponible | Incluido |
-| **Usuario extra** | $8 | Sí | Sí | No aplica |
+| **Usuario extra** | $8 | Sí | Sí | No aplica: cada usuario cuesta $55 |
 | **Razón social extra** | $25 | Sí | Sí | Sí |
 | **Paquete de IA**: 1,000 consultas | $20 | No | No | Sí |
 
@@ -98,7 +112,7 @@ Sin el complemento Mayor y detal, cada empresa elige en el setup un solo canal, 
 
 | | **Pulso** | **Brújula** | **Estratega** |
 |---|---|---|---|
-| **Precio** | **$350** | **$650** | **$1,250** |
+| **Precio** | **$350** | **$650** | **$1,250 hasta 10 usuarios**, y $50 por cada usuario adicional |
 | Horas estimadas | 10 a 12 h | 20 a 25 h | 35 a 45 h |
 | Configuración de la empresa: razones sociales, almacenes, cuentas de caja y bancos, tasas | Sí | Sí | Sí, para cada empresa |
 | Migración de productos, existencias, clientes y saldos con la plantilla de Excel | Sí | Sí | Sí |
@@ -111,6 +125,7 @@ Sin el complemento Mayor y detal, cada empresa elige en el setup un solo canal, 
 - Con horas realistas, a $35 la hora: unos $400, $790 y $1,400.
 - La regla general de ERP en la nube para pymes es cobrar entre 3 y 4 mensualidades: $315 a $420, $630 a $840 y $1,125 a $1,500.
 - Las dos referencias coinciden con la propuesta. Es una regla general, no un precio verificado del mercado venezolano.
+- En Estratega, cada usuario por encima de 10 suma $50, porque cada uno necesita su usuario, su rol y su capacitación. Por ejemplo, con 15 usuarios el setup es $1,500.
 
 ### Extras
 
@@ -213,7 +228,8 @@ La API key es de KÓRTEX, así que KÓRTEX paga todo el uso de la IA.
 | Una pregunta al agente (hasta 6 rondas de herramientas) | $0.01 a $0.02 |
 | Resumen diario con IA | Menos de $0.01 por resumen |
 | Cliente Brújula (100 consultas al mes) | $1.50 a $2 al mes como máximo |
-| Cliente Estratega (2,000 consultas al mes) | $15 en uso normal, $30 a $40 como máximo |
+| Usuario de Estratega con acceso al agente (200 consultas al mes) | $1 a $2 en uso normal, $2 a $4 como máximo |
+| Cliente Estratega con 8 usuarios, todos con acceso (1,600 consultas al mes) | $8 a $16 en uso normal, $16 a $32 como máximo |
 
 **Riesgos de compartir una sola key:**
 
@@ -228,27 +244,30 @@ Supuestos:
 
 - Mezcla: 12 Pulso, 28 Brújula y 10 Estratega. Son las mismas proporciones del escenario de 100 clientes.
 - Todos en KÓRTEX ERP, con pago mensual y sin complementos ni extras.
+- Cada cliente Estratega tiene el mínimo de 8 usuarios ($440 al mes), todos con acceso al agente. Es el caso conservador: con más usuarios, el ingreso sube.
 - Los clientes entran parejo durante el año: unos 4 por mes, hasta llegar a 50 en diciembre.
-- La mensualidad promedio por cliente es de $217.80 (la mezcla de $105, $210 y $375).
+- La mensualidad promedio por cliente es de $230.80 (la mezcla de $105, $210 y $440).
 
 ### Crecimiento durante el año
 
 | Fin de trimestre | Clientes | Mensualidades de ese mes |
 |---|---|---|
-| Marzo | 12 | ~$2,600 |
-| Junio | 25 | ~$5,450 |
-| Septiembre | 38 | ~$8,280 |
-| Diciembre | 50 | **~$10,890** |
+| Marzo | 12 | ~$2,770 |
+| Junio | 25 | ~$5,770 |
+| Septiembre | 38 | ~$8,770 |
+| Diciembre | 50 | **~$11,540** |
 
-Al cierre de 2027, las mensualidades suman unos **$130,700 al año** en régimen.
+Al cierre de 2027, las mensualidades suman unos **$138,500 al año** en régimen.
+
+Si los clientes Estratega tienen 10 usuarios en promedio y no 8, las mensualidades de diciembre suben a unos $12,640.
 
 ### Ingresos de 2027
 
 | Concepto | Monto |
 |---|---|
-| Mensualidades cobradas en el año. Como los clientes entran poco a poco, cada uno paga en promedio unos 6.5 meses: 50 × 6.5 × $217.80 | **~$70,800** |
+| Mensualidades cobradas en el año. Como los clientes entran poco a poco, cada uno paga en promedio unos 6.5 meses: 50 × 6.5 × $230.80 | **~$75,000** |
 | Implementaciones: 12 × $350 + 28 × $650 + 10 × $1,250 | **~$34,900** |
-| **Total de 2027** | **~$105,700** |
+| **Total de 2027** | **~$109,900** |
 
 Con descuentos en el setup (cuotas, plan anual al 50% o clientes fundadores gratis), el ingreso por setup baja. Si los primeros 10 clientes no pagan setup, son unos $7,000 menos.
 
@@ -256,10 +275,10 @@ Con descuentos en el setup (cuotas, plan anual al 50% o clientes fundadores grat
 
 | Concepto | En diciembre, con 50 clientes | En todo 2027 |
 |---|---|---|
-| IA de Estratega (10 clientes) | $150 a $300 al mes | ~$900 a $1,800 |
+| IA de Estratega (10 clientes con 8 usuarios con acceso) | $80 a $320 al mes | ~$500 a $1,900 |
 | IA de prueba en Brújula (28 clientes) | $42 a $56 al mes | ~$250 a $340 |
 | Servidor y backups | $20 a $40 al mes | ~$200 a $320 |
-| **Total** | **~$210 a $400 al mes, entre el 2% y el 3.7% de las mensualidades** | **~$1,350 a $2,450** |
+| **Total** | **~$140 a $420 al mes, entre el 1.2% y el 3.6% de las mensualidades** | **~$950 a $2,560** |
 
 El costo del servidor en 2027 no incluye los $316.61 que ya se pagan por adelantado por 24 meses del KVM 2 con backup.
 
@@ -275,23 +294,23 @@ Eso equivale a una persona a medio tiempo dedicada solo a implementar, además d
 
 ## 7. Proyección con 100 clientes en el primer año (escenario alto)
 
-Mezcla supuesta: 25 Pulso, 55 Brújula y 20 Estratega, todos en KÓRTEX ERP y sin complementos.
+Mezcla supuesta: 25 Pulso, 55 Brújula y 20 Estratega con 8 usuarios cada uno, todos en KÓRTEX ERP y sin complementos.
 
 ### Ingresos
 
 | Concepto | Monto |
 |---|---|
-| Mensualidades: 25 × $105 + 55 × $210 + 20 × $375 | **~$21,675 al mes** |
+| Mensualidades: 25 × $105 + 55 × $210 + 20 × $440 | **~$22,975 al mes** |
 | Implementaciones: 25 × $350 + 55 × $650 + 20 × $1,250 | **~$69,500 en el año** |
 
 ### Costos técnicos mensuales
 
 | Concepto | Al mes |
 |---|---|
-| IA de Estratega (20 clientes) | $300 a $600 |
+| IA de Estratega (20 clientes con 8 usuarios con acceso) | $160 a $640 |
 | IA de prueba en Brújula (55 clientes) | $85 a $110 |
 | VPS, backups y dominio | $25 a $50 |
-| **Total** | **~$410 a $760, entre el 2% y el 3.5% de las mensualidades** |
+| **Total** | **~$270 a $800, entre el 1.2% y el 3.5% de las mensualidades** |
 
 ### Horas de implementación
 
@@ -329,35 +348,42 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
 
 ### B. IA
 
-8. **Tope de consultas del agente.** 100 al mes en Brújula y 2,000 al mes en Estratega, con un máximo de 100 por usuario al día. Hay que contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro al llegar al tope. El paquete de 1,000 consultas suma al tope del mes. Hoy la IA es ilimitada y sin conteo.
-9. **Manejo de errores 429 de OpenAI.** Mostrar "intenta en un minuto" en vez de un error genérico. Configurar un límite de gasto mensual en la cuenta de OpenAI.
+8. **Tope de consultas del agente.**
+   - Brújula: 100 consultas al mes para la empresa.
+   - Estratega: el administrador elige qué usuarios tienen acceso al agente. La empresa recibe 200 consultas al mes por cada usuario con acceso, sumadas para todos.
+   - En los dos planes, un máximo de 100 consultas por usuario al día.
+   - Hay que contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro al llegar al tope. El paquete de 1,000 consultas suma al tope del mes.
+
+   Hoy la IA es ilimitada y sin conteo, y el acceso al agente depende solo del módulo `agente` del plan.
+9. **Estratega cobrado por usuario:** $55 por usuario al mes, con un mínimo de 8. El límite de usuarios de Estratega pasa a ser los usuarios pagados, y no "ilimitados". El cotizador de setup suma $50 por cada usuario por encima de 10.
+10. **Manejo de errores 429 de OpenAI.** Mostrar "intenta en un minuto" en vez de un error genérico. Configurar un límite de gasto mensual en la cuenta de OpenAI.
 
 ### C. KÓRTEX Conectado
 
-10. **Sincronización en horario laboral para Estratega.** Cada 30 minutos de 7am a 7pm y una vez de madrugada. Verificar dónde se programa hoy la sincronización (¿n8n o el backend?): `sync_minutes` no se usa en el backend.
+11. **Sincronización en horario laboral para Estratega.** Cada 30 minutos de 7am a 7pm y una vez de madrugada. Verificar dónde se programa hoy la sincronización (¿n8n o el backend?): `sync_minutes` no se usa en el backend.
 
 ### D. Funciones de Estratega anunciadas como "próximamente"
 
-11. **Consolidado de varias empresas:** reportes que suman y comparan razones sociales y sucursales.
-12. **Presupuesto contra lo real:** cargar un presupuesto mensual y compararlo con lo ejecutado.
-13. **Metas por vendedor y por sucursal**, con avance en el mes.
-14. **Bitácora de cambios:** quién creó, editó o anuló cada documento, cobro o pago, y cuándo.
+12. **Consolidado de varias empresas:** reportes que suman y comparan razones sociales y sucursales.
+13. **Presupuesto contra lo real:** cargar un presupuesto mensual y compararlo con lo ejecutado.
+14. **Metas por vendedor y por sucursal**, con avance en el mes.
+15. **Bitácora de cambios:** quién creó, editó o anuló cada documento, cobro o pago, y cuándo.
 
 ### E. Implementación
 
-15. **Importar el historial de ventas de 12 meses.** Hoy la migración inicial solo trae productos, clientes y saldos. Sin historial, los reportes de rotación, recurrencia y caja salen vacíos los primeros meses.
-16. **Cotizador de setup en la consola de administración** (`erp-setup-quote.tsx`): precios nuevos de KÓRTEX ERP, extras, cuotas, descuento anual y diferencia al cambiar de plan.
+16. **Importar el historial de ventas de 12 meses.** Hoy la migración inicial solo trae productos, clientes y saldos. Sin historial, los reportes de rotación, recurrencia y caja salen vacíos los primeros meses.
+17. **Cotizador de setup en la consola de administración** (`erp-setup-quote.tsx`): precios nuevos de KÓRTEX ERP, extras, cuotas, descuento anual y diferencia al cambiar de plan.
 
 ### F. Landing y portal
 
-17. **Landing:** nueva tabla de planes de KÓRTEX ERP, complementos, funciones marcadas como "próximamente" y nueva tabla de setup. Quitar "Sin sistema" y no mostrar Conectado.
-18. **Página de suscripción del cliente** (`/suscripcion`): mostrar el plan, los complementos activos y el uso de la IA del mes.
+18. **Landing:** nueva tabla de planes de KÓRTEX ERP, complementos, funciones marcadas como "próximamente" y nueva tabla de setup. Quitar "Sin sistema" y no mostrar Conectado.
+19. **Página de suscripción del cliente** (`/suscripcion`): mostrar el plan, los complementos activos y el uso de la IA del mes.
 
 ### G. Operación del servidor
 
-19. **Backup externo programado** de Postgres desde Coolify a almacenamiento S3, y una prueba de restauración mensual.
-20. **Retención de n8n:** `EXECUTIONS_DATA_PRUNE` con 7 días.
-21. **Monitoreo:** aviso cuando el sitio se cae y cuando la RAM o el disco pasan del 70%.
+20. **Backup externo programado** de Postgres desde Coolify a almacenamiento S3, y una prueba de restauración mensual.
+21. **Retención de n8n:** `EXECUTIONS_DATA_PRUNE` con 7 días.
+22. **Monitoreo:** aviso cuando el sitio se cae y cuando la RAM o el disco pasan del 70%.
 
 ### Pendiente de decidir
 
