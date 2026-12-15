@@ -202,6 +202,13 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ## Siguiente trabajo
 
+### Lo próximo, en orden (15/12/2026)
+
+1. **Corregir los hallazgos de la crítica de diseño** de Administración y finanzas y de Ventas financiadas. Están en la sección «Crítica de diseño…» más abajo. Empezar por los 5 prioritarios, del P0 al P2, y después los menores.
+2. **Planes, complementos y precios nuevos.** Ver la sección del mismo nombre; tiene 17 tareas.
+3. **Reportes** con los datos propios.
+4. **Fiscal.**
+
 ### Fase 0 · Consolidación de caja y financiación
 
 Se validaron en una base aislada con migraciones hasta 0029 las seis pruebas integrales, las 14 autopruebas de servicios y TypeScript. Para repetir Compras, el proceso del script necesita la misma `DATABASE_URL` que la API porque verifica directamente las capas FIFO y la ventana de edición de pagos.
