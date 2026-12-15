@@ -303,6 +303,43 @@ Pendientes de Análisis (anotados el 14/12/2026; van después de administración
    - temporada;
    - agrupar la sugerencia por proveedor para armar la orden de compra.
 
+### Crítica de diseño de Administración y finanzas y Ventas financiadas (15/12/2026, sin empezar)
+
+Se revisaron Cuentas por cobrar, Compras, Comisiones, Caja y bancos, Proyección de caja, Ventas financiadas y la caja con Cashea. La revisión se hizo con datos limpios de una tienda de electrodomésticos, en una base local aparte (`kortex_audit`). Puntaje: **24/40 (aceptable)**.
+
+- **Útil:** la lógica de Cashea y la doble moneda está hecha para una tienda venezolana. Destacan tres cosas:
+  - el panel de condiciones en la caja;
+  - la conciliación de depósitos a la tasa BCV;
+  - la pérdida frente a Binance por venta y por producto.
+- **Poco entendible:** la información está repartida en lugares donde nadie la busca, y la misma pregunta tiene respuestas distintas según la pantalla.
+
+Prioritarios, en orden:
+
+1. **[P0] Tres cifras de caja distintas.**
+   - Proyección de caja (`finanzas/planificador`) usa los datos del ERP conectado (Análisis).
+   - Caja y bancos usa los datos de Operación.
+   - El «Simulador de caja» de Ventas financiadas reutiliza `CashSimulator` de la landing, con datos ficticios (`financed.tsx:77`).
+   - Cuentas por cobrar muestra $0 vencido.
+
+   Corrección: sacar el simulador ficticio del producto, y que Proyección de caja use los datos de Operación cuando la empresa trabaja con el sistema propio.
+2. **[P1] El cierre de caja está escondido.** Solo aparece al abrir una tarjeta de cuenta, y Caja y bancos está en el espacio Análisis («Finanzas y Cartera»), no en Operación. Corrección: llevar Caja y bancos a Operación y poner «Cierre del día» como acción visible.
+3. **[P1] No se ve lo que debe la financiadora.** Cuotas por cobrar lista clientes con «días de atraso», pero al cliente lo cobra Cashea. Corrección: agrupar las cuotas por financiadora y semana de depósito, con el total que se espera recibir y los depósitos que faltan.
+4. **[P2] La comisión no cuadra a la vista.** Cashea figura con 4 % en Financiadoras y el depósito dice «Comisión configurada 8 %». Probablemente es el 4 % del total calculado solo sobre las cuotas, sin la inicial. «Comisión esperada» y «retenida» aparecen juntas sin explicación. Corrección: usar la misma base y explicar la diferencia en una línea.
+5. **[P2] Error técnico en Proveedores.** «signal is aborted without reason» aparece al abrir la página. En `compras/suppliers.tsx:34` falta la guarda `controller.signal.aborted` que sí tienen las otras pantallas.
+
+Menores:
+
+- «VES» en Caja y bancos y «Bs» en el resto.
+- Plurales mal («1 compra pendientes»).
+- El aviso del depósito solo salta si la retención es de más, no si es de menos (`cobranzas/deposits.tsx:78-84`).
+- «Anular» un gasto no pide confirmación (`finanzas/caja-bancos/treasury.tsx`).
+- Cambiar entre Análisis y Operación lleva al inicio (`/dashboard`).
+- La etiqueta «Atrasada» tiene poco contraste (rose-600 sobre red-50, 4,3:1; usar rose-700).
+- En Caja y bancos el título pasa del h1 al h3 sin un h2.
+- Hay tres nombres para cosas parecidas: «Cartera», «Cuentas por cobrar» y «Cuotas por cobrar».
+
+Sin revisar: la caja en teléfono, la navegación solo con teclado y el formulario «Registrar venta financiada».
+
 ### Planes, complementos y precios nuevos (anotado el 15/12/2026, sin empezar)
 
 El usuario definió planes, complementos y precios nuevos. Nada está aplicado en el código. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
