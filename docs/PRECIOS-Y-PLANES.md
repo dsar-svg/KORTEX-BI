@@ -123,8 +123,9 @@ Sin el complemento Mayor y detal, cada empresa elige en el setup un solo canal, 
 ### Cómo se llegó al precio
 
 - Con horas realistas, a $35 la hora: unos $400, $790 y $1,400.
-- La regla general de ERP en la nube para pymes es cobrar entre 3 y 4 mensualidades: $315 a $420, $630 a $840 y $1,125 a $1,500.
-- Las dos referencias coinciden con la propuesta. Es una regla general, no un precio verificado del mercado venezolano.
+- La regla general de ERP en la nube para pymes es cobrar entre 3 y 4 mensualidades: $315 a $420 en Pulso, $630 a $840 en Brújula y, con el mínimo de Estratega ($440 al mes), $1,320 a $1,760.
+- En Pulso y Brújula, las dos referencias coinciden con la propuesta. En Estratega, los $1,250 quedan un poco por debajo de las dos referencias ($1,400 por horas y $1,320 por mensualidades). Es una decisión consciente, para no frenar la venta del plan alto. Si se quiere alinear con las referencias, el setup de Estratega debería subir a unos $1,400.
+- Es una regla general, no un precio verificado del mercado venezolano.
 - En Estratega, cada usuario por encima de 10 suma $50, porque cada uno necesita su usuario, su rol y su capacitación. Por ejemplo, con 15 usuarios el setup es $1,500.
 
 ### Extras
