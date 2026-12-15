@@ -13,7 +13,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0029`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0030`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -195,6 +195,7 @@ Verificación rápida:
 | 0027 | Primera confirmación, fecha/hora de anulación y tabulador aplicado; recuperación histórica desde movimientos de inventario |
 | 0028 | Orden real de anulación de NC y montos derivados de comisión sin precisión fija |
 | 0029 | Niveles por financiadora, condiciones de la venta financiada (nivel, número de orden, condiciones en la nota) y moneda, monto y cuenta de cada cuota cobrada |
+| 0030 | Esquema para depósitos, detalle histórico de cuotas, partes de la inicial y base del IGTF |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -207,6 +208,8 @@ Se validaron en una base aislada con migraciones hasta 0029 las seis pruebas int
 La caja valida moneda y tasa, conserva los datos del pago para reintentos y reconoce condiciones anteriores sin `tender`. Las cuotas en USD buscan la cuenta de su moneda. Si la empresa carece de cuentas activas en esa moneda se conserva la modalidad sin Tesorería. El cambio aplica al registrar cobros nuevos. Los cobros históricos sin cuenta requieren conciliación.
 
 ### Lo próximo: depósitos de financiadora y pago mixto (antes de Reportes)
+
+Tarea 1 completada. Se verificó el ciclo 0029 → 0030 → 0029 → 0030 en una base de prueba con 31 cuotas y 73 documentos. Continúa la tarea 2, reparto de depósitos y cálculo de margen. El registro de depósitos en pantalla se incorpora en la tarea 6.
 
 El cliente pide sobre todo dos cosas: saber cuánto pierde por vender financiado y cuadrar los cobros con Cashea. Por eso esto va antes que Reportes y Fiscal.
 

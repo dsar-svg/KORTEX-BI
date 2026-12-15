@@ -161,7 +161,7 @@ assert q(extra["summary"]["exchange_loss_binance"]) == q(D("6000") / 100 - D("60
     - las cuotas existen, son de esa financiadora, `number ≥ 1` y no están cobradas (si alguna lo está, `DepositConflict` con su venta y número);
     - hay tasa BCV del día (`RateBook.get("bcv", deposit_date)`; si no hay, `DocumentError` con la fecha `dd/mm/aaaa`);
     - la fecha no es futura (`business_today()`).
-    Toma `lock_tenant` y el número con `pg_advisory_xact_lock(hashtext('liq:{tenant_id}'))` más `max+1`. Llena en cada cuota `paid_date`, `paid_bs=gross`, `currency="VES"`, `paid_amount=gross`, `payment_method="Depósito de financiadora"`, `bank=account.name`, `reference`, `deposit_id`, `withheld_bs`, y deja `account_id=None`.
+    Toma `lock_tenant` y el número con `pg_advisory_xact_lock(hashtext('liq:{tenant_id}'))` más `max+1`. Llena en cada cuota `paid_date`, `paid_bs=gross`, `currency="VES"`, `paid_amount=gross`, `payment_method="Depósito de financiadora"`, `bank=account.name[:80]`, `reference`, `deposit_id`, `withheld_bs`, y deja `account_id=None`. Probar una cuenta de 120 caracteres y mostrar su nombre completo desde la cuenta vinculada al depósito.
   - **`class DepositConflict(DocumentError)`**: la API la convierte en 409.
   - Al crear, guardar las líneas históricas en la misma transacción que las cuotas.
   - **`async cancel_deposit(db, deposit: FinancingDeposit, user_id: UUID, reason: str) -> None`**: tomar `lock_tenant`, releer el depósito y validar motivo y estado. Guardar motivo, usuario, fecha y estado anulado. Limpiar el cobro y el vínculo activo solo de las cuotas que todavía pertenecen al depósito. Conservar las líneas.

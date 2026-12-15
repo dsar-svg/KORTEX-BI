@@ -1,7 +1,10 @@
 from app.models.accounts import ERPConnection, ERPType, PlanTier, Role, SyncLog, SyncStatus, Tenant, User
 from app.models.base import Base
 from app.models.commissions import CommissionPlan, CommissionRule
-from app.models.financing import ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider
+from app.models.financing import (
+    ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancedSale, FinancedSaleLine,
+    FinancingDeposit, FinancingDepositLine, FinancingProvider,
+)
 from app.models.finance import FinancePayable, FinancePosition, InvoiceReceipt, InvoiceSettlement, VendorSettlement
 from app.models.operations import (Customer, DocumentKind, DocumentStatus, InventoryLayer, InventoryLayerConsumption,
                                      PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock, StockMove, Warehouse)
@@ -20,6 +23,7 @@ __all__ = [
     "FinancePayable", "FinancePosition", "InvoiceReceipt", "InvoiceSettlement", "VendorSettlement",
     "NotificationDelivery", "NotificationState",
     "ExchangeRate", "FinancedInstallment", "FinancedSale", "FinancedSaleLine", "FinancingProvider",
+    "FinancedInstallmentPart", "FinancingDeposit", "FinancingDepositLine",
     "Customer", "DocumentKind", "DocumentStatus", "InventoryLayer", "InventoryLayerConsumption",
     "PaymentMethod", "Product", "SalesDocument", "SalesDocumentLine", "Stock", "StockMove", "Warehouse",
     "Purchase", "PurchaseLine", "Supplier", "SupplierPayment", "SupplierPaymentAllocation", "SupplierPaymentApplication",

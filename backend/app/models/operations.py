@@ -98,7 +98,11 @@ class Customer(Identity, TenantScoped, Base):
 
 class SalesDocument(Identity, TenantScoped, Base):
     __tablename__ = "sales_documents"
-    __table_args__ = (sa.UniqueConstraint("tenant_id", "kind", "number"), sa.UniqueConstraint("tenant_id", "client_ref"))
+    __table_args__ = (
+        sa.UniqueConstraint("tenant_id", "kind", "number"),
+        sa.UniqueConstraint("tenant_id", "client_ref"),
+        sa.CheckConstraint("igtf_base >= 0", name="igtf_base_nonnegative"),
+    )
 
     kind: Mapped[DocumentKind] = mapped_column(enum_column(DocumentKind, "document_kind"))
     number: Mapped[int]
@@ -117,6 +121,7 @@ class SalesDocument(Identity, TenantScoped, Base):
     # Condiciones que aprobó la financiadora: {"level", "down_payment" (USD), "installments", "provider_ref"}
     financing_terms: Mapped[dict | None] = mapped_column(JSONB)
     igtf_applies: Mapped[bool] = mapped_column(server_default=sa.false())
+    igtf_base: Mapped[Decimal | None] = mapped_column(MONEY)  # USD gravados; nulo usa el total
     is_fiscal: Mapped[bool] = mapped_column(server_default=sa.false())
     financed_sale_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(sa.String(1000))
