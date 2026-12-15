@@ -4,7 +4,7 @@ from random import Random
 from secrets import token_urlsafe
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -13,8 +13,11 @@ from app.core.access import business_today
 from app.core.plans import PLANS
 from app.core.sales_channels import SalesChannel
 from app.core.security import passwords
-from app.models import PlanTier, Role, Tenant, User, WarehouseStock
+from app.models import (FinancedInstallment, FinancedSale, FinancingProvider, PlanTier, Role, Tenant, User,
+                        WarehouseStock)
 from app.models.accounts import DEMO_TENANT_ID
+from app.services.exchange_rates import RateBook
+from app.services.financing import create_financed_sale
 from app.services.sync_service import persist_snapshots, sync_lock_key, sync_time
 
 DEMO_COMPANIES = {
@@ -117,11 +120,76 @@ def validate_demo_scope(scope: dict[int, list[str]], plan: PlanTier):
             raise HTTPException(422, "Selecciona al menos un almacén válido por razón social.")
 
 
+DEMO_PROVIDERS = (
+    ("Cashea", Decimal(4), Decimal(40), 3, 14, [
+        {"name": "Nivel 1 · Semilla", "down_payment_pct": 60, "installments": [3]},
+        {"name": "Nivel 2 · Raíz", "down_payment_pct": 50, "installments": [3]},
+        {"name": "Nivel 3 · Hoja", "down_payment_pct": 40, "installments": [3, 6]}]),
+    ("Krece", Decimal(6), Decimal(30), 4, 15, []),
+)
+DEMO_BUYERS = ("María González", "José Rodríguez", "Ana Pérez", "Carlos Hernández", "Luisa Martínez", "Pedro Ramírez",
+               "Carmen Torres", "Andrés Díaz", "Gabriela Rojas", "Miguel Suárez", "Valentina Mendoza", "Luis Castillo")
+DEMO_FINANCED_PREFIX = "DEMO-FIN-"
+
+
+async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
+    """Ventas financiadas de muestra con sus cuotas, sobre las tasas reales cargadas: se rehacen en cada
+    actualización. Solo toca lo que creó la demo (referencia DEMO-FIN-); lo registrado a mano en la demo queda."""
+    old = select(FinancedSale.id).where(FinancedSale.tenant_id == tenant.id,
+                                        FinancedSale.reference.startswith(DEMO_FINANCED_PREFIX))
+    await db.execute(delete(FinancedSale).where(FinancedSale.id.in_(old)))
+    providers = {item.name: item for item in await db.scalars(
+        select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
+    for name, commission, down, count, interval, levels in DEMO_PROVIDERS:
+        if name not in providers:
+            providers[name] = FinancingProvider(tenant_id=tenant.id, name=name, commission_pct=commission,
+                                                down_payment_pct=down, installments=count, interval_days=interval, levels=levels)
+            db.add(providers[name])
+    await db.flush()
+    book = await RateBook.load(db)
+    random = Random(7)
+    created = []
+    for index in range(16):  # una venta cada ~5 días en los últimos 80: hay cobradas, al día, vencidas y por empezar
+        day = today - timedelta(days=index * 5 + (index % 2))
+        base_rate = book.get("bcv", day)
+        if base_rate is None:  # sin tasa BCV de ese día no se puede fijar la venta
+            continue
+        provider = providers["Krece" if index % 3 == 2 else "Cashea"]
+        level = provider.levels[index % len(provider.levels)] if provider.levels else None
+        lines = []
+        for category_index in random.sample(range(len(CATALOG)), random.randint(1, 2)):
+            _, product, price = CATALOG[category_index]
+            unit_price = Decimal(price * 4)
+            lines.append({"sku": f"H1-{category_index + 1:02}-1", "product_name": f"{product} · Modelo 1",
+                          "quantity": Decimal(random.randint(1, 3)), "unit_price": unit_price,
+                          "unit_cost": (unit_price * random.randrange(58, 72) / 100).quantize(Decimal(".01"))})
+        sale = await create_financed_sale(
+            db, tenant.id, provider, DEMO_BUYERS[index % len(DEMO_BUYERS)], f"{DEMO_FINANCED_PREFIX}{index + 1:03}", day, lines,
+            base_rate, level and Decimal(level["down_payment_pct"]), level and level["installments"][0], level=level and level["name"],
+            provider_ref=f"{provider.name[:2].upper()}-{48210 + index * 37}")
+        created.append(sale.id)
+    await db.flush()
+    for item in await db.scalars(select(FinancedInstallment).where(FinancedInstallment.sale_id.in_(created),
+                                                                   FinancedInstallment.due_date <= today)):
+        # La inicial se cobra al vender; de las cuotas vencidas, alguna queda sin cobrar para que haya atrasos.
+        late = item.number and random.random() < .15
+        paid = min(today, item.due_date + timedelta(days=0 if not item.number else random.randint(0, 3)))
+        rate = book.get("bcv", paid)
+        if late or rate is None:
+            continue
+        usd = random.random() < .25
+        item.paid_date, item.paid_bs = paid, (item.amount_usd * rate).quantize(Decimal(".01"))
+        item.payment_method = "Efectivo USD" if usd else ("Pago móvil", "Transferencia Bs", "Punto de venta")[item.number % 3]
+        item.bank = None if usd else ("Banesco", "Mercantil", "Banco de Venezuela")[random.randint(0, 2)]
+        item.currency, item.paid_amount = ("USD", item.amount_usd) if usd else ("VES", item.paid_bs)
+
+
 async def publish_demo_data(db: AsyncSession, tenant: Tenant, scope: dict[int, list[str]]):
     tenant.erp_companies = [{"id": company, "name": DEMO_COMPANIES[company][0]} for company in sorted(scope)]
     today = business_today()
     snapshots = [(company, build_snapshot(company, sorted(warehouses), today)) for company, warehouses in sorted(scope.items())]
     await persist_snapshots(db, tenant, snapshots)
+    await publish_financed_demo(db, tenant, today)
     tenant.demo_data_updated_at = sync_time()
 
 
