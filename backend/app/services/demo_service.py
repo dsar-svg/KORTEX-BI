@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from random import Random
@@ -13,9 +14,11 @@ from app.core.access import business_today
 from app.core.plans import PLANS
 from app.core.sales_channels import SalesChannel
 from app.core.security import passwords
-from app.models import (FinancedInstallment, FinancedSale, FinancingProvider, PlanTier, Role, Tenant, User,
-                        WarehouseStock)
+from app.models import (CashAccount, FinancedInstallment, FinancedSale, FinancingDeposit, FinancingDepositLine,
+                        FinancingProvider, PlanTier, Role, Tenant, User, WarehouseStock)
 from app.models.accounts import DEMO_TENANT_ID
+from app.services.documents import lock_tenant, money
+from app.services.deposits import create_deposit
 from app.services.exchange_rates import RateBook
 from app.services.financing import create_financed_sale
 from app.services.sync_service import persist_snapshots, sync_lock_key, sync_time
@@ -133,11 +136,21 @@ DEMO_FINANCED_PREFIX = "DEMO-FIN-"
 
 
 async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
-    """Ventas financiadas de muestra con sus cuotas, sobre las tasas reales cargadas: se rehacen en cada
-    actualización. Solo toca lo que creó la demo (referencia DEMO-FIN-); lo registrado a mano en la demo queda."""
-    old = select(FinancedSale.id).where(FinancedSale.tenant_id == tenant.id,
-                                        FinancedSale.reference.startswith(DEMO_FINANCED_PREFIX))
-    await db.execute(delete(FinancedSale).where(FinancedSale.id.in_(old)))
+    """Rehace la muestra: borra las ventas DEMO-FIN- y los depósitos que las cubren, y genera 16 ventas nuevas.
+    Así la demo no acumula ventas de corridas anteriores ni de esquemas viejos (DEMO-FIN-001…)."""
+    await lock_tenant(db, tenant.id)
+    sale_ids = select(FinancedSale.id).where(
+        FinancedSale.tenant_id == tenant.id, FinancedSale.reference.startswith(DEMO_FINANCED_PREFIX))
+    # Solo depósitos con todas sus cuotas en ventas demo: uno que también cubra cuotas reales se conserva.
+    deposit_ids = list(await db.scalars(select(FinancingDepositLine.deposit_id).where(
+        FinancingDepositLine.sale_id.in_(sale_ids)).distinct().except_(select(FinancingDepositLine.deposit_id).where(
+        FinancingDepositLine.sale_id.not_in(sale_ids)))))
+    await db.execute(delete(FinancedSale).where(FinancedSale.id.in_(sale_ids)))  # las cuotas y sus partes caen en cascada
+    if deposit_ids:
+        await db.execute(delete(FinancingDepositLine).where(FinancingDepositLine.deposit_id.in_(deposit_ids)))
+        await db.execute(delete(FinancingDeposit).where(FinancingDeposit.tenant_id == tenant.id,
+                                                        FinancingDeposit.id.in_(deposit_ids)))
+    existing = {}
     providers = {item.name: item for item in await db.scalars(
         select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
     for name, commission, down, count, interval, levels in DEMO_PROVIDERS:
@@ -148,9 +161,11 @@ async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
     await db.flush()
     book = await RateBook.load(db)
     random = Random(7)
-    created = []
+    sample = {}
     for index in range(16):  # una venta cada ~5 días en los últimos 80: hay cobradas, al día, vencidas y por empezar
-        day = today - timedelta(days=index * 5 + (index % 2))
+        day = today - timedelta(days=index * 5 + today.toordinal() % 5)
+        if index == 0 and book.get("bcv", day) is None:
+            day = today
         base_rate = book.get("bcv", day)
         if base_rate is None:  # sin tasa BCV de ese día no se puede fijar la venta
             continue
@@ -163,25 +178,51 @@ async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
             lines.append({"sku": f"H1-{category_index + 1:02}-1", "product_name": f"{product} · Modelo 1",
                           "quantity": Decimal(random.randint(1, 3)), "unit_price": unit_price,
                           "unit_cost": (unit_price * random.randrange(58, 72) / 100).quantize(Decimal(".01"))})
+        reference = f"{DEMO_FINANCED_PREFIX}{day:%Y%m%d}"
+        if reference in existing:
+            sample[existing[reference].id] = existing[reference]
+            continue
         sale = await create_financed_sale(
-            db, tenant.id, provider, DEMO_BUYERS[index % len(DEMO_BUYERS)], f"{DEMO_FINANCED_PREFIX}{index + 1:03}", day, lines,
+            db, tenant.id, provider, DEMO_BUYERS[index % len(DEMO_BUYERS)], reference, day, lines,
             base_rate, level and Decimal(level["down_payment_pct"]), level and level["installments"][0], level=level and level["name"],
             provider_ref=f"{provider.name[:2].upper()}-{48210 + index * 37}")
-        created.append(sale.id)
+        sample[sale.id] = sale
     await db.flush()
-    for item in await db.scalars(select(FinancedInstallment).where(FinancedInstallment.sale_id.in_(created),
-                                                                   FinancedInstallment.due_date <= today)):
-        # La inicial se cobra al vender; de las cuotas vencidas, alguna queda sin cobrar para que haya atrasos.
-        late = item.number and random.random() < .15
-        paid = min(today, item.due_date + timedelta(days=0 if not item.number else random.randint(0, 3)))
+    groups = defaultdict(list)
+    for item in await db.scalars(select(FinancedInstallment).where(
+            FinancedInstallment.sale_id.in_(sample), FinancedInstallment.due_date <= today,
+            FinancedInstallment.paid_date.is_(None)).order_by(FinancedInstallment.due_date, FinancedInstallment.number)):
+        sale = sample[item.sale_id]
+        if item.number == 0:
+            item.paid_date, item.paid_bs = sale.sale_date, item.amount_bs
+            usd = sale.sale_date.toordinal() % 4 == 0
+            item.payment_method = "Efectivo USD" if usd else "Pago móvil"
+            item.bank = None if usd else "Banesco"
+            item.currency, item.paid_amount = ("USD", item.amount_usd) if usd else ("VES", item.paid_bs)
+        elif (sale.sale_date.toordinal() + item.number * 7) % 20 >= 3:
+            friday = item.due_date + timedelta(days=4 - item.due_date.weekday())
+            groups[sale.provider_id, min(friday, today)].append(item)
+    if not groups:
+        return
+    account = await db.scalar(select(CashAccount).where(CashAccount.tenant_id == tenant.id,
+                                                        CashAccount.name == "Banesco Demo"))
+    if account is None:
+        account = CashAccount(tenant_id=tenant.id, name="Banesco Demo", kind="bank", currency="VES")
+        db.add(account)
+    await db.flush()
+    if not account.is_active or account.currency != "VES":
+        return
+    for (provider_id, paid), items in groups.items():
         rate = book.get("bcv", paid)
-        if late or rate is None:
+        if not rate:
             continue
-        usd = random.random() < .25
-        item.paid_date, item.paid_bs = paid, (item.amount_usd * rate).quantize(Decimal(".01"))
-        item.payment_method = "Efectivo USD" if usd else ("Pago móvil", "Transferencia Bs", "Punto de venta")[item.number % 3]
-        item.bank = None if usd else ("Banesco", "Mercantil", "Banco de Venezuela")[random.randint(0, 2)]
-        item.currency, item.paid_amount = ("USD", item.amount_usd) if usd else ("VES", item.paid_bs)
+        gross = sum(money(item.amount_usd * rate) for item in items)
+        pct = sample[items[0].sale_id].commission_pct + (1 if paid.isocalendar().week % 4 == 0 else 0)
+        received = money(gross * (100 - pct) / 100)
+        if received > 0:
+            await create_deposit(db, tenant.id, None, provider_id, paid, account.id, received,
+                                 f"DEMO-LIQ-{paid:%Y%m%d}", "Depósito de muestra", [i.id for i in items])
+    await db.flush()
 
 
 async def publish_demo_data(db: AsyncSession, tenant: Tenant, scope: dict[int, list[str]]):

@@ -8,11 +8,12 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today
-from app.models import (CashAccount, CashClosing, Customer, DocumentStatus, Expense, FinancedInstallment, FinancedSale, Payment, Return,
+from app.models import (CashAccount, CashClosing, Customer, DocumentStatus, Expense, FinancedInstallment,
+                        FinancedInstallmentPart, FinancedSale, FinancingDeposit, FinancingProvider, Payment, Return,
                         Supplier, SupplierPayment)
 from app.services.documents import DocumentError, lock_tenant
 from app.services.receivables import EDIT_WINDOW, usd_of, ve
@@ -31,7 +32,49 @@ def financed_income(account: CashAccount):
                    FinancedInstallment.bank, FinancedInstallment.reference, FinancedInstallment.paid_amount, FinancedSale.customer_name)
             .join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
             .where(FinancedInstallment.account_id == account.id, FinancedSale.tenant_id == account.tenant_id,
+                   FinancedInstallment.deposit_id.is_(None),
                    FinancedInstallment.paid_date.is_not(None), FinancedInstallment.paid_amount.is_not(None)))
+
+
+def part_income(account: CashAccount):
+    """Cada parte adicional entra en su cuenta en la fecha de cobro de la cuota."""
+    part = FinancedInstallmentPart
+    return (select(FinancedInstallment.paid_date, FinancedInstallment.number, FinancedSale.reference,
+                   part.payment_method, part.bank, part.reference, part.amount, FinancedSale.customer_name)
+            .select_from(part)
+            .join(FinancedInstallment, FinancedInstallment.id == part.installment_id)
+            .join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
+            .where(part.account_id == account.id, FinancedSale.tenant_id == account.tenant_id,
+                   FinancedInstallment.deposit_id.is_(None), FinancedInstallment.paid_date.is_not(None)))
+
+
+def deposit_income(account: CashAccount):
+    """El banco recibe el neto del depósito una sola vez, independientemente de sus cuotas."""
+    return (select(FinancingDeposit.deposit_date, FinancingDeposit.number, FinancingProvider.name,
+                   FinancingDeposit.reference, FinancingDeposit.amount_bs)
+            .join(FinancingProvider, FinancingProvider.id == FinancingDeposit.provider_id)
+            .where(FinancingDeposit.account_id == account.id, FinancingDeposit.tenant_id == account.tenant_id,
+                   FinancingProvider.tenant_id == account.tenant_id, FinancingDeposit.is_cancelled.is_(False)))
+
+
+async def financing_events(db: AsyncSession, account: CashAccount, day: date | None = None) -> list[dict]:
+    installments = financed_income(account)
+    parts = part_income(account)
+    deposits = deposit_income(account)
+    if day is not None:
+        installments = installments.where(FinancedInstallment.paid_date == day)
+        parts = parts.where(FinancedInstallment.paid_date == day)
+        deposits = deposits.where(FinancingDeposit.deposit_date == day)
+    events = []
+    for paid_date, number, sale, method, bank, reference, amount, customer in await db.execute(union_all(installments, parts)):
+        title, detail = financed_event(number, sale, method, bank, reference)
+        events.append({"date": paid_date, "order": number, "seq": 0, "kind": "income", "label": title,
+                       "detail": f"{customer}{f' · {detail}' if detail else ''}", "amount": amount, "updated_at": None})
+    for deposit_date, number, provider, reference, amount in await db.execute(deposits):
+        events.append({"date": deposit_date, "order": number, "seq": 0, "kind": "income",
+                       "label": f"Depósito {provider} LIQ-{number:05d}", "detail": reference or "",
+                       "amount": amount, "updated_at": None})
+    return events
 
 
 def financed_event(number: int, sale: str | None, method: str | None, bank: str | None, reference: str | None) -> tuple[str, str]:
@@ -145,9 +188,13 @@ async def balance_until(db: AsyncSession, account: CashAccount, day: date) -> De
     refunded = await db.scalar(select(func.coalesce(func.sum(Return.refund_amount), 0)).where(
         Return.account_id == account.id, Return.tenant_id == scope, Return.status == DocumentStatus.CONFIRMED,
         Return.refund_method == "cash", Return.doc_date <= day)) or ZERO
-    financed = await db.scalar(select(func.coalesce(func.sum(FinancedInstallment.paid_amount), 0)).where(
-        FinancedInstallment.account_id == account.id, FinancedInstallment.paid_date <= day,
-        FinancedInstallment.sale_id.in_(select(FinancedSale.id).where(FinancedSale.tenant_id == scope)))) or ZERO
+    amounts = union_all(
+        financed_income(account).where(FinancedInstallment.paid_date <= day)
+        .with_only_columns(FinancedInstallment.paid_amount.label("amount")),
+        part_income(account).where(FinancedInstallment.paid_date <= day).with_only_columns(FinancedInstallmentPart.amount),
+        deposit_income(account).where(FinancingDeposit.deposit_date <= day).with_only_columns(FinancingDeposit.amount_bs),
+    ).subquery()
+    financed = await db.scalar(select(func.sum(amounts.c.amount))) or ZERO
     return account.opening_balance + income + financed - paid - spent - refunded
 
 
@@ -188,10 +235,7 @@ async def account_movements(db: AsyncSession, account: CashAccount, limit: int =
     for day, number, refund_currency, amount, notes, customer in refunds:
         events.append({"date": day, "order": number, "seq": 3, "kind": "outcome", "label": f"Reembolso NC-{number:05d}",
                        "detail": f"{customer} · {refund_currency}{f' · {notes}' if notes else ''}", "amount": amount, "updated_at": None})
-    for day, number, sale, method, bank, reference, amount, customer in await db.execute(financed_income(account)):
-        title, detail = financed_event(number, sale, method, bank, reference)
-        events.append({"date": day, "order": number, "seq": 0, "kind": "income", "label": title,
-                       "detail": f"{customer}{f' · {detail}' if detail else ''}", "amount": amount, "updated_at": None})
+    events.extend(await financing_events(db, account))
     events.sort(key=lambda event: (event["date"], event["seq"], event["order"]))
     today = business_today()  # el saldo «disponible» corta hoy: cobros y pagos futuros no cuentan todavía
     events = [event for event in events if event["date"] <= today]
@@ -286,11 +330,7 @@ async def day_book(db: AsyncSession, account: CashAccount, day: date) -> dict:
     for refund_date, number, refund_currency, amount, notes in refunds:
         movements.append({"date": refund_date, "order": number, "seq": 3, "kind": "outcome", "label": f"Reembolso NC-{number:05d}",
                           "detail": f"{refund_currency}{f' · {notes}' if notes else ''}", "amount": amount})
-    for paid_date, number, sale, method, bank, reference, amount, customer in await db.execute(
-            financed_income(account).where(FinancedInstallment.paid_date == day)):
-        title, detail = financed_event(number, sale, method, bank, reference)
-        movements.append({"date": paid_date, "order": number, "seq": 0, "kind": "income", "label": title,
-                          "detail": f"{customer}{f' · {detail}' if detail else ''}", "amount": amount})
+    movements.extend(await financing_events(db, account, day))
     movements.sort(key=lambda event: (event["seq"], event["order"]))
     closing = await db.scalar(select(CashClosing).where(CashClosing.tenant_id == account.tenant_id,
                                                         CashClosing.account_id == account.id, CashClosing.closing_date == day))

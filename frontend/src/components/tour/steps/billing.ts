@@ -6,7 +6,7 @@ export const billing: Record<string, TourStep[]> = {
     { title: "Almacén de la caja", text: "Almacén", body: "De aquí sale la mercancía. La caja lo recuerda en este equipo y no te deja vender más de lo que hay en ese almacén." },
     { title: "Busca o escanea", text: "Producto o código", body: "Escribe el SKU o el nombre, o pasa el lector de código de barras. Usa ↑ ↓ para elegir, Enter para agregar y Esc para limpiar. Puedes cambiar cantidad y precio en la lista." },
     { title: "Cliente y vendedor", text: "Cliente", body: "Si no eliges a nadie, la venta va a «Consumidor final». Un cliente al mayor paga el precio al mayor. El vendedor que elijas es el que suma la comisión." },
-    { title: "Forma de pago", text: "Forma de pago", body: "Elige cómo pagó. En efectivo te calcula el vuelto; con Pago móvil, transferencia, punto o Zelle pide el banco. Si paga en divisas se suma el IGTF de 3 %. Si tienes financiadoras como Cashea, aparece «Tipo de venta»." },
+    { title: "Forma de pago", text: "Forma de pago", body: "Puedes combinar hasta seis pagos para la venta o la inicial. Agrega otra forma, indica los montos en su moneda y la última cubre el saldo. Si marcas «Cobrar IGTF (3 %)», se suma solo sobre la parte en USD. En efectivo, escribe cuánto recibiste para ver el vuelto de cada pago." },
     { title: "Cobra la venta", text: "Cobrar", body: "Arriba ves el total con IVA, lo que toca cobrar y su valor en Bs a la tasa BCV de hoy. Pulsa este botón o Ctrl+Enter desde cualquier campo." },
     { title: "Cómo vender", body: "1. Escanea o busca cada producto y pulsa Enter.\n2. Elige el cliente si no es consumidor final.\n3. Marca la forma de pago y anota lo recibido.\n4. Pulsa Cobrar y, si quieres, «Ver o imprimir» la nota." },
   ],
@@ -66,6 +66,8 @@ export const billing: Record<string, TourStep[]> = {
   "/cobranzas/cobros": [
     { title: "Cobros", body: "Aquí registras los pagos de tus clientes y ves todos los recibos. Cada cobro se abona a sus notas pendientes y lo que sobre queda a favor del cliente." },
     { title: "Registrar cobro", text: "＋ Registrar cobro", body: "Abre el formulario para anotar un pago en dólares o bolívares, con método, referencia, banco y tasa." },
+    { title: "Depósito de financiadora", text: "＋ Depósito de financiadora", body: "Elige la financiadora y marca las cuotas que cubre la transferencia. Indica la fecha, la cuenta en Bs, el monto recibido y la referencia. Revisa el total y pulsa «Registrar depósito»." },
+    { title: "Historial de depósitos", text: "Depósitos de financiadoras", body: "Debajo de los recibos, abre el número LIQ para revisar las cuotas e imprimir el depósito. Si lo anulas, indica el motivo. Las cuotas volverán a estar por cobrar y el documento seguirá en el historial." },
     { title: "Lista de recibos", selector: "main input[aria-label=\"Buscar cobro\"]", area: true, body: "Busca por recibo, cliente o referencia. Pulsa un recibo para ver el detalle, el comprobante, imprimirlo, editarlo o anularlo." },
     { title: "Comprobante", body: "En el formulario, «Adjuntar comprobante» acepta una foto o PDF del pago. El sistema intenta leer monto, fecha, referencia y banco; revísalos antes de guardar." },
     { title: "Editar o anular", body: "Un cobro se puede editar hasta la fecha límite que indica su detalle. Si lo anulas, las notas que pagaba vuelven a quedar pendientes." },

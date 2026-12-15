@@ -13,11 +13,13 @@ import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, type DataRow } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../../cobranzas/receivables";
+import { DepositForm, depositLabel } from "../../cobranzas/deposits";
 import { casheaLevels, emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type Level, type Terms } from "@/components/financing-terms";
 
 type Num = number | null;
 type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number; levels: Level[] };
 type Summary = {
+  commission_withheld: number; surplus_bs: number;
   id: string; reference: string | null; customer_name: string; sale_date: string; provider: string; base_rate: number;
   level: string | null; provider_ref: string | null;
   price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_usd: number;
@@ -28,6 +30,7 @@ type Summary = {
   gap_loss_binance?: number; rate_change_bcv?: number; rate_change_binance?: number;
 };
 type Installment = {
+  deposit_number: Num; withheld_bs: Num;
   id: string; number: number; due_date: string; amount_usd: number; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
   overdue: boolean;
   payment_method: string | null; bank: string | null; reference: string | null; currency: string | null;
@@ -36,7 +39,7 @@ type Installment = {
 };
 type Detail = Summary & { installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
 type Listing = {
-  sales: Summary[]; totals: { price: number; expected_margin: number; exchange_loss_binance: number; pending_usd: number };
+  sales: Summary[]; totals: Pick<Summary, "price" | "expected_margin" | "exchange_loss_binance" | "pending_usd" | "commission" | "commission_withheld" | "surplus_bs">;
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
 };
 export type Tab = "ventas" | "cuotas" | "productos" | "financiadoras" | "tasas" | "simulador";
@@ -88,6 +91,11 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
           <Metric label="Pérdida vs. Binance" value={usd(listing.totals.exchange_loss_binance)} detail="Lo que valen menos los Bs cobrados al cambiarlos al dólar paralelo" icon="arrow-right-down" tone={listing.totals.exchange_loss_binance > 0 ? "red" : "dark"} />
           <Metric label="Por cobrar" value={usd(listing.totals.pending_usd)} detail={`Hoy ${listing.rates.bcv ? bs(listing.totals.pending_usd * listing.rates.bcv) : "—"} · BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
         </div>
+        <Card className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <p>Comisión esperada <strong>{usd(listing.totals.commission)}</strong></p>
+          <p>Comisión retenida (estimada en depósitos) <strong>{usd(listing.totals.commission_withheld)}</strong></p>
+          {listing.totals.surplus_bs > 0 && <p>Sobrante <strong>{bs(listing.totals.surplus_bs)}</strong></p>}
+        </Card>
         {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}
           onNeedProvider={() => router.push(`${financedSalesPath}/financiadoras`)} />
           : <Button className="justify-self-start" onClick={() => { setCreating(true); setSelected(null); }}><span aria-hidden="true">＋</span> Registrar venta financiada</Button>}
@@ -114,15 +122,14 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
 }
 
 type Pending = { id: string; sale_id: string; number: number; due_date: string; amount_usd: number; customer_name: string; reference: string | null;
-  provider: string; days_overdue: number };
+  provider: string; provider_id: string; days_overdue: number };
 
 function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
   const [rows, setRows] = useState<Pending[]>();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [provider, setProvider] = useState("");
-  const [method, setMethod] = useState("Pago móvil");
+  const [depositing, setDepositing] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
-  const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -131,60 +138,48 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
     return () => controller.abort();
   }, [version]);
   if (!rows) return notice ? <p role="alert" className="notice-error">{notice.text}</p> : <KortexSpinner label="Cargando cuotas…" />;
-  const providers = [...new Set(rows.map((row) => row.provider))];
-  const visible = rows.filter((row) => !provider || row.provider === provider);
+  const providers = new Map(rows.map(row => [row.provider_id, row.provider]));
+  const visible = rows.filter(row => !provider || row.provider_id === provider);
+  const eligible = visible.filter(row => row.number > 0);
   const chosen = visible.filter((row) => picked.has(row.id));
+  const mixed = chosen.some(row => row.provider_id !== chosen[0].provider_id);
   const total = chosen.reduce((sum, row) => sum + Number(row.amount_usd), 0);
   const overdue = visible.filter((row) => row.days_overdue > 0);
   const toggle = (id: string) => setPicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const text = (name: string) => String(form.get(name) ?? "").trim() || null;
-    setBusy(true); setNotice(undefined);
-    try {
-      const result = await api<{ paid: number; already_paid: number; total_bs: number; total_usd: number }>("/financiamiento/cuotas/cobrar", { method: "POST", body: JSON.stringify({
-        ids: chosen.map((row) => row.id), paid_date: form.get("paid_date"), payment_method: method,
-        bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") }) });
-      setNotice({ error: false, text: `${result.paid} ${result.paid === 1 ? "cuota cobrada" : "cuotas cobradas"}: ${usd(result.total_usd)} (${bs(result.total_bs)}).`
-        + (result.already_paid ? ` ${result.already_paid} ya estaban cobradas por otra persona.` : "") });
-      setPicked(new Set()); setVersion((value) => value + 1);
-    } catch (reason) { setNotice({ error: true, text: (reason as Error).message }); } finally { setBusy(false); }
-  }
+  if (depositing) return <DepositForm providerId={chosen[0]?.provider_id} preselected={chosen.map(row => row.id)}
+    onClose={() => setDepositing(false)} onSaved={() => {
+      setDepositing(false); setPicked(new Set()); setProvider("");
+      setNotice({ error: false, text: "Depósito registrado. Puedes verlo en Cobros." });
+      setVersion(value => value + 1); window.scrollTo({ top: 0 });
+    }} />;
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2>Cuotas por cobrar</h2>
         <p className="text-sm text-muted">{visible.length} pendientes por {usd(visible.reduce((sum, row) => sum + Number(row.amount_usd), 0))}
           {overdue.length > 0 && <> · <span className="font-semibold text-crimson">{overdue.length} vencidas por {usd(overdue.reduce((sum, row) => sum + Number(row.amount_usd), 0))}</span></>}</p></div>
-      {providers.length > 1 && <select className="field w-auto" aria-label="Financiadora" value={provider} onChange={(event) => { setProvider(event.target.value); setPicked(new Set()); }}>
-        <option value="">Todas las financiadoras</option>{providers.map((name) => <option key={name}>{name}</option>)}</select>}
+      {providers.size > 1 && <select className="field w-auto max-w-full" aria-label="Financiadora" value={provider} onChange={(event) => { setProvider(event.target.value); setPicked(new Set()); }}>
+        <option value="">Todas las financiadoras</option>{Array.from(providers, ([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}
     </div>
-    {chosen.length > 0 && <form className="grid gap-3 rounded-xl border border-line p-3" onSubmit={submit}>
-      <p className="font-semibold">Cobrar {chosen.length} {chosen.length === 1 ? "cuota" : "cuotas"} por {usd(total)}{rates.bcv ? ` (hoy ${bs(total * rates.bcv)})` : ""}</p>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required max={businessDate()} defaultValue={businessDate()} /></label>
-        <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
-          {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
-        {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-batch-banks" required />
-          <datalist id="kortex-batch-banks">{(method === "Zelle" ? banksUs : banksVe).map((value) => <option key={value} value={value} />)}</datalist></label>}
-        <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
-        <Button type="submit" disabled={busy}>{busy ? "Guardando…" : "Marcar cobradas"}</Button>
-      </div>
-      <p className="text-xs text-muted">Cada cuota se cobra por su monto en USD a la tasa BCV de la fecha elegida.</p>
-    </form>}
+    {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+    {chosen.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3">
+      <p className="font-semibold">{chosen.length} {chosen.length === 1 ? "cuota" : "cuotas"} por {usd(total)}{rates.bcv ? ` (hoy ${bs(total * rates.bcv)})` : ""}</p>
+      {mixed ? <p className="notice-error" role="alert">Elige cuotas de una sola financiadora para registrar el depósito.</p>
+        : <Button onClick={() => setDepositing(true)}>Cobrar con un depósito</Button>}
+    </div>}
     {visible.length ? <div className="overflow-x-auto"><table className="data-table">
-      <thead><tr><th><input type="checkbox" className="size-5" aria-label="Elegir todas" checked={chosen.length === visible.length}
-        onChange={(event) => setPicked(new Set(event.target.checked ? visible.map((row) => row.id) : []))} /></th>
+      <thead><tr><th><input type="checkbox" className="size-5" aria-label="Elegir todas" disabled={!eligible.length}
+        checked={eligible.length > 0 && chosen.length === eligible.length}
+        onChange={(event) => setPicked(new Set(event.target.checked ? eligible.map((row) => row.id) : []))} /></th>
         <th>Vence</th><th>Cliente</th><th>Cuota</th><th>Financiadora</th><th className="text-right">USD</th><th className="text-right">Bs hoy</th></tr></thead>
       <tbody>{visible.map((row) => <tr key={row.id} className={cn(picked.has(row.id) && "bg-brand-soft")}>
-        <td><input type="checkbox" className="size-5" aria-label={`Elegir cuota de ${row.customer_name}`} checked={picked.has(row.id)} onChange={() => toggle(row.id)} /></td>
+        <td>{row.number > 0 ? <input type="checkbox" className="size-5" aria-label={`Elegir cuota ${row.number} de ${row.customer_name}`} checked={picked.has(row.id)} onChange={() => toggle(row.id)} />
+          : <small className="text-muted">Cobrar en la venta</small>}</td>
         <td className={cn("whitespace-nowrap", row.days_overdue > 0 && "font-semibold text-crimson")}>{localDate(row.due_date)}
           {row.days_overdue > 0 && <small className="block">{row.days_overdue} {row.days_overdue === 1 ? "día" : "días"} de atraso</small>}</td>
         <td>{row.customer_name}{row.reference && <small className="block text-muted">{row.reference}</small>}</td>
         <td>{row.number === 0 ? "Inicial" : row.number}</td><td>{row.provider}</td>
         <td className="text-right">{usd(row.amount_usd)}</td><td className="text-right whitespace-nowrap">{rates.bcv ? bs(row.amount_usd * rates.bcv) : "—"}</td>
       </tr>)}</tbody></table></div> : <p className="empty">No hay cuotas pendientes.</p>}
-    {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
   </Card>;
 }
 
@@ -218,9 +213,12 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
         <p className="text-sm text-muted">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
-          {sale.commission ? ` · Comisión ${usd(sale.commission)}` : ""}</p></div>
+          {` · Comisión esperada ${usd(sale.commission)} · Comisión retenida (estimada) ${usd(sale.commission_withheld)}`}
+          {sale.surplus_bs > 0 && ` · Sobrante ${bs(sale.surplus_bs)}`}</p></div>
       <div className="flex gap-2">
-        <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>
+        {sale.installments.some(item => item.deposit_number != null)
+          ? <small className="text-muted">Para eliminar la venta, anula primero sus depósitos.</small>
+          : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>}
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
       </div>
     </div>
@@ -247,13 +245,16 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         <td className="text-right whitespace-nowrap">{usd(item.amount_usd)}</td>
         {item.paid_date ? <>
           <td className="whitespace-nowrap">{localDate(item.paid_date)}<small className="block text-muted">{item.currency === "USD" ? "En divisas" : bs(item.paid_bs)}</small>
+            {item.deposit_number != null && <small className="block font-semibold">{depositLabel(item.deposit_number)}
+              {item.withheld_bs != null && (item.withheld_bs < 0 ? ` · Sobrante ${bs(-item.withheld_bs)}` : ` · Retención estimada ${bs(item.withheld_bs)}`)}</small>}
             {item.payment_method && <small className="block text-muted">{[item.payment_method, item.bank, item.reference && `Ref. ${item.reference}`].filter(Boolean).join(" · ")}</small>}</td>
           <td className="text-right">{number(item.bcv_rate, 4)}</td><td className="text-right">{usd(item.usd_bcv)}</td>
           <td className="text-right text-crimson">{usd(item.differential)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_bcv)} <small className="text-muted">{pct(item.margin_bcv_pct)}</small></td>
           <td className="text-right">{number(item.binance_rate, 2)}</td><td className="text-right">{usd(item.usd_binance)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
-          <td><Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button></td>
+          <td>{item.deposit_number != null ? <small className="text-muted">Anular desde Cobros</small>
+            : <Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button>}</td>
         </> : <><td><Button variant={paying === item.id ? "default" : "outline"} disabled={busy} onClick={() => setPaying(item.id)}>Cobrar</Button></td>
           <td colSpan={8} className="text-sm text-muted">Pendiente</td></>}
       </tr>)}</tbody>

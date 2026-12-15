@@ -11,6 +11,7 @@ import { useSession } from "@/components/layout/session";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { api, receivablesPath } from "@/lib/api";
 import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+import { DepositDetail, DepositForm, DepositList } from "./deposits";
 
 type View = "resumen" | "notas" | "cobros" | "estado";
 type Open = { id: string; number: string; customer_id: string; customer: string; doc_date: string; due_date: string; total: number; paid: number; balance: number; days_overdue: number; bucket: string };
@@ -40,6 +41,11 @@ const dateTime = (value: string) => new Date(value).toLocaleString("es-VE", { da
 
 export function ReceivablesPage({ view }: { view: View }) {
   const router = useRouter();
+  const session = useSession();
+  const deposits = view === "cobros" && session.role !== "sales_rep" &&
+    (session.modules.includes("facturacion") || session.modules.includes("finanzas"));
+  const [deposit, setDeposit] = useState<string | null>(null);
+  const [depositVersion, setDepositVersion] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>();
   const [data, setData] = useState<Summary>();
   const [receipts, setReceipts] = useState<Receipt[]>();
@@ -52,7 +58,10 @@ export function ReceivablesPage({ view }: { view: View }) {
     if (view === "cobros" && url !== window.location.pathname + window.location.search) window.history.pushState(null, "", url);
   };
   useEffect(() => {
-    const sync = () => setDetailState(new URLSearchParams(window.location.search).get("recibo"));
+    const sync = () => {
+      setDeposit(null);
+      setDetailState(new URLSearchParams(window.location.search).get("recibo"));
+    };
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
   }, []);
@@ -87,7 +96,11 @@ export function ReceivablesPage({ view }: { view: View }) {
   return <main className="workspace grid gap-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2>{{ resumen: "Resumen", notas: "Notas por cobrar", cobros: "Cobros", estado: "Estado de cuenta" }[view]}</h2>
-      {view === "cobros" && !form && <Button onClick={() => { setForm({}); setSaved(""); setDetail(null); }}><span aria-hidden="true">＋</span> Registrar cobro</Button>}
+      {view === "cobros" && !form && deposit !== "new" && <div className="flex flex-wrap gap-2">
+        <Button onClick={() => { setForm({}); setSaved(""); setDetail(null); setDeposit(null); }}><span aria-hidden="true">＋</span> Registrar cobro</Button>
+        {deposits && <Button variant="outline" onClick={() => { setDeposit("new"); setDetail(null); setSaved(""); }}>
+          <span aria-hidden="true">＋</span> Depósito de financiadora</Button>}
+      </div>}
     </div>
     {error && <p role="alert" className="notice-error">{error}</p>}
     {saved && <p role="status" className="notice-ok">{saved}</p>}
@@ -98,9 +111,17 @@ export function ReceivablesPage({ view }: { view: View }) {
       onApplied={(message) => { setSaved(message); setError(""); reload(); }}
       onNew={(invoice) => router.push(`${receivablesPath}/cobros?nota=${invoice.id}`)} />}
     {view === "cobros" && <>
+      {deposits && deposit === "new" && <DepositForm onClose={() => setDeposit(null)} onSaved={id => {
+        setDeposit(id); setDepositVersion(v => v + 1); setSaved("Depósito registrado."); window.scrollTo({ top: 0 });
+      }} />}
+      {deposits && deposit && deposit !== "new" && <DepositDetail key={deposit} id={deposit} onClose={() => setDeposit(null)}
+        onCancelled={() => { setDeposit(null); setDepositVersion(v => v + 1); setSaved("Depósito anulado. Sus cuotas vuelven a estar por cobrar."); }} />}
       {detail && !form && <PaymentDetail id={detail} version={version} onClose={() => setDetail(null)} onCancel={cancel}
         onEdit={(edit) => { setForm({ customer: edit.customer_id, edit }); setSaved(""); }} />}
-      <Receipts receipts={receipts} selected={detail} onOpen={(id) => { setDetail(id); setForm(null); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+      <Receipts receipts={receipts} selected={detail} onOpen={(id) => { setDeposit(null); setDetail(id); setForm(null); setSaved(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+      {deposits && <DepositList key={depositVersion} onOpen={id => {
+        setDeposit(id); setDetail(null); setForm(null); setSaved(""); window.scrollTo({ top: 0, behavior: "smooth" });
+      }} />}
     </>}
     {view === "estado" && <StatementView customers={customers} version={version} />}
   </main>;

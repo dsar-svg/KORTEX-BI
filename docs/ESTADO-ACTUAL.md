@@ -207,9 +207,16 @@ Se validaron en una base aislada con migraciones hasta 0029 las seis pruebas int
 
 La caja valida moneda y tasa, conserva los datos del pago para reintentos y reconoce condiciones anteriores sin `tender`. Las cuotas en USD buscan la cuenta de su moneda. Si la empresa carece de cuentas activas en esa moneda se conserva la modalidad sin Tesorería. El cambio aplica al registrar cobros nuevos. Los cobros históricos sin cuenta requieren conciliación.
 
-### Lo próximo: depósitos de financiadora y pago mixto (antes de Reportes)
+### Depósitos de financiadora y pago mixto (antes de Reportes)
 
-Tarea 1 completada. Se verificó el ciclo 0029 → 0030 → 0029 → 0030 en una base de prueba con 31 cuotas y 73 documentos. Continúa la tarea 2, reparto de depósitos y cálculo de margen. El registro de depósitos en pantalla se incorpora en la tarea 6.
+Las 11 tareas del plan están hechas. Se verificó el ciclo 0029 → 0030 → 0029 → 0030 en una base de prueba con 31 cuotas y 73 documentos.
+
+- **Depósitos (`/api/depositos`):** en Cobros, «＋ Depósito de financiadora» marca las cuotas que cubre una transferencia de Cashea. La vista previa muestra el bruto esperado a la tasa BCV, la retención estimada y la comisión configurada, y avisa si la retención supera la comisión en más de 2 puntos. El depósito recibe un número `LIQ-`, entra como un solo ingreso en Caja y bancos y se puede anular con motivo. Al anularlo, las cuotas vuelven a estar por cobrar. Un usuario sin permiso de márgenes no ve bruto, retención ni comisión.
+- **Margen con la comisión real:** el margen de la venta financiada usa lo que la financiadora retuvo en los depósitos, no solo la comisión configurada.
+- **Venta rápida con varias formas de pago:** hasta seis pagos por venta o por inicial, cada uno en su moneda y su cuenta. La última forma se llena sola con lo que falta. El IGTF (3 %) es opcional, solo sobre la parte en USD, y queda guardado en `igtf_base` de la nota. Se acepta una diferencia de 1 céntimo por redondeo en Bs.
+- **Demo:** depósitos semanales de muestra de Cashea y Krece, con unas cuotas vencidas sin depositar.
+
+Verificado el 15 dic. 2026: los seis smokes, las autopruebas y TypeScript pasan. En el navegador se registró y anuló un depósito desde Cobros y se revisó la caja con tres formas de pago a 375 px, sin desborde.
 
 El cliente pide sobre todo dos cosas: saber cuánto pierde por vender financiado y cuadrar los cobros con Cashea. Por eso esto va antes que Reportes y Fiscal.
 
@@ -255,7 +262,7 @@ Pendientes de Ventas financiadas y migración:
 3. **Estado de cuenta de la venta financiada,** con impresión, PDF y Excel.
 4. **Opcional:** cuotas fijas en Bs por financiadora, si alguna trabaja así.
 5. **API de órdenes de Cashea.** Pedir a Cashea acceso como integrador (documentación de órdenes en tienda y sandbox) para crear la orden con QR desde la caja y recibir nivel, inicial y cuotas sin copiarlos.
-6. **Inicial en pago mixto** (parte en USD y parte en Bs): hoy la inicial se cobra con una sola forma de pago.
+6. ~~**Inicial en pago mixto**~~ — hecho con la venta rápida de varias formas de pago. Los depósitos de financiadora también están hechos (ver arriba). El importador del reporte de Cashea (punto 1) podrá crear esos depósitos.
 7. **Probar la migración con un Excel real de Treinta** y ajustar los sinónimos de columnas.
 
 Preguntas para el cliente sobre Cashea (próxima reunión):
@@ -282,6 +289,57 @@ Pendientes de Análisis (anotados el 14/12/2026; van después de administración
    - temporada;
    - agrupar la sugerencia por proveedor para armar la orden de compra.
 
+### Planes, complementos y precios nuevos (anotado el 15/12/2026, sin empezar)
+
+El usuario definió planes, complementos y precios nuevos. Nada está aplicado en el código. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
+
+- **KÓRTEX ERP** (Operación y Análisis): $105, $210 y $375 al mes.
+- **KÓRTEX Conectado** (solo Análisis sobre el ERP del cliente): $69, $139 y $249. Solo para Odoo y fuera de la landing.
+- **Complementos:**
+  - Ventas financiadas en Pulso: $45;
+  - Mayor y detal: $30;
+  - usuario extra: $8;
+  - razón social extra: $25;
+  - paquete de IA: $20 por cada 1,000 consultas.
+- Las empresas existentes conservan Mayor y detal sin costo.
+
+**Cuándo:** después de integrar los depósitos de financiadora y el pago mixto, y antes de lanzar la nueva landing. Las tareas 3, 4 y 6 cambian quién ve Ventas financiadas y Mayor y detal, así que no conviene hacerlas mientras se trabaja en esas pantallas.
+
+Pendientes, en orden:
+
+1. **Tipo de producto por empresa** (ERP o Conectado), con un catálogo de precios para cada uno en `plans.py`. Hoy hay uno solo.
+2. **Reasignar los módulos de Operación por plan:**
+   - Pulso: Facturación, Venta rápida, Clientes, Cuentas por cobrar, Compras, Devoluciones, Caja y bancos.
+   - Brújula y Estratega: además Comisiones, varios almacenes y FIFO o LIFO.
+
+   Hoy `PULSO_MODULES` le da toda la Operación a todos los planes. Primero revisar qué módulo protege a Compras, Comisiones y Ventas financiadas.
+3. **Complementos por empresa:** un modelo nuevo, activable desde la consola de administración. Los complementos suman a los límites del plan. Hoy no existe nada de esto.
+4. **Canal único por empresa.**
+   - Sin el complemento Mayor y detal, la empresa elige mayor o detal.
+   - Se ocultan el segundo precio, las listas de precios, el canal del almacén y la comparación entre canales.
+   - Las empresas existentes quedan con el complemento activo y sin costo.
+5. **Aplicar `warehouse_limit`:** Pulso tiene 1 almacén, o 2 con el complemento Mayor y detal. El campo existe pero no se usa.
+6. **Separar operación y análisis de Ventas financiadas.** Pulso con el complemento solo registra cuotas y depósitos. La pérdida cambiaria y el margen real quedan para Brújula y Estratega.
+7. **Roles en Pulso:** solo administrador. Revisar `team.py`.
+8. **Tope de consultas del agente IA.**
+   - Brújula: 100 al mes. Estratega: 2,000 al mes. Máximo 100 por usuario al día.
+   - Contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro.
+   - El paquete de IA suma 1,000 consultas al mes.
+
+   Hoy la IA es ilimitada y la API key es de KÓRTEX.
+9. **Errores 429 de OpenAI:** mostrar «intenta en un minuto». Configurar un límite de gasto mensual en OpenAI.
+10. **Sincronización de Conectado en horario laboral:** Estratega cada 30 minutos de 7 a. m. a 7 p. m., más una vez de madrugada. Revisar dónde se programa, porque `sync_minutes` no se usa en el backend.
+11. **Importar el historial de ventas de 12 meses** en la migración inicial.
+12. **Cotizador de setup** (`erp-setup-quote.tsx`): precios de KÓRTEX ERP de $350, $650 y $1,250, con extras, cuotas, descuento anual y la diferencia al cambiar de plan.
+13. **Landing:** nueva tabla de planes, complementos, funciones «próximamente» y nueva tabla de setup. Quitar «Sin sistema» y no mostrar Conectado.
+14. **Página `/suscripcion`:** plan, complementos activos y uso de la IA en el mes.
+15. **Funciones «próximamente» de Estratega:** consolidado de varias empresas, presupuesto contra lo real, metas por vendedor y por sucursal, y bitácora de cambios.
+16. **Servidor:**
+    - backup externo de Postgres desde Coolify a S3, con una prueba de restauración al mes;
+    - `EXECUTIONS_DATA_PRUNE` de 7 días en n8n;
+    - monitoreo de caídas, RAM y disco.
+
+El análisis del detal por hora y día y el modelo de reposición siguen en «Pendientes de Análisis».
 
 ## Detalles conocidos sin resolver
 

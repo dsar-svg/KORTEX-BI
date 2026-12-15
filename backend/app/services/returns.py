@@ -140,7 +140,7 @@ async def ensure_credit_backed(db: AsyncSession, invoice_id: UUID, exclude_retur
     """No se puede retirar el respaldo (un cobro, una devolución anterior o un crédito recibido) de un
     saldo a favor que otra devolución ya reembolsó o aplicó a otra nota."""
     invoice = await db.get(SalesDocument, invoice_id)
-    original = totals(await lines_of(db, invoice_id), invoice.igtf_applies, invoice.exchange_rate)
+    original = totals(await lines_of(db, invoice_id), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
     returns_query = select(Return).where(Return.invoice_id == invoice_id, Return.status == DocumentStatus.CONFIRMED)
     if exclude_return_id is not None:
         returns_query = returns_query.where(Return.id != exclude_return_id)
@@ -223,7 +223,7 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
         return_line.commission_profit = snapshot["profit"]
         return_line.commission_amount = snapshot["commission"]
         lines.append(return_line)
-    original = totals(list(original_lines.values()), invoice.igtf_applies, invoice.exchange_rate)
+    original = totals(list(original_lines.values()), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
     prior_returns = list(await db.scalars(select(Return).where(
         Return.invoice_id == invoice.id, Return.status == DocumentStatus.CONFIRMED)))
     prior_totals = {"subtotal": sum((item.subtotal for item in prior_returns), ZERO),
@@ -288,7 +288,7 @@ async def allocated_credit(db: AsyncSession, item: Return) -> Decimal:
     """Crédito disponible: limitado al respaldo vigente de la nota origen (si se anuló un cobro que
     lo respaldaba, deja de estar disponible aunque el monto guardado no haya cambiado)."""
     invoice = await db.get(SalesDocument, item.invoice_id)
-    original = totals(await lines_of(db, item.invoice_id), invoice.igtf_applies, invoice.exchange_rate)
+    original = totals(await lines_of(db, item.invoice_id), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
     used = await db.scalar(select(func.coalesce(func.sum(ReturnAllocation.amount_usd), 0))
                            .where(ReturnAllocation.return_id == item.id)) or ZERO
     prior = await db.scalar(select(func.coalesce(func.sum(Return.total), 0)).where(
@@ -408,4 +408,11 @@ if __name__ == "__main__":  # autoprueba del redondeo acumulativo y del saldo a 
     assert credit_delta(Decimal("50"), Decimal("-10")) == Decimal("10")   # mitad deuda, mitad saldo a favor
     assert credit_delta(Decimal("0"), Decimal("-23.20")) == Decimal("23.20")
     assert credit_delta(Decimal("-30"), Decimal("-50")) == Decimal("20")  # ya tenía 30 a favor
+    pair = [line(2, 50, tax=0)]
+    partial = totals(pair, True, Decimal(1), igtf_base=Decimal("50"))
+    assert partial["igtf"] == Decimal("1.50")
+    half = cumulative_amounts({UUID(int=1): Decimal(1)}, pair, {}, {"subtotal": ZERO, "tax": ZERO, "igtf": ZERO}, partial)
+    assert half["igtf"] == Decimal("0.75") and half["total"] == Decimal("50.75")
+    assert totals(pair, True, Decimal(1), ZERO)["igtf"] == ZERO
+    assert totals(pair, False, Decimal(1), Decimal(50))["igtf"] == ZERO
     print("ok")

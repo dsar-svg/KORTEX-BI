@@ -72,7 +72,7 @@ async def invoices(db: AsyncSession, tenant_id: UUID, today: date, customer_id: 
                                              .where(ReturnAllocation.document_id.in_(ids)).group_by(ReturnAllocation.document_id))).all())
     rows = []
     for document, customer in documents:
-        total = totals(lines[document.id], document.igtf_applies, document.exchange_rate)["total"]
+        total = totals(lines[document.id], document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]
         # el saldo a favor deja de estar pendiente cuando se reembolsa en caja (+ refunded) o se aplica a otra nota (+ used_elsewhere)
         balance = (total - paid.get(document.id, ZERO) - returned.get(document.id, ZERO) + refunded.get(document.id, ZERO)
                    + used_elsewhere.get(document.id, ZERO) - received_credit.get(document.id, ZERO))
@@ -134,8 +134,15 @@ def usd_of(currency: str, amount: Decimal, rate: Decimal) -> Decimal:
 async def register_payment(db: AsyncSession, tenant_id: UUID, customer_id: UUID, paid_date: date, today: date, currency: str,
                            amount: Decimal, rate: Decimal, method: str, reference: str | None = None, notes: str | None = None,
                            bank: str | None = None, allocations: list[tuple[UUID, Decimal]] | None = None,
-                           source_document_id: UUID | None = None, account_id: UUID | None = None) -> Payment:
+                           source_document_id: UUID | None = None, account_id: UUID | None = None, *,
+                           till_usd: Decimal | None = None) -> Payment:
     amount_usd = usd_of(currency, amount, rate)
+    if till_usd is not None:
+        # La caja redondea los Bs acumulados y ajusta el último abono por la tolerancia del total.
+        # Guardar el mismo equivalente en recibo y abono evita saldo a favor por redondeo.
+        if source_document_id is None or allocations != [(source_document_id, till_usd)] or abs(till_usd - amount_usd) > 2 * CENT:
+            raise DocumentError("El abono de caja no corresponde al importe cobrado.")
+        amount_usd = till_usd
     await lock_tenant(db, tenant_id)  # los saldos se leen ya bloqueados: dos cobros no pagan dos veces la misma nota
     from app.services.treasury import resolve_account  # import local: evita el ciclo con receivables
 

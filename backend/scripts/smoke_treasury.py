@@ -154,6 +154,38 @@ ok(c.post("/cxc/cobros", json={"customer_id": customer["id"], "paid_date": TODAY
    "cobro Bs con banco sin cuenta registrada")
 check("un banco sin coincidencia queda sin asignar", balance(bank["id"]) == bank_before, balance(bank["id"]))
 
+print("Depósito de financiadora")
+deposit_bank = ok(c.post("/tesoreria/cuentas", json={"name": f"Banco LIQ {RUN}", "kind": "bank", "currency": "VES",
+                                                    "opening_balance": 0}), "banco exclusivo para depósitos")["id"]
+provider = ok(c.post("/financiamiento/proveedores", json={"name": f"Cashea {RUN}", "commission_pct": 5,
+                                                         "down_payment_pct": 20, "installments": 2, "interval_days": 14}),
+              "financiadora de prueba")
+sale = ok(c.post("/financiamiento/ventas", json={
+    "provider_id": provider["id"], "customer_name": f"Tesoro {RUN}", "sale_date": TODAY, "down_payment": 20,
+    "installments": 2, "lines": [{"product_name": "Equipo", "quantity": 1, "unit_price": 100, "unit_cost": 70}]}),
+    "venta manual con dos cuotas")
+detail = ok(c.get(f"/financiamiento/ventas/{sale['id']}"), "consultar cuotas")
+ids = [item["id"] for item in detail["installments"] if item["number"] > 0]
+check("dos cuotas sin la inicial", len(ids) == 2, ids)
+deposit = ok(c.post("/depositos", json={"provider_id": provider["id"], "deposit_date": TODAY, "account_id": deposit_bank,
+                                       "amount_bs": 1000, "reference": RUN, "installment_ids": ids}), "depositar Bs 1.000")
+if deposit:
+    history_url = f"/tesoreria/cuentas/{deposit_bank}/movimientos"
+    day_url = f"/tesoreria/cierre?account_id={deposit_bank}&day={TODAY}"
+    history = ok(c.get(history_url), "historial del depósito")
+    book = ok(c.get(day_url), "cierre del día del depósito")
+    label = f"Depósito {provider['name']} LIQ-{deposit['number']:05d}"
+    for source, rows in (("historial", history["movements"]), ("cierre", book["movements"])):
+        check(f"un solo ingreso neto en {source}", len(rows) == 1 and rows[0]["label"] == label
+              and rows[0]["kind"] == "income" and rows[0]["amount"] == 1000 and rows[0]["detail"] == RUN, rows)
+    balances = (balance(deposit_bank), history["balance"], book["expected_end"])
+    check("saldo, historial y cierre suman Bs 1.000", balances == (1000, 1000, 1000), balances)
+    ok(c.post(f"/depositos/{deposit['id']}/anular", json={"reason": "Prueba de tesorería"}), "anular depósito")
+    book = ok(c.get(day_url), "cierre tras anular")
+    history = ok(c.get(history_url), "historial tras anular")
+    check("anular retira el ingreso y restablece los saldos", not book["movements"] and not history["movements"]
+          and balance(deposit_bank) == history["balance"] == book["expected_end"] == 0, (history, book))
+
 print("Aislamiento entre empresas")
 other = httpx.Client(base_url=API, timeout=120)
 ok(other.post("/auth/login", json={"email": "dueno@techcore.kortex.com", "password": os.environ.get("KORTEX_PASSWORD", "Demo1234!")}),

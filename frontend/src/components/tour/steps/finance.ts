@@ -35,7 +35,7 @@ export const finance: Record<string, TourStep[]> = {
 
   "/finanzas/ventas-financiadas/cuotas": [
     { title: "Cuotas por cobrar",
-      body: "Todas las cuotas pendientes de tus ventas financiadas, incluida la inicial, ordenadas por vencimiento. Puedes cobrar varias de una vez con un solo depósito." },
+      body: "Aquí ves los pendientes por vencimiento. Para cobrar una inicial o un pago individual, abre la venta y pulsa «Cobrar» en la cuota." },
     { title: "Resumen de pendientes", text: "Cuotas por cobrar",
       body: "Debajo del título ves cuántas cuotas faltan y por cuánto. Las vencidas salen en rojo. Si trabajas con varias financiadoras, puedes filtrar por una." },
     { title: "Vencimiento", text: "Vence",
@@ -45,7 +45,7 @@ export const finance: Record<string, TourStep[]> = {
     { title: "Elegir cuotas", selector: "main input[aria-label='Elegir todas']",
       body: "Marca las cuotas que vas a cobrar, una por una o todas con esta casilla. Arriba aparece el total a cobrar." },
     { title: "Cobrar con un depósito",
-      body: "1. Marca las cuotas que entraron en el mismo depósito.\n2. Elige la fecha de cobro, la forma de pago y, si aplica, el banco y la referencia.\n3. Pulsa «Marcar cobradas»." },
+      body: "1. Marca cuotas de una sola financiadora y pulsa «Cobrar con un depósito».\n2. Indica la fecha, la cuenta en Bs, el monto recibido y la referencia.\n3. Compara la retención estimada con la comisión configurada y pulsa «Registrar depósito». En Cobros puedes consultar o anular el documento LIQ." },
   ],
 
   "/finanzas/ventas-financiadas/productos": [

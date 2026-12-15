@@ -3,11 +3,17 @@
 Uso (con la API y el frontend corriendo): python scripts/smoke_financing.py
 Variables: KORTEX_API (por defecto http://localhost:3000/api), KORTEX_EMAIL, KORTEX_PASSWORD.
 Crea su propia financiadora, cuenta, producto y cliente con un sufijo único.
+Depósitos requiere un dueño con cupo para crear dos usuarios de prueba.
 """
 import os
+import re
 import sys
 import uuid
-from datetime import date
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from threading import Barrier
 
 import httpx
 
@@ -153,6 +159,232 @@ ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][0]['id']}", json={"p
 refused(c.delete(f"/financiamiento/ventas/{manual['id']}"), "no se borra una venta manual con cobros")
 ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][0]['id']}", json={"paid_date": None}), "deshacer ese cobro")
 ok(c.delete(f"/financiamiento/ventas/{manual['id']}"), "borrar la venta manual sin cobros")
+
+
+def frozen_margin():
+    # Simular una corrección del BCV sin modificar el histórico compartido.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from app.services.financing import Installment, margin
+    finally:
+        sys.path.pop(0)
+
+    day = date.today()
+    item = Installment(1, day, Decimal(100), Decimal(9000), day, Decimal(10000),
+                       currency="VES", withheld_bs=Decimal(400), deposit_rate=Decimal(100))
+    for current in (100, 150):
+        result = margin(Decimal(100), Decimal(70), Decimal(5), Decimal(90), day, [item],
+                        lambda _: Decimal(current), lambda _: Decimal(120), today=day)
+        summary = result["summary"]
+        check(f"BCV consultado a {current}: margen $26 y pérdida Binance $16 sobre el neto a tasa congelada",
+              result["installments"][0]["bcv_rate"] == 100 and summary["commission_withheld"] == 4
+              and summary["margin_bcv"] == 26 and summary["exchange_loss_binance"] == 16
+              and summary["margin_binance"] == 10, summary)
+
+
+def login_member(client, role, modules):
+    companies = c.get("/auth/me").json().get("companies", [])
+    credentials = {"email": f"{role}-{RUN}@prueba.invalid", "password": uuid.uuid4().hex}
+    member = {**credentials, "full_name": f"Prueba {role} {RUN}", "role": role, "allowed_modules": modules,
+              "can_view_margins": False, "company_warehouses": {str(row["id"]): [] for row in companies} or None}
+    if role == "sales_rep":
+        member["erp_salesperson_name"] = f"Vendedor {RUN}"
+    created = c.post("/team", json=member)
+    check(f"crear {role}", created.status_code == 201, created.status_code)
+    if created.status_code != 201:
+        return None
+    ok(client.post("/auth/login", json=credentials), f"login {role}")
+    return created.json()
+
+
+def reduced(response, label):
+    def sensitive_keys(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key.startswith(("withheld", "expected_commission", "commission", "difference", "surplus", "margin", "gross", "bcv_rate")):
+                    yield key
+                yield from sensitive_keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from sensitive_keys(child)
+
+    data = ok(response, label)
+    leaked = set(sensitive_keys(data))
+    check(f"{label} sin datos de margen", response.status_code == 200 and not leaked, leaked)
+    return data
+
+
+def deposits(collections, seller):
+    collector = login_member(collections, "area_manager", ["facturacion"])
+    vendor = login_member(seller, "sales_rep", ["finanzas"])
+    if not collector or not vendor:
+        return
+    name = f"Banco depósitos {RUN}".ljust(120, "X")
+    account = ok(c.post("/tesoreria/cuentas", json={"name": name, "kind": "bank", "currency": "VES",
+                                                    "opening_balance": 0}), "cuenta VES de 120 caracteres")
+    sale = ok(c.post("/financiamiento/ventas", json={
+        "provider_id": provider["id"], "customer_name": f"Depósitos {RUN}", "reference": f"DEP-{RUN}",
+        "sale_date": TODAY, "down_payment": 40, "installments": 3,
+        "lines": [{"product_name": "Equipo", "quantity": 1, "unit_price": 100, "unit_cost": 70}]}),
+        "venta de $100 con inicial de $40 y tres cuotas de $20")
+    path = f"/financiamiento/ventas/{sale['id']}"
+    initial, *parts = c.get(path).json()["installments"]
+    ids = [part["id"] for part in parts]
+    pending = f"/depositos/cuotas?provider_id={provider['id']}"
+
+    def available(expected):
+        rows = reduced(collections.get(pending), "cuotas de cobranzas")
+        check("solo cuotas pendientes de la venta, sin inicial",
+              sorted(row["id"] for row in rows if row["sale_id"] == sale["id"]) == sorted(expected)
+              and all(row["number"] >= 1 for row in rows))
+
+    options = reduced(collections.get("/depositos/opciones"), "opciones de cobranzas")
+    if not options:
+        return
+    accounts = {row["id"]: row["name"] for row in options["accounts"]}
+    check("opciones incluye la financiadora y el banco VES, excluye el USD",
+          any(row["id"] == provider["id"] for row in options["providers"])
+          and accounts.get(account["id"]) == name and usd_bank["id"] not in accounts)
+    available(ids)
+    cent = Decimal("0.01")
+    bcv = Decimal(str(rate))
+    gross = 2 * (20 * bcv).quantize(cent, ROUND_HALF_UP)
+    fee = (2 * bcv).quantize(cent, ROUND_HALF_UP)
+    received = gross - fee
+    preview = {"provider_id": provider["id"], "deposit_date": TODAY, "amount_bs": str(received),
+               "installment_ids": ids[:2]}
+    body = {**preview, "account_id": account["id"], "reference": f"LIQ-{RUN}", "notes": "Prueba de depósito"}
+    full = ok(c.post("/depositos/vista-previa", json=preview), "vista previa del dueño")
+    check("bruto, diferencia y comisión configurada sobre dos de tres cuotas",
+          full.get("total_usd") == 40 and full.get("bcv_rate") == rate and full.get("gross_bs") == float(gross)
+          and full.get("received_bs") == float(received) and full.get("difference_bs") == float(fee)
+          and abs(float(full.get("expected_commission_bs", -1)) - float(10 * bcv / 3)) <= 0.01
+          and full.get("surplus_bs") == 0 and "difference_pct" in full, full)
+    limited = reduced(collections.post("/depositos/vista-previa", json=preview), "vista previa de cobranzas")
+    check("cobranzas ve USD y recibido", limited.get("total_usd") == 40 and limited.get("received_bs") == float(received))
+    missing = c.post("/depositos", json={**body, "deposit_date": "2000-01-03"})
+    check("sin tasa devuelve 422 con la fecha", missing.status_code == 422 and "03/01/2000" in missing.text, missing.text)
+    for label, change in [
+        ("cuenta USD", {"account_id": usd_bank["id"]}), ("inicial", {"installment_ids": [initial["id"]]}),
+        ("otra financiadora", {"provider_id": everything["id"]}), ("monto cero", {"amount_bs": 0}),
+        ("fecha futura", {"deposit_date": (date.today() + timedelta(days=1)).isoformat()}),
+    ]:
+        invalid = c.post("/depositos", json={**body, **change})
+        check(f"rechaza {label}", invalid.status_code == 422, invalid.text)
+
+    first = c.post("/depositos", json=body)
+    check("depósito creado con número entero", first.status_code == 201 and type(first.json().get("number")) is int, first.text)
+    if first.status_code != 201:
+        return
+    url = f"/depositos/{first.json()['id']}"
+    original = ok(c.get(url), "detalle del depósito")
+    lines = original["installments"]
+    check("dos retenciones cuadran con la diferencia y se conserva el nombre completo del banco",
+          original["account"] == name and sorted(row["number"] for row in lines) == [1, 2]
+          and sum(Decimal(str(row.get("withheld_bs", -1))) for row in lines) == fee, original)
+    check("solo ingresa el neto", balance(account["id"]) == float(received))
+    paid = c.get(path).json()
+    check("cobranzas no puede consultar márgenes desde la venta", collections.get(path).status_code == 403)
+    check("cada cuota conserva banco abreviado, referencia y retención del detalle",
+          all(row["bank"] == name[:80] and row["reference"] == body["reference"]
+              and row["payment_method"] == "Depósito de financiadora"
+              and row["withheld_bs"] == line["withheld_bs"]
+              for row, line in zip(paid["installments"][1:3], sorted(lines, key=lambda x: x["number"]))))
+    check("la venta identifica el depósito y registra el bruto de cada cuota",
+          all(row.get("deposit_number") == first.json()["number"] and row["paid_date"] == TODAY
+              and row["paid_bs"] == float(gross / 2) and row["currency"] == "VES"
+              for row in paid["installments"][1:3]))
+    check("margen BCV de las dos cuotas usa la retención real",
+          abs(paid.get("commission_withheld", -1) - float(fee / bcv)) < 0.01
+          and abs(paid.get("margin_bcv", -1) - float(received / bcv - 28)) < 0.01, paid)
+    for selection in ([ids[0]], [ids[2], ids[0]]):
+        conflict = c.post("/depositos", json={**body, "installment_ids": selection})
+        check("cuota repetida devuelve 409 sin cobro parcial", conflict.status_code == 409, conflict.text)
+    available(ids[2:])
+    undo = c.patch(f"/financiamiento/cuotas/{ids[0]}", json={"paid_date": None})
+    check("no se deshace una cuota en depósito", undo.status_code == 409, undo.text)
+    repay = c.patch(f"/financiamiento/cuotas/{ids[0]}", json={
+        "paid_date": TODAY, "payment_method": "Pago móvil", "bank": bank["name"]})
+    check("tampoco se cobra individualmente una cuota en depósito", repay.status_code == 409, repay.text)
+    check("no se borra una venta con depósito activo", c.delete(path).status_code == 409)
+    reason = {"reason": f"Corrección {RUN}"}
+    for endpoint, payload in [("/depositos", None), ("/depositos/opciones", None), (pending, None), (url, None),
+                              ("/depositos/vista-previa", preview), ("/depositos", body), (url + "/anular", reason)]:
+        response = seller.get(endpoint) if payload is None else seller.post(endpoint, json=payload)
+        check(f"vendedor bloqueado en {response.request.method} {endpoint}", response.status_code == 403, response.status_code)
+    visible = reduced(collections.get(url), "detalle activo")
+    check("cobranzas ve las dos cuotas", sorted(row["number"] for row in visible.get("installments", [])) == [1, 2])
+    check("anular exige motivo", c.post(url + "/anular", json={"reason": "  "}).status_code == 422)
+    check("cobranzas anula", collections.post(url + "/anular", json=reason).status_code == 204)
+    available(ids)
+    released = c.get(path).json()
+    check("anular limpia cobros, retenciones y vínculos",
+          all(row["paid_date"] is None and row["paid_bs"] is None and row.get("deposit_number") is None
+              and row.get("withheld_bs") is None for row in released["installments"][1:3])
+          and released.get("commission_withheld") == 0)
+    check("anular revierte el ingreso", balance(account["id"]) == 0)
+
+    # Dos sesiones distintas salen juntas y compiten por las mismas cuotas liberadas.
+    gate = Barrier(2, timeout=10)
+
+    def submit(client):
+        gate.wait()
+        return client.post("/depositos", json={**body, "amount_bs": str(gross), "reference": f"Re-{RUN}"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(submit, [c, collections]))
+    codes = sorted(response.status_code for response in responses)
+    check("dos depósitos simultáneos producen un 201 y un 409", codes == [201, 409], codes)
+    if codes != [201, 409]:
+        return
+    second = next(response.json() for response in responses if response.status_code == 201)
+    conflict = next(response for response in responses if response.status_code == 409)
+    check("el conflicto identifica la cuota", bool(re.search(r"cuota\D*[12]\b", conflict.text, re.I)), conflict.text)
+    check("nuevo número entero", type(second.get("number")) is int and second["number"] > first.json()["number"])
+    check("solo suma el segundo depósito", balance(account["id"]) == float(gross))
+    book = ok(c.get(f"/tesoreria/cierre?account_id={account['id']}&day={TODAY}"), "libro tras la concurrencia")
+    movements = book.get("movements", [])
+    check("un solo ingreso por el depósito ganador", len(movements) == 1 and movements[0]["kind"] == "income"
+          and f"LIQ-{second['number']:05d}" in movements[0]["label"], movements)
+    available(ids[2:])
+
+    def history():
+        for client, read, before in [(c, ok, original), (collections, reduced, visible)]:
+            old = read(client.get(url), "historial anulado")
+            check("conserva cuotas e importes originales", old.get("is_cancelled") is True
+                  and old.get("received_bs") == float(received) and old.get("gross_bs") == before.get("gross_bs")
+                  and (client is collections or old.get("difference_bs") == float(fee))
+                  and sorted(old["installments"], key=lambda r: r["number"])
+                  == sorted(before["installments"], key=lambda r: r["number"]), old)
+            check("historial con motivo, fecha y responsable", old.get("cancellation_reason") == reason["reason"]
+                  and old.get("cancelled_at") and old.get("cancelled_by") in (collector["id"], collector["full_name"]), old)
+
+    history()
+    for client, read in [(c, ok), (collections, reduced)]:
+        listing = read(client.get("/depositos"), "listado con historial")
+        rows = [row for row in listing if row["account"] == name]
+        check("solo dos depósitos, uno anulado y uno vigente",
+              sorted((row["is_cancelled"], row["installments"], row["received_bs"]) for row in rows)
+              == [(False, 2, float(gross)), (True, 2, float(received))]
+              and (client is collections or all("difference_bs" in row for row in rows)), rows)
+    check("dueño anula el segundo depósito", c.post(f"/depositos/{second['id']}/anular", json=reason).status_code == 204)
+    # El dueño puede ganar la carrera. Probar siempre el alta con permisos reducidos.
+    third = collections.post("/depositos", json={**body, "reference": f"Cob-{RUN}"})
+    check("cobranzas registra las cuotas liberadas", third.status_code == 201, third.text)
+    if third.status_code != 201:
+        return
+    third_url = f"/depositos/{third.json()['id']}"
+    check("el saldo refleja solo el depósito de cobranzas", balance(account["id"]) == float(received))
+    check("cobranzas anula su propio depósito", collections.post(third_url + "/anular", json=reason).status_code == 204)
+    check("saldo final sin ingresos de depósitos anulados", balance(account["id"]) == 0)
+    ok(c.delete(path), "eliminar la venta manual liberada")
+    history()
+
+
+print("Depósitos")
+frozen_margin()
+with httpx.Client(base_url=API, timeout=120) as collections, httpx.Client(base_url=API, timeout=120) as seller:
+    deposits(collections, seller)
 
 print("\nTodo bien." if not failures else f"\n{len(failures)} fallas: {failures}")
 sys.exit(1 if failures else 0)

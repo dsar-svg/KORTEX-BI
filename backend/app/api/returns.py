@@ -61,7 +61,7 @@ async def invoice_returns(invoice_id: UUID, ctx=Depends(access)):
         raise HTTPException(404, "Nota de entrega no encontrada.")
     original = await lines_of(db, invoice.id)
     already = await service.returned_by_line(db, tenant.id, invoice.id)
-    summary = totals(original, invoice.igtf_applies, invoice.exchange_rate)
+    summary = totals(original, invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
     items = list(await db.scalars(select(Return).where(Return.tenant_id == tenant.id, Return.invoice_id == invoice_id)
                                   .order_by(Return.number.desc())))
     return {"invoice_id": invoice.id, "total": summary["total"], "igtf_applies": invoice.igtf_applies,

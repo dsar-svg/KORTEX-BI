@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from app.ai_agent import analyst
-from app.api import analytics, auth, billing, commissions, financing, migration, n8n_hooks, operations, purchases, receivables, returns, superadmin, team, treasury
+from app.api import analytics, auth, billing, commissions, deposits, financing, migration, n8n_hooks, operations, purchases, receivables, returns, superadmin, team, treasury
 from app.core.config import settings
 from app.core.db import engine
 from app.core.security import jwt_key
@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="KÓRTEX", description="Claridad en tus datos.", version="0.1.0", lifespan=lifespan)
-for router in (auth.router, analytics.router, billing.router, superadmin.router, team.router, financing.router, operations.stock_router, operations.sales_router, migration.router, receivables.router, purchases.router, treasury.router, returns.router, commissions.router, analyst.router, n8n_hooks.router):
+for router in (auth.router, analytics.router, billing.router, superadmin.router, team.router, financing.router, deposits.router, operations.stock_router, operations.sales_router, migration.router, receivables.router, purchases.router, treasury.router, returns.router, commissions.router, analyst.router, n8n_hooks.router):
     app.include_router(router, prefix="/api")
 
 

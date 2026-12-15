@@ -12,9 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module, require_superadmin
 from app.core.db import get_db
-from app.models import (ExchangeRate, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingProvider, Role,
+from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancingDeposit,
+                        FinancedSale, FinancedSaleLine, FinancingProvider, Role,
                         SalesDocument, Tenant, User)
-from app.services.documents import DocumentError, label, lock_tenant, money
+from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
 from app.services.treasury import USD_METHODS, require_account
@@ -150,22 +151,56 @@ async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
             installments[item.sale_id].append(item)
     names = {item.id: item.name for item in await db.scalars(
         select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
-    return sales, lines, installments, names
+    deposits = {}
+    parts = defaultdict(list)
+    deposit_ids = {i.deposit_id for group in installments.values() for i in group if i.deposit_id}
+    if deposit_ids:
+        deposits = {d.id: d for d in await db.scalars(select(FinancingDeposit).where(
+            FinancingDeposit.tenant_id == tenant.id, FinancingDeposit.id.in_(deposit_ids)))}
+    initials = [i.id for group in installments.values() for i in group if i.number == 0 and i.paid_date]
+    if initials:
+        for part in await db.scalars(select(FinancedInstallmentPart).where(FinancedInstallmentPart.installment_id.in_(initials))):
+            parts[part.installment_id].append(part)
+    # El IGTF de la venta rápida se cobra con la inicial, pero es impuesto: no es principal cobrado.
+    igtf = {}
+    if ids:
+        for document in await db.scalars(select(SalesDocument).where(
+                SalesDocument.tenant_id == tenant.id, SalesDocument.financed_sale_id.in_(ids),
+                SalesDocument.igtf_applies.is_(True), SalesDocument.igtf_base.is_not(None))):
+            igtf[document.financed_sale_id] = money(document.igtf_base * IGTF_PCT / 100)
+    parts["igtf"] = igtf
+    return sales, lines, installments, names, deposits, parts
 
 
-def evaluate(sale: FinancedSale, lines, installments, book: RateBook):
+def evaluate(sale: FinancedSale, lines, installments, book: RateBook, deposits, parts):
     # El principal es la suma del calendario (sale del total redondeado de la nota); sin cuotas, la suma de las líneas.
     price = sum((item.amount_usd for item in installments), Decimal(0)) or sum((line.quantity * line.unit_price for line in lines), Decimal(0))
     cost = sum((line.quantity * line.unit_cost for line in lines), Decimal(0))
     # Antes de 0029 los cobros en divisas se guardaban como VES: la forma de pago dice la moneda real.
-    plan = [Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date, item.paid_bs,
-                        paid_usd=item.paid_amount if item.currency == "USD" else None,
-                        currency="USD" if item.payment_method in USD_METHODS else item.currency) for item in installments]
+    plan = []
+    for item in installments:
+        deposit = deposits.get(item.deposit_id)
+        currency = "USD" if item.payment_method in USD_METHODS else item.currency
+        paid_usd = item.paid_amount if item.currency == "USD" else None
+        mixed_bs = None
+        if item.id in parts:
+            amounts = {"USD": Decimal(0), "VES": Decimal(0)}
+            amounts[currency] += item.paid_amount
+            for part in parts[item.id]:
+                amounts[part.currency] += part.amount
+            paid_usd, mixed_bs = amounts["USD"], amounts["VES"]
+        if item.number == 0 and paid_usd is not None and item.paid_date is not None:
+            paid_usd -= parts.get("igtf", {}).get(sale.id, Decimal(0))
+        plan.append(Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date,
+                                item.paid_bs, paid_usd=paid_usd, currency=currency, mixed_bs=mixed_bs,
+                                withheld_bs=item.withheld_bs, deposit_rate=deposit.bcv_rate if deposit else None))
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
                     lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today())
     stored = {item.number: item for item in installments}
     for row in result["installments"]:
         item = stored[row["number"]]
+        deposit = deposits.get(item.deposit_id)
+        row.update(deposit_number=deposit.number if deposit else None, withheld_bs=item.withheld_bs)
         row.update(id=item.id, payment_method=item.payment_method, bank=item.bank, reference=item.reference, currency=item.currency)
     return result
 
@@ -181,11 +216,11 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
     _, tenant, db = context
     end = end or business_today()
     start = start or end - timedelta(days=90)
-    rows, lines, installments, names = await load_sales(db, tenant, FinancedSale.sale_date.between(start, end))
+    rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.sale_date.between(start, end))
     book = await RateBook.load(db)
     listing, by_month, by_provider, by_product = [], defaultdict(lambda: defaultdict(Decimal)), defaultdict(lambda: defaultdict(Decimal)), {}
     for sale in rows:
-        result = evaluate(sale, lines[sale.id], installments[sale.id], book)
+        result = evaluate(sale, lines[sale.id], installments[sale.id], book, deposits, parts)
         summary = result["summary"]
         listing.append(sale_data(sale, names.get(sale.provider_id, "—"), summary))
         for key, group in ((sale.sale_date.strftime("%Y-%m"), by_month), (names.get(sale.provider_id, "—"), by_provider)):
@@ -201,7 +236,8 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
             item["sales"] += line.quantity * line.unit_price
             item["expected_margin"] += line.quantity * (line.unit_price - line.unit_cost) - summary["commission"] * share
             item["exchange_loss"] += summary["exchange_loss_binance"] * share
-    totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_binance", "pending_usd")}
+    totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_binance", "pending_usd",
+              "commission", "commission_withheld", "surplus_bs")}
     flat = lambda groups, label: [{label: key, **values} for key, values in sorted(groups.items())]  # noqa: E731
     return {"start": start, "end": end, "sales": listing, "totals": totals,
             "by_month": flat(by_month, "period"), "by_provider": flat(by_provider, "provider"),
@@ -212,11 +248,11 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
 @router.get("/ventas/{sale_id}")
 async def sale_detail(sale_id: UUID, context=Depends(access)):
     _, tenant, db = context
-    rows, lines, installments, names = await load_sales(db, tenant, FinancedSale.id == sale_id)
+    rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.id == sale_id)
     if not rows:
         raise HTTPException(404, "Venta no encontrada.")
     sale = rows[0]
-    result = evaluate(sale, lines[sale.id], installments[sale.id], await RateBook.load(db))
+    result = evaluate(sale, lines[sale.id], installments[sale.id], await RateBook.load(db), deposits, parts)
     return {**sale_data(sale, names.get(sale.provider_id, "—"), result["summary"]), "installments": result["installments"],
             "lines": [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
                       for line in lines[sale.id]]}
@@ -246,6 +282,11 @@ async def create_sale(payload: SaleIn, context=Depends(access)):
 async def delete_sale(sale_id: UUID, context=Depends(access)):
     _, tenant, db = context
     await lock_tenant(db, tenant.id)  # mismo bloqueo que los cobros de cuotas
+    active = await db.scalar(select(FinancingDeposit.number).join(
+        FinancedInstallment, FinancedInstallment.deposit_id == FinancingDeposit.id).where(
+        FinancingDeposit.tenant_id == tenant.id, FinancedInstallment.sale_id == sale_id))
+    if active:
+        raise HTTPException(409, f"Esta venta tiene cuotas en LIQ-{active:05d}. Anula ese depósito primero.")
     source = await db.scalar(select(SalesDocument).where(SalesDocument.financed_sale_id == sale_id, SalesDocument.tenant_id == tenant.id))
     if source is not None:  # la venta salió de una nota de entrega: se anula desde ahí para devolver inventario e inicial
         raise HTTPException(409, f"Esta venta viene de {label(source)}. Anula esa nota de entrega en Facturación.")
@@ -284,11 +325,20 @@ async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depe
     sale = await db.get(FinancedSale, item.sale_id) if item else None
     if sale is None or sale.tenant_id != tenant.id:
         raise HTTPException(404, "Cuota no encontrada.")
+    if item.deposit_id:
+        deposit = await db.get(FinancingDeposit, item.deposit_id)
+        raise HTTPException(409, f"Esta cuota está en LIQ-{deposit.number:05d}. Anula ese depósito para corregirla.")
     if payload.paid_date is not None and item.paid_date is not None:
         raise HTTPException(409, f"Esa cuota ya se cobró el {item.paid_date:%d/%m/%Y}. Deshaz ese cobro si hay que corregirlo.")
     if payload.paid_date is None:
+        await db.execute(delete(FinancedInstallmentPart).where(FinancedInstallmentPart.installment_id == item.id))
         item.paid_date = item.paid_bs = item.payment_method = item.bank = item.reference = None
         item.currency = item.paid_amount = item.account_id = None
+        if item.number == 0:  # el IGTF se cobró con la inicial: al deshacerla, la nota ya no lo lleva
+            source = await db.scalar(select(SalesDocument).where(
+                SalesDocument.financed_sale_id == sale.id, SalesDocument.tenant_id == tenant.id))
+            if source is not None:
+                source.igtf_applies, source.igtf_base = False, None
     else:
         await mark_paid(db, item, sale, payload, await RateBook.load(db))
     await db.commit()
@@ -305,36 +355,8 @@ async def pending_installments(context=Depends(access)):
                             .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.paid_date.is_(None))
                             .order_by(FinancedInstallment.due_date, FinancedSale.customer_name))
     return [{"id": item.id, "sale_id": sale.id, "number": item.number, "due_date": item.due_date, "amount_usd": item.amount_usd,
-             "customer_name": sale.customer_name, "reference": sale.reference, "provider": names.get(sale.provider_id, "—"),
+             "customer_name": sale.customer_name, "reference": sale.reference, "provider_id": sale.provider_id, "provider": names.get(sale.provider_id, "—"),
              "sale_date": sale.sale_date, "days_overdue": max((today - item.due_date).days, 0)} for item, sale in rows]
-
-
-class BatchPaymentIn(PaymentIn):
-    ids: list[UUID] = Field(min_length=1, max_length=500)
-
-
-@router.post("/cuotas/cobrar")
-async def pay_many(payload: BatchPaymentIn, context=Depends(access)):
-    """Un solo depósito que cubre varias cuotas: cada una se cobra por su monto en USD a la tasa BCV del día."""
-    _, tenant, db = context
-    if payload.paid_date is None:
-        raise HTTPException(422, "Indica la fecha de cobro.")
-    payload.paid_bs = None  # el monto en Bs sale de cada cuota
-    await lock_tenant(db, tenant.id)
-    rows = list(await db.execute(select(FinancedInstallment, FinancedSale).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
-                                 .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.id.in_(payload.ids))))
-    if len(rows) != len(set(payload.ids)):
-        raise HTTPException(404, "Alguna cuota no existe.")
-    book = await RateBook.load(db)
-    paid = []
-    for item, sale in rows:
-        await db.refresh(item)
-        if item.paid_date is None:  # otra persona pudo cobrarla mientras tanto: no se cuenta dos veces
-            await mark_paid(db, item, sale, payload, book)
-            paid.append(item)
-    await db.commit()
-    return {"paid": len(paid), "already_paid": len(rows) - len(paid), "total_bs": sum((item.paid_bs for item in paid), Decimal(0)),
-            "total_usd": sum((item.amount_usd for item in paid), Decimal(0))}
 
 
 @router.get("/tasas")

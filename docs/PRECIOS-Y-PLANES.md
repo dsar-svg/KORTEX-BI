@@ -1,0 +1,366 @@
+# Precios, planes y costos de KÓRTEX
+
+Propuesta tentativa del 15 de diciembre de 2026. Ningún cambio de este documento está aplicado todavía en el código, en la landing ni en `backend/app/core/plans.py`.
+
+KÓRTEX se vende de dos formas:
+
+- **KÓRTEX ERP**: el sistema administrativo propio (Operación) más los reportes (Análisis). Es el producto principal y el que se publica en la landing.
+- **KÓRTEX Conectado**: solo los reportes, leyendo el ERP que el cliente ya tiene. No se publica en la landing. Se ofrece en la conversación de venta y, por ahora, solo a clientes de Odoo 17, porque es el único conector que funciona.
+
+Todos los precios son en USD.
+
+---
+
+## 1. Planes de KÓRTEX ERP
+
+| | **Pulso** | **Brújula** | **Estratega** |
+|---|---|---|---|
+| **Mensual** | $105 | $210 | $375 |
+| **Anual** (2 meses gratis) | $1,050 | $2,100 | $3,750 |
+| **Para quién** | Una tienda o un negocio | Tienda o comercio que vende con Cashea u otras financiadoras | Grupo de empresas, varias sucursales o un equipo grande |
+
+### Qué incluye cada plan
+
+| Área | Pulso | Brújula | Estratega |
+|---|---|---|---|
+| **Facturación** (cotización, pedido, nota de entrega) | Sí | Sí | Sí |
+| **Venta rápida** con pago mixto | Sí | Sí | Sí |
+| **Clientes** con límite y días de crédito | Sí | Sí | Sí |
+| **Cuentas por cobrar** | Sí | Sí | Sí |
+| **Compras, proveedores y cuentas por pagar** | Sí | Sí | Sí |
+| **Devoluciones** | Sí | Sí | Sí |
+| **Caja, bancos, gastos y cierre de caja** | Sí | Sí | Sí |
+| **Almacenes** | 1 | Ilimitados, con traslados | Ilimitados, con traslados |
+| **Ventas financiadas** (cuotas y depósitos de Cashea) | Complemento | Sí | Sí |
+| **Comisiones por vendedor** | No | Sí | Sí |
+| **Valuación FIFO o LIFO** (promedio en todos) | No | Sí | Sí |
+| **Mayor y detal** | Complemento | Complemento | Incluido |
+| **Consolidado de varias empresas** | No | No | Sí (próximamente) |
+
+### Reportes
+
+| Reporte | Pulso | Brújula | Estratega |
+|---|---|---|---|
+| Pulso Ejecutivo | Sí | Sí | Sí |
+| Ventas | Sí | Sí | Sí |
+| Cartera vencida | Sí | Sí | Sí |
+| Inventario y rotación | No | Sí | Sí |
+| Inteligencia de clientes | No | Sí | Sí |
+| Capital de trabajo | No | Sí | Sí |
+| Pérdida cambiaria y margen real por financiadora y producto | No | Sí | Sí |
+| Caja a 30, 60 y 90 días con escenarios | No | Sí | Sí |
+| Análisis del detal por hora, día y recurrencia | No | Sí (próximamente) | Sí (próximamente) |
+| Comparación entre canales mayor y detal | Con complemento | Con complemento | Sí |
+| Presupuesto contra lo real | No | No | Sí (próximamente) |
+| Metas por vendedor y por sucursal | No | No | Sí (próximamente) |
+| Reposición sugerida agrupada por proveedor | No | No | Sí (próximamente) |
+
+### Alertas, IA, límites y soporte
+
+| | Pulso | Brújula | Estratega |
+|---|---|---|---|
+| Alertas | No | Operativas, como quiebre de stock | + Anomalías: caída de margen y cliente inactivo |
+| Resúmenes por correo | No | Semanal | Semanal y diario con IA |
+| Agente IA | No | Prueba: 100 consultas al mes | 2,000 consultas al mes, con tope de 100 por usuario al día |
+| Razones sociales | 1 | 2 | 5 |
+| Usuarios | 3 | 10 | Ilimitados |
+| Roles | Solo administrador | Por área y por vendedor | Por área y por vendedor |
+| Bitácora de cambios | No | No | Sí (próximamente) |
+| Soporte | Correo, respuesta en 48 h | WhatsApp en horario laboral, respuesta en 24 h | WhatsApp VIP, respuesta en 4 h, y 1 revisión mensual de resultados |
+
+"Próximamente" significa que la función se anuncia pero todavía no existe. Se publica así para no prometer como hecho algo que no está construido.
+
+### Por qué cada plan
+
+- **Pulso** cubre la operación completa de una sola tienda. Tener un solo almacén empuja a Brújula a quien crece o separa mayor y detal.
+- **Brújula** es el plan principal. Incluye todo lo de Cashea, operación y análisis, porque muchas tiendas que venden con Cashea no son tan grandes como para pagar Estratega.
+- **Estratega** no es "más reportes". Es para dirigir varias empresas o un equipo grande con IA. Se sube a Estratega por tener más de 2 empresas o más de 10 usuarios, por el agente IA o por querer comparar sucursales y medir metas.
+
+---
+
+## 2. Complementos
+
+| Complemento | Mensual | Pulso | Brújula | Estratega |
+|---|---|---|---|---|
+| **Ventas financiadas** (solo operación: cuotas y depósitos, sin el análisis de pérdida cambiaria) | $45 | Disponible | Incluido | Incluido |
+| **Mayor y detal**: dos precios por producto, listas de precios por cliente, almacenes por canal y comparación entre canales | $30 | Disponible, incluye un 2.º almacén | Disponible | Incluido |
+| **Usuario extra** | $8 | Sí | Sí | No aplica |
+| **Razón social extra** | $25 | Sí | Sí | Sí |
+| **Paquete de IA**: 1,000 consultas | $20 | No | No | Sí |
+
+Sin el complemento Mayor y detal, cada empresa elige en el setup un solo canal, mayor o detal, y trabaja con un solo precio.
+
+**Empresas existentes:** las que ya usan mayor y detal lo conservan sin costo.
+
+---
+
+## 3. Implementación de KÓRTEX ERP (pago único)
+
+| | **Pulso** | **Brújula** | **Estratega** |
+|---|---|---|---|
+| **Precio** | **$350** | **$650** | **$1,250** |
+| Horas estimadas | 10 a 12 h | 20 a 25 h | 35 a 45 h |
+| Configuración de la empresa: razones sociales, almacenes, cuentas de caja y bancos, tasas | Sí | Sí | Sí, para cada empresa |
+| Migración de productos, existencias, clientes y saldos con la plantilla de Excel | Sí | Sí | Sí |
+| Financiadoras y niveles de Cashea, tabulador de comisiones, roles | No | Sí | Sí |
+| Capacitación | 2 sesiones | 4 sesiones | 6 sesiones, una por área |
+| Acompañamiento después del arranque | 2 semanas | 1 mes | 1 mes y 1 revisión a los 60 días |
+
+### Cómo se llegó al precio
+
+- Con horas realistas, a $35 la hora: unos $400, $790 y $1,400.
+- La regla general de ERP en la nube para pymes es cobrar entre 3 y 4 mensualidades: $315 a $420, $630 a $840 y $1,125 a $1,500.
+- Las dos referencias coinciden con la propuesta. Es una regla general, no un precio verificado del mercado venezolano.
+
+### Extras
+
+| Extra | Precio | Cuándo aplica |
+|---|---|---|
+| Limpieza de datos desordenados | $200 a $500 | Cuadernos, Excel sin formato o varios archivos, cuando la plantilla no alcanza |
+| Importar el historial de ventas de 12 meses | $250 | Para que los reportes de rotación, recurrencia y caja sirvan desde el primer día. Todavía no existe |
+| Configurar Mayor y detal | $75 | Cargar la segunda lista de precios y separar los almacenes |
+| Configurar Cashea en Pulso | $75 | Financiadoras, niveles y primer depósito |
+| Razón social adicional | $100 cada una | Por encima de lo que incluye el plan |
+| Visita presencial | $80, más viáticos | Cuando la capacitación remota no basta |
+
+### Formas de pago
+
+- **50% al firmar y 50% al arrancar.** Protege el tiempo de implementación si el cliente se retira a mitad de camino.
+- **Pago en 3 cuotas mensuales** junto con la mensualidad, para tiendas pequeñas. El total no cambia.
+- **Plan anual: 50% de descuento en el setup.** Empuja el pago anual.
+- **Cambio de plan:** quien sube de plan paga solo la diferencia de setup. Por ejemplo, de Pulso a Brújula son $300.
+- **Clientes fundadores:** a los primeros 10 a 20 clientes se les puede regalar el setup a cambio de un testimonio o un caso de éxito.
+
+---
+
+## 4. KÓRTEX Conectado
+
+### Mensualidad
+
+| | **Pulso** | **Brújula** | **Estratega** |
+|---|---|---|---|
+| Mensual | $69 | $139 | $249 |
+| Anual | $690 | $1,390 | $2,490 |
+| Sincronización | Cada 24 h | Cada 4 h | Cada 30 min en horario laboral (7am a 7pm) y una vez de madrugada |
+
+Incluye los mismos reportes, alertas, IA, límites y soporte del plan equivalente de KÓRTEX ERP, pero sin la parte de Operación. La mensualidad es más baja porque el cliente sigue pagando su propio ERP.
+
+La sincronización solo aplica a Conectado. En KÓRTEX ERP los datos se ven al instante en todos los planes.
+
+### Implementación
+
+| Tipo de ERP | Pulso | Brújula | Estratega | Disponible |
+|---|---|---|---|---|
+| Odoo 17 (nube o API) | $150 | $250 | $350 | Sí |
+| Profit Plus o Galac (SQL Server local) | $280 | $380 | $480 | No: el conector de Profit es un esqueleto y el de Galac está bloqueado |
+| Saint, SAP B1 o varias bases | $400 a $700 | | | No: no hay conector |
+
+La fila "Sin sistema administrativo" de la tabla actual desaparece: ese cliente ahora es un cliente de KÓRTEX ERP.
+
+---
+
+## 5. Costos de infraestructura
+
+### Cómo está montado hoy
+
+Todo corre en un solo VPS, desplegado con Coolify (`compose.coolify.yaml`):
+
+| Servicio | Qué es | RAM aproximada |
+|---|---|---|
+| Coolify y su proxy | Plataforma de despliegue | 0.8 a 1 GB |
+| `postgres` | Postgres 17, la base de datos de todos los clientes | 0.5 a 2 GB, según los datos |
+| `api` | Backend FastAPI | 0.3 a 0.6 GB |
+| `client` | Portal de clientes, Next.js | 0.3 a 0.5 GB |
+| `admin` | Consola de administración, Next.js | 0.3 a 0.5 GB |
+| Landing | `compose.landing.yaml` | ~0.2 GB |
+| n8n | Alertas y resúmenes por correo | 0.3 a 0.6 GB |
+| **Total** | | **~3 a 5 GB** |
+
+Las cifras de RAM son estimados, no mediciones. Hay que medir el consumo real en el servidor con `docker stats`.
+
+### Costo fijo mensual
+
+| Concepto | Pago | Al mes los primeros 24 meses | Al mes desde la renovación |
+|---|---|---|---|
+| VPS Hostinger KVM 2 (2 vCPU, 8 GB de RAM), servidor en EE. UU. | $172.61 por 24 meses, con el 20% de descuento por referido | $7.19 | $14.99 |
+| Backup diario de Hostinger | $144 por 24 meses | $6.00 | $6.00 |
+| Backup externo de la base de datos (Cloudflare R2 o Backblaze B2) | Según uso | $0 a $1 | $0 a $1 |
+| Dominio | Gratis el primer año | $0 | ~$1 a $1.25 (verificar precio de renovación) |
+| Correo de alertas y resúmenes | Vía n8n con una cuenta existente | $0 | $0 (con mucho volumen puede hacer falta un proveedor de correo transaccional) |
+| **Total** | | **~$13 a $14** | **~$22 a $23** |
+
+**Backups.** KÓRTEX ERP guarda la operación real de los clientes. Perder la base de datos ya no se arregla volviendo a sincronizar: es un riesgo legal y comercial. Por eso:
+
+1. Contratar el backup diario de Hostinger.
+2. Programar además un backup de Postgres fuera de Hostinger. Coolify permite programar backups de la base a almacenamiento compatible con S3.
+3. Probar una restauración completa una vez al mes.
+
+### Cuándo crecer el servidor
+
+- Con el KVM 2 caben unos **15 a 30 clientes**, según cuánto los use cada uno. Es un estimado; hay que medirlo.
+- Subir al KVM 4 o al KVM 8 cuando la RAM pase del 70% de forma sostenida o se llegue a unos 25 clientes. Hostinger permite subir de plan sin reinstalar.
+- Con más de 50 clientes, mover n8n a su propio VPS.
+- Con 100 clientes, la infraestructura costaría **entre $25 y $50 al mes**. No se verificaron los precios de los planes KVM más grandes.
+- Configurar n8n para que borre las ejecuciones viejas (`EXECUTIONS_DATA_PRUNE`, con 7 días de retención). Si no, el historial llena el disco.
+
+### Costo variable: OpenAI
+
+La API key es de KÓRTEX, así que KÓRTEX paga todo el uso de la IA.
+
+| Concepto | Costo estimado |
+|---|---|
+| Modelo | `gpt-4.1-mini`, con una tarifa supuesta de $0.40 por millón de tokens de entrada y $1.60 por millón de salida. Verificar la tarifa actual |
+| Una pregunta al agente (hasta 6 rondas de herramientas) | $0.01 a $0.02 |
+| Resumen diario con IA | Menos de $0.01 por resumen |
+| Cliente Brújula (100 consultas al mes) | $1.50 a $2 al mes como máximo |
+| Cliente Estratega (2,000 consultas al mes) | $15 en uso normal, $30 a $40 como máximo |
+
+**Riesgos de compartir una sola key:**
+
+- Sin un tope de consultas, un solo cliente puede gastar más que todo el VPS. Por eso los topes de IA son obligatorios.
+- OpenAI limita las solicitudes por minuto según el nivel de la cuenta. Si muchos clientes preguntan a la vez, pueden recibir errores 429. Hay que revisar el nivel de la cuenta y configurar un límite de gasto mensual en el panel de OpenAI.
+
+---
+
+## 6. Proyección con 50 clientes en 2027 (escenario base)
+
+Supuestos:
+
+- Mezcla: 12 Pulso, 28 Brújula y 10 Estratega. Son las mismas proporciones del escenario de 100 clientes.
+- Todos en KÓRTEX ERP, con pago mensual y sin complementos ni extras.
+- Los clientes entran parejo durante el año: unos 4 por mes, hasta llegar a 50 en diciembre.
+- La mensualidad promedio por cliente es de $217.80 (la mezcla de $105, $210 y $375).
+
+### Crecimiento durante el año
+
+| Fin de trimestre | Clientes | Mensualidades de ese mes |
+|---|---|---|
+| Marzo | 12 | ~$2,600 |
+| Junio | 25 | ~$5,450 |
+| Septiembre | 38 | ~$8,280 |
+| Diciembre | 50 | **~$10,890** |
+
+Al cierre de 2027, las mensualidades suman unos **$130,700 al año** en régimen.
+
+### Ingresos de 2027
+
+| Concepto | Monto |
+|---|---|
+| Mensualidades cobradas en el año. Como los clientes entran poco a poco, cada uno paga en promedio unos 6.5 meses: 50 × 6.5 × $217.80 | **~$70,800** |
+| Implementaciones: 12 × $350 + 28 × $650 + 10 × $1,250 | **~$34,900** |
+| **Total de 2027** | **~$105,700** |
+
+Con descuentos en el setup (cuotas, plan anual al 50% o clientes fundadores gratis), el ingreso por setup baja. Si los primeros 10 clientes no pagan setup, son unos $7,000 menos.
+
+### Costos técnicos
+
+| Concepto | En diciembre, con 50 clientes | En todo 2027 |
+|---|---|---|
+| IA de Estratega (10 clientes) | $150 a $300 al mes | ~$900 a $1,800 |
+| IA de prueba en Brújula (28 clientes) | $42 a $56 al mes | ~$250 a $340 |
+| Servidor y backups | $20 a $40 al mes | ~$200 a $320 |
+| **Total** | **~$210 a $400 al mes, entre el 2% y el 3.7% de las mensualidades** | **~$1,350 a $2,450** |
+
+El costo del servidor en 2027 no incluye los $316.61 que ya se pagan por adelantado por 24 meses del KVM 2 con backup.
+
+**Servidor:** el KVM 2 alcanza hasta unos 25 clientes. Hay que subir al KVM 4 o al KVM 8 a mitad de año, más o menos en junio. Con 50 clientes, n8n todavía puede seguir en el mismo VPS.
+
+### Horas de implementación
+
+12 × 11 h + 28 × 22.5 h + 10 × 40 h = **unas 1,160 horas en el año**, unas 22 horas por semana.
+
+Eso equivale a una persona a medio tiempo dedicada solo a implementar, además del soporte. Los $34,900 del setup alcanzan para pagarla.
+
+---
+
+## 7. Proyección con 100 clientes en el primer año (escenario alto)
+
+Mezcla supuesta: 25 Pulso, 55 Brújula y 20 Estratega, todos en KÓRTEX ERP y sin complementos.
+
+### Ingresos
+
+| Concepto | Monto |
+|---|---|
+| Mensualidades: 25 × $105 + 55 × $210 + 20 × $375 | **~$21,675 al mes** |
+| Implementaciones: 25 × $350 + 55 × $650 + 20 × $1,250 | **~$69,500 en el año** |
+
+### Costos técnicos mensuales
+
+| Concepto | Al mes |
+|---|---|
+| IA de Estratega (20 clientes) | $300 a $600 |
+| IA de prueba en Brújula (55 clientes) | $85 a $110 |
+| VPS, backups y dominio | $25 a $50 |
+| **Total** | **~$410 a $760, entre el 2% y el 3.5% de las mensualidades** |
+
+### Horas de implementación
+
+25 × 11 h + 55 × 22.5 h + 20 × 40 h = **unas 2,300 horas en el año**. Eso es más de una persona dedicada solo a implementar. Ese es el cuello de botella del primer año, no el servidor. El dinero del setup alcanza para pagarla.
+
+### Lo que esta proyección no incluye
+
+- Sueldos de soporte e implementación. El valor de la hora de soporte no está definido.
+- Comisiones bancarias o de las plataformas de cobro.
+- Impuestos.
+- Ingresos de complementos y extras de setup.
+- Clientes de KÓRTEX Conectado.
+
+---
+
+## 8. Lo que falta construir para aplicar estos planes
+
+Esta lista solo incluye trabajo que no existe ni está en desarrollo. Al 15 de diciembre de 2026, el otro chat trabaja en `main` sobre Caja, Ventas financiadas y Venta rápida (fase 0 y depósitos de financiadora). Ninguna tarea de esta lista toca esos flujos por dentro. Las tareas 3 y 4 cambian quién puede ver Ventas financiadas y Mayor y detal, así que conviene hacerlas cuando ese trabajo esté integrado.
+
+Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes básicos con datos propios, Fiscal, el análisis del detal por hora y día, el modelo de reposición, el importador de Cashea y la migración desde Treinta.
+
+### A. Planes y cobro (necesario para lanzar)
+
+1. **Tipo de producto por empresa: ERP o Conectado.** Cada uno con su propio catálogo de precios en `plans.py`. Hoy hay un solo catálogo.
+2. **Reasignar los módulos de Operación por plan.**
+   - Pulso: Facturación, Venta rápida, Clientes, Cuentas por cobrar, Compras, Devoluciones, Caja y bancos.
+   - Brújula: además Comisiones, varios almacenes y FIFO o LIFO.
+
+   Hoy `PULSO_MODULES` le da toda la Operación a todos los planes. Hay que verificar qué módulo protege hoy a Compras, Comisiones y Ventas financiadas.
+3. **Modelo de complementos por empresa.** Complementos: Ventas financiadas, Mayor y detal, usuarios extra, razones sociales extra y paquete de IA. Deben poder activarse desde la consola de administración y sumarse a los límites del plan. Hoy no existe nada de esto.
+4. **Canal único por empresa.** Sin el complemento Mayor y detal, la empresa elige mayor o detal en el setup. Se ocultan el segundo precio, las listas de precios por cliente, el tipo de canal del almacén y la comparación entre canales. Las empresas existentes quedan con el complemento activo y sin costo.
+5. **Aplicar `warehouse_limit`.** Pulso: 1 almacén, o 2 con el complemento Mayor y detal. El campo existe pero ningún código lo usa.
+6. **Separar operación y análisis de Ventas financiadas.** Pulso con el complemento solo registra cuotas y depósitos. La pérdida cambiaria y el margen real quedan en Brújula y Estratega.
+7. **Roles en Pulso: solo administrador.** Verificar qué permite hoy `team.py` y limitarlo.
+
+### B. IA
+
+8. **Tope de consultas del agente.** 100 al mes en Brújula y 2,000 al mes en Estratega, con un máximo de 100 por usuario al día. Hay que contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro al llegar al tope. El paquete de 1,000 consultas suma al tope del mes. Hoy la IA es ilimitada y sin conteo.
+9. **Manejo de errores 429 de OpenAI.** Mostrar "intenta en un minuto" en vez de un error genérico. Configurar un límite de gasto mensual en la cuenta de OpenAI.
+
+### C. KÓRTEX Conectado
+
+10. **Sincronización en horario laboral para Estratega.** Cada 30 minutos de 7am a 7pm y una vez de madrugada. Verificar dónde se programa hoy la sincronización (¿n8n o el backend?): `sync_minutes` no se usa en el backend.
+
+### D. Funciones de Estratega anunciadas como "próximamente"
+
+11. **Consolidado de varias empresas:** reportes que suman y comparan razones sociales y sucursales.
+12. **Presupuesto contra lo real:** cargar un presupuesto mensual y compararlo con lo ejecutado.
+13. **Metas por vendedor y por sucursal**, con avance en el mes.
+14. **Bitácora de cambios:** quién creó, editó o anuló cada documento, cobro o pago, y cuándo.
+
+### E. Implementación
+
+15. **Importar el historial de ventas de 12 meses.** Hoy la migración inicial solo trae productos, clientes y saldos. Sin historial, los reportes de rotación, recurrencia y caja salen vacíos los primeros meses.
+16. **Cotizador de setup en la consola de administración** (`erp-setup-quote.tsx`): precios nuevos de KÓRTEX ERP, extras, cuotas, descuento anual y diferencia al cambiar de plan.
+
+### F. Landing y portal
+
+17. **Landing:** nueva tabla de planes de KÓRTEX ERP, complementos, funciones marcadas como "próximamente" y nueva tabla de setup. Quitar "Sin sistema" y no mostrar Conectado.
+18. **Página de suscripción del cliente** (`/suscripcion`): mostrar el plan, los complementos activos y el uso de la IA del mes.
+
+### G. Operación del servidor
+
+19. **Backup externo programado** de Postgres desde Coolify a almacenamiento S3, y una prueba de restauración mensual.
+20. **Retención de n8n:** `EXECUTIONS_DATA_PRUNE` con 7 días.
+21. **Monitoreo:** aviso cuando el sitio se cae y cuando la RAM o el disco pasan del 70%.
+
+### Pendiente de decidir
+
+- Valor de la hora de soporte e implementación.
+- Cómo se cobran las mensualidades: transferencia, Zelle o Binance, y qué pasa si un cliente no paga. `tenant.is_active` ya permite suspender una empresa.
+- Si KÓRTEX Conectado vende Profit y Galac antes de que existan sus conectores.

@@ -25,7 +25,50 @@ const STORE_KEY = "kortex-caja-almacen";  // y el almacén de esta caja
 const SELLER_KEY = "kortex-caja-vendedor";
 const PENDING_KEY = "kortex-caja-intento";  // intento de venta enviado y aún sin respuesta
 
-// Caja al detal: buscar o escanear, cobrar y listo. Crea la nota de entrega confirmada, descuenta inventario y registra el cobro.
+type Payment = { method: string; amount: string | null; bank: string; reference: string; received: string };
+type Tender = { method: string; amount: number; bank: string | null; reference: string | null };
+const newPayment = (method: string): Payment => ({ method, amount: null, bank: "", reference: "", received: "" });
+const paymentMethods = methods.filter((method) => method !== "Otro");
+// Mitad hacia arriba como Decimal, incluso cuando 10,075 se representa como 10,07499…
+function cents(value: number) {
+  const rounded = Math.round(Number((Math.abs(value) * 100).toFixed(6)));
+  return rounded > 0 && value < 0 ? -rounded / 100 : rounded / 100;
+}
+
+function splitPayments(payments: Payment[], base: number, rate: number | null, igtf: boolean) {
+  // Los montos escritos son antes del impuesto. La última forma cubre el saldo en su moneda.
+  let bolivars = 0, converted = 0, dollars = 0;
+  const rows = payments.map((payment, index) => {
+    const usd = usdMethods.has(payment.method);
+    const last = index === payments.length - 1;
+    const remaining = usd ? cents(base - dollars - converted) : cents(cents(base - dollars) * (rate ?? 0) - bolivars);
+    const automatic = last && payment.amount === null;
+    const amount = automatic ? Math.max(0, remaining) : cents(Number(payment.amount));
+    const previous = converted;
+    if (usd) dollars += amount;
+    else if (rate) {
+      // Igual que quick_payments: se convierte el acumulado en Bs, sin redondear cada pago por separado.
+      bolivars = cents(bolivars + amount);
+      converted = cents(bolivars / rate);
+    }
+    return { ...payment, usd, last, automatic, amount, equivalent: usd ? amount : cents(converted - previous) };
+  });
+  // El IGTF se redondea una sola vez y se cobra en la última línea USD.
+  const taxable = Math.max(0, cents(base - converted));
+  const difference = cents(base - dollars - converted);
+  const tax = igtf ? cents(taxable * 0.03) : 0;
+  const taxIndex = rows.map((row) => row.usd).lastIndexOf(true);
+  const lines = rows.map((row, index) => {
+    const applied = cents(row.amount + (index === taxIndex ? tax : 0));
+    const cash = row.method.startsWith("Efectivo");
+    const change = cash && row.received ? cents(Number(row.received) - applied) : null;
+    const allocated = cents(row.equivalent + (index === taxIndex ? tax : 0) + (row.last ? difference : 0));
+    return { ...row, applied, cash, change, allocated };
+  });
+  return { lines, tax, due: cents(base + tax), difference, taxable };
+}
+
+// Caja al detal: buscar o escanear, cobrar y listo.
 export function QuickSale() {
   const { tenant } = useSession();
   const keys = useMemo(() => {
@@ -42,12 +85,19 @@ export function QuickSale() {
   const [salesperson, setSalesperson] = useState("");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Item[]>([]);
-  const [method, setMethodState] = useState("Efectivo USD");
-  const setMethod = (value: string) => { setMethodState(value); window.localStorage.setItem(keys.method, value); };
+  const [payments, setPayments] = useState([newPayment("Efectivo USD")]);
+  const [chargeIgtf, setChargeIgtf] = useState(false);
+  function updatePayments(next: Payment[]) {
+    if (next.length < payments.length) next[next.length - 1] = { ...next[next.length - 1], amount: null };
+    setPayments(next);
+    if (!next.some((row) => usdMethods.has(row.method))) setChargeIgtf(false);
+    if (next[0].method !== payments[0].method) localStorage.setItem(keys.method, next[0].method);
+  }
+  function editPayment(index: number, patch: Partial<Payment>) {
+    updatePayments(payments.map((row, at) => at === index ? { ...row, ...patch } : row));
+  }
   const [notice, setNotice] = useState("");  // avisos del buscador, junto al campo
   const formRef = useRef<HTMLFormElement>(null);
-  const [bank, setBank] = useState("");
-  const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState<Done>();
@@ -68,11 +118,11 @@ export function QuickSale() {
       setPending(null); setPendingSeller(null);
     }
   }, [keys.pending]);
-  const [received, setReceived] = useState("");
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const saved = window.localStorage.getItem(keys.method);
-    if (saved && methods.includes(saved)) setMethodState(saved);
+    setPayments([newPayment(saved && paymentMethods.includes(saved) ? saved : "Efectivo USD")]);
+    setChargeIgtf(false);
     // Ctrl+Enter cobra desde cualquier campo de la caja.
     const onKey = (event: KeyboardEvent) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); formRef.current?.requestSubmit(); } };
     window.addEventListener("keydown", onKey);
@@ -109,28 +159,28 @@ export function QuickSale() {
     if (!text || !products) return [];
     return products.filter((item) => item.sku.toLowerCase().includes(text) || item.name.toLowerCase().includes(text)).slice(0, 8);
   }, [query, products]);
-  // Redondeo a céntimos «mitad hacia arriba» como Decimal en el servidor: 10,075 → 10,08 aunque el binario guarde 10,07499…
-  const cents = (value: number) => Math.round(Number((value * 100).toFixed(6))) / 100;
   const subtotal = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
   const tax = cents(items.reduce((sum, item) => sum + item.quantity * item.unit_price * item.product.tax_rate / 100, 0));
-  const total = subtotal + tax;
+  const total = cents(subtotal + tax);
   const provider = providers.find((item) => item.id === providerId);
   // Con financiadora el cliente solo paga aquí la inicial que aprobó la app (si la hay); el resto lo cobra la app.
   // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
   const financing = provider ? resolveTerms(provider, total, terms) : null;
   const downPayment = financing ? financing.down : 0;
-  const downBs = rate ? cents(downPayment * rate) : 0;
   const paying = !provider || downPayment > 0;
-  const usd = paying && usdMethods.has(method);
-  const igtf = usd && !provider ? cents(total * 0.03) : 0;
-  const due = cents(total + igtf); // igual que el servidor: USD a centavos y luego a Bs
-  const dueBs = rate ? cents(due * rate) : null;
+  const hasUsd = paying && payments.some((row) => usdMethods.has(row.method));
+  const igtf = hasUsd && chargeIgtf;
+  const { lines, tax: taxIgtf, due, difference, taxable } = splitPayments(paying ? payments : [], provider ? downPayment : total, rate, igtf);
+  // Igual que el servidor: el céntimo de tolerancia es redondeo de Bs y solo vale si hay un pago en Bs.
+  const tolerance = payments.some((row) => !usdMethods.has(row.method)) ? 0.01 : 0;
+  const paymentProblem = Math.abs(difference) > tolerance + 1e-9 ? "Revisa la suma de los pagos."
+    : lines.some((line) => !(line.amount > 0)) ? "Indica un monto positivo en cada pago o quita la forma que sobra."
+    : igtf && taxable <= 0 ? "Para cobrar IGTF debe quedar una parte en USD."
+    : lines.some((line) => line.allocated <= 0) ? "Cada pago debe cubrir al menos un céntimo de dólar."
+    : lines.some((line) => line.change !== null && line.change < 0) ? "Lo recibido en efectivo no alcanza para cobrar."
+    : null;
   const available = (product: Product) => Number(product.stock[warehouseName] ?? 0);
   const short = items.filter((item) => item.quantity > available(item.product));
-  const cash = paying && method.startsWith("Efectivo");
-  const charged = provider ? downPayment : due;  // lo que se cobra en caja, en USD
-  const owed = usd ? cents(charged) : provider ? downBs : rate ? cents(charged * rate) : 0;
-  const change = received ? Number(received) - owed : null;
 
   function add(product: Product) {
     const index = items.findIndex((item) => item.product.id === product.id);
@@ -177,12 +227,15 @@ export function QuickSale() {
     const store = warehouses.find((item) => item.id === request.warehouse_id)?.name;
     const financing = request.financing as { level: string | null; down_payment: number; installments: number; provider_ref: string | null } | null;
     const via = request.provider_id ? `${providers.find((item) => item.id === request.provider_id)?.name ?? "financiadora"}${financing ? `, inicial ${money(financing.down_payment)} en ${financing.installments} cuotas${financing.level ? ` (${financing.level})` : ""}${financing.provider_ref ? `, orden ${financing.provider_ref}` : ""}` : ""}` : "";
-    const tender = request.method ? [`${request.method} en ${request.currency}`, request.bank, request.reference && `ref. ${request.reference}`].filter(Boolean).join(", ") : "";
-    return [who, store, names, via, tender, request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
+    const savedPayments = request.payments as Tender[] | undefined;
+    const tender = savedPayments?.map((row) => [row.method, usdMethods.has(row.method) ? money(row.amount) : `Bs ${number(row.amount, 2)}`,
+      row.bank, row.reference && `ref. ${row.reference}`].filter(Boolean).join(", ")).join(" · ")
+      ?? [request.method, request.currency, request.bank, request.reference].filter(Boolean).join(", ");
+    return [who, store, names, via, tender, request.igtf && "IGTF incluido", request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
   }
   function finishSale(result: Done) {
     localStorage.removeItem(keys.pending); setPending(null); setPendingSeller(null);
-    setDone(result); setItems([]); setReference(""); setCustomerId(""); setReceived(""); setProviderId(""); setTerms(emptyTerms);
+    setDone(result); setItems([]); setPayments([newPayment(payments[0].method)]); setChargeIgtf(false); setCustomerId(""); setProviderId(""); setTerms(emptyTerms);
     api<Product[]>("/almacen/productos").then(setProducts).catch(() => undefined);
   }
   async function retryPending() {
@@ -202,12 +255,15 @@ export function QuickSale() {
     if (busy) return;  // Ctrl+Enter repetido no cobra dos veces
     // La venta tal como se ve en pantalla (carrito, precios, cliente, forma de pago y condiciones de la financiadora).
     const fresh = {
-      customer_id: customerId || null, warehouse_id: warehouseId, salesperson: salesperson || null, currency: usd ? "USD" : "VES", provider_id: providerId || null,
+      customer_id: customerId || null, warehouse_id: warehouseId, salesperson: salesperson || null, provider_id: providerId || null,
       rate,  // el servidor rechaza el cobro si la tasa BCV ya no es la que vio el cajero
       financing: provider ? termsPayload(provider, total, terms) : null,
-      method: paying ? method : null, bank: paying && bankMethods.has(method) ? bank.trim() : null, reference: paying ? reference.trim() || null : null,
+      igtf, payments: lines.map(({ method, applied, bank, reference }) => ({
+        method, amount: applied, bank: bankMethods.has(method) ? bank.trim() : null, reference: reference.trim() || null,
+      })),
       lines: items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, unit_price: item.unit_price })) };
-    const signature = JSON.stringify(fresh);
+    // El orden no cambia la venta, pero al reintentar se reenvía el orden original de la cuota 0.
+    const signature = JSON.stringify({ ...fresh, payments: fresh.payments.map((row) => JSON.stringify(row)).sort() });
     const saved = JSON.parse(localStorage.getItem(keys.pending) ?? "null") as { attempt: string; signature: string; salesperson?: string; request?: PendingRequest } | null;
     // Cobrar de nuevo solo reintenta si la pantalla muestra exactamente la venta pendiente; si algo cambió, se usa «Reintentar venta guardada».
     const retrying = saved?.signature === signature;
@@ -218,14 +274,14 @@ export function QuickSale() {
     if (!retrying) {
       if (!items.length) { setError("Agrega al menos un producto."); return; }
       if (short.length) { setError("Hay productos sin existencia suficiente en este almacén."); return; }
-      if (change != null && change < 0) { setError("Lo recibido no alcanza para cobrar."); return; }
-      if (paying && bankMethods.has(method) && !bank.trim()) { setError("Indica el banco donde entró el pago."); return; }
+      if (paymentProblem) { setError(paymentProblem); return; }
+      if (fresh.payments.some((row) => bankMethods.has(row.method) && !row.bank)) { setError("Indica el banco de cada pago bancario."); return; }
       if (financing?.problem) { setError(financing.problem); return; }
     }
     setBusy(true); setError("");
     const attempt = retrying && saved ? saved.attempt : crypto.randomUUID();
     const sentSalesperson = fresh.salesperson ?? "";
-    const request = { ...fresh, attempt_id: attempt };
+    const request = retrying && saved?.request ? saved.request : { ...fresh, attempt_id: attempt };
     localStorage.setItem(keys.pending, JSON.stringify({ attempt, signature, salesperson: sentSalesperson, request }));
     setPendingSeller(sentSalesperson);
     try {
@@ -291,8 +347,8 @@ export function QuickSale() {
           <td><Button variant="ghost" aria-label={`Quitar ${item.product.name}`} onClick={() => setItems(items.filter((_, at) => at !== index))}>✕</Button></td>
         </tr>)}</tbody></table></div> : <p className="empty">Escanea o busca un producto para empezar.</p>}
     </Card>
-    <Card className="grid content-start gap-3">
-      <form ref={formRef} className="grid gap-3" onSubmit={charge}>
+    <Card className="grid min-w-0 content-start gap-3">
+      <form ref={formRef} className="grid min-w-0 gap-3" onSubmit={charge}>
         <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => changeCustomer(event.target.value)}>
           <option value="">Consumidor final</option>
           {customers.filter((item) => item.name !== "Consumidor final").map((item) => <option key={item.id} value={item.id}>{item.name}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
@@ -302,42 +358,74 @@ export function QuickSale() {
           {pendingSeller !== null && <small className="text-xs text-muted">Bloqueado hasta resolver el intento pendiente.</small>}</label>
         <div className="grid gap-1 rounded-xl bg-canvas p-3">
           <div className="flex justify-between text-sm"><span>Total con IVA</span><span>{money(total)}</span></div>
-          {usd && <div className="flex justify-between text-sm"><span>IGTF 3 %</span><span>{money(igtf)}</span></div>}
-          <div className="flex justify-between text-lg font-bold"><span>{provider ? "A cobrar hoy (inicial)" : "A cobrar"}</span><span>{money(provider ? downPayment : due)}</span></div>
-          <div className="flex justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{provider ? (rate ? `Bs ${number(downBs, 2)}` : "—") : dueBs != null ? `Bs ${number(dueBs, 2)}` : "—"}</span></div>
+          {igtf && <div className="flex justify-between text-sm"><span>IGTF 3 % {provider && "de la parte en USD de la inicial"}</span><span>{money(taxIgtf)}</span></div>}
+          <div className="flex flex-wrap justify-between text-lg font-bold"><span>{provider ? "A cobrar hoy (inicial)" : "A cobrar"}</span><span>{money(due)}</span></div>
+          <div className="flex flex-wrap justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{rate ? `Bs ${number(cents(due * rate), 2)}` : "—"}</span></div>
           <p className="text-xs text-muted">{rate ? `Tasa BCV ${number(rate, 4)} Bs/USD` : "No hay tasa BCV de hoy."}</p>
         </div>
         {providers.length > 0 && <fieldset className="grid gap-2"><legend className="field-label mb-1">Tipo de venta</legend>
           <div className="flex flex-wrap gap-2">
-            <Button variant={!provider ? "default" : "outline"} aria-pressed={!provider} onClick={() => setProviderId("")}>De contado</Button>
+            <Button variant={!provider ? "default" : "outline"} aria-pressed={!provider} onClick={() => { setProviderId(""); setChargeIgtf(false); }}>De contado</Button>
             {providers.map((item) => <Button key={item.id} variant={providerId === item.id ? "default" : "outline"} aria-pressed={providerId === item.id}
-              onClick={() => { setProviderId(item.id); setTerms(emptyTerms); }}>{item.name}</Button>)}</div></fieldset>}
+              onClick={() => { setProviderId(item.id); setChargeIgtf(false); setTerms(emptyTerms); }}>{item.name}</Button>)}</div></fieldset>}
         {provider ? <>
           <p className="rounded-xl bg-brand-soft p-3 text-sm">Crea la orden por <b>{money(total)}</b> en {provider.name} y copia aquí lo que aprobó.</p>
-          <FinancingTermsFields idPrefix="caja" provider={provider} total={total} rate={rate} terms={terms} onChange={setTerms} />
+          <FinancingTermsFields idPrefix="caja" provider={provider} total={total} rate={rate} terms={terms} onChange={(next) => { setTerms(next); if (!resolveTerms(provider, total, next).down) setChargeIgtf(false); }} />
           <p className="text-xs text-muted">{downPayment > 0 ? "Aquí solo cobras la inicial." : "No se cobra nada en caja."} Las cuotas se siguen en Ventas financiadas.</p>
         </> : null}
-        {paying && <><fieldset className="grid gap-2"><legend className="field-label mb-1">{provider ? "Forma de pago de la inicial" : "Forma de pago"}</legend>
-          <div className="flex flex-wrap gap-2">{methods.filter((item) => item !== "Otro").map((item) => <Button key={item} variant={method === item ? "default" : "outline"}
-            aria-pressed={method === item} onClick={() => setMethod(item)}>{item}</Button>)}</div></fieldset>
-        {bankMethods.has(method) && <label className="field-label">{method === "Zelle" ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
-          <input className="field" list="kortex-quick-banks" value={bank} onChange={(event) => setBank(event.target.value)} required />
-          <datalist id="kortex-quick-banks">{(accounts.some((item) => item.kind === "bank" && item.currency === (usd ? "USD" : "VES"))
-            ? accounts.filter((item) => item.kind === "bank" && item.currency === (usd ? "USD" : "VES")).map((item) => item.name)
-            : method === "Zelle" ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist></label>}
-        {cash && <div className="grid gap-3 sm:grid-cols-2">
-          <label className="field-label">Recibido {usd ? "USD" : "Bs"}<input className="field text-right" type="number" min="0" step="0.01" inputMode="decimal"
-            value={received} onChange={(event) => setReceived(event.target.value)} placeholder={number(owed, 2)} /></label>
-          <div className="field-label">Vuelto<p className={cn("field flex items-center justify-end font-bold", change != null && change < 0 && "text-crimson")} aria-live="polite">
-            {change == null ? "—" : change < 0 ? `Faltan ${usd ? money(-change) : `Bs ${number(-change, 2)}`}` : usd ? money(change) : `Bs ${number(change, 2)}`}</p></div>
-        </div>}
-        {!cash && <label className="field-label">Referencia<input className="field" value={reference} maxLength={80} onChange={(event) => setReference(event.target.value)} /></label>}</>}
+        {paying && <fieldset className="grid min-w-0 gap-3">
+          <legend className="field-label mb-1">{provider ? "Forma de pago de la inicial" : "Forma de pago"}</legend>
+          <label className={cn("flex items-center gap-2 text-sm font-semibold", !hasUsd && "text-muted")}>
+            <input type="checkbox" className="size-4 accent-primary" checked={igtf} disabled={!hasUsd} onChange={(event) => setChargeIgtf(event.target.checked)} />
+            Cobrar IGTF (3 %)
+          </label>
+          {lines.map(({ method, usd, cash, bank, reference, received, amount, applied, change, last, automatic }, index) => {
+            const currency = usd ? "USD" : "Bs";
+            const format = (value: number) => usd ? money(value) : `Bs ${number(value, 2)}`;
+            const banks = accounts.filter((item) => item.kind === "bank" && item.currency === (usd ? "USD" : "VES"));
+            const listId = `kortex-quick-banks-${index}`;
+            return <fieldset key={index} aria-label={`Pago ${index + 1}`} className="grid min-w-0 gap-2 rounded-xl border border-line p-3">
+              {lines.length > 1 && <div className="flex items-center justify-between text-sm font-semibold">
+                Pago {index + 1}
+                <Button variant="ghost" aria-label={`Quitar pago ${index + 1}`} onClick={() => updatePayments(payments.filter((_, at) => at !== index))}>Quitar</Button>
+              </div>}
+              <div className="flex flex-wrap gap-2">{paymentMethods.map((item) => <Button key={item} variant={method === item ? "default" : "outline"}
+                aria-pressed={method === item} onClick={() => {
+                  if (item !== method) editPayment(index, { ...newPayment(item), amount: usd === usdMethods.has(item) ? payments[index].amount : null });
+                }}>{item}</Button>)}</div>
+              <label className="field-label min-w-0">Monto {currency}{igtf && usd ? " sin IGTF" : ""}{automatic && " · automático"}
+                <input className="field min-w-0 text-right" type="number" min="0.01" step="0.01" inputMode="decimal"
+                  required value={automatic ? amount.toFixed(2) : payments[index].amount ?? ""} onFocus={(event) => event.target.select()}
+                  onChange={(event) => editPayment(index, { amount: event.target.value })} />
+              </label>
+              {last && !automatic && <Button variant="ghost" onClick={() => editPayment(index, { amount: null })}>Completar saldo</Button>}
+              {applied > amount && <p className="text-right text-sm font-semibold text-primary">Con IGTF: {money(applied)}</p>}
+              {bankMethods.has(method) && <label className="field-label min-w-0">{usd ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
+                <input className="field min-w-0" list={listId} maxLength={80} value={bank} onChange={(event) => editPayment(index, { bank: event.target.value })} required />
+                <datalist id={listId}>{(banks.length ? banks.map((item) => item.name) : usd ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist>
+              </label>}
+              {cash ? <div className="grid gap-2 sm:grid-cols-2">
+                <label className="field-label min-w-0">Recibido {currency}<input className="field min-w-0 text-right" type="number" min="0" step="0.01" inputMode="decimal"
+                  value={received} onChange={(event) => editPayment(index, { received: event.target.value })} placeholder={number(applied, 2)} /></label>
+                <div className="field-label min-w-0">Vuelto<p className={cn("field flex items-center justify-end font-bold", change != null && change < 0 && "text-crimson")} aria-live="polite">
+                  {change == null ? "—" : change < 0 ? `Faltan ${format(-change)}` : format(change)}</p></div>
+              </div> : <label className="field-label min-w-0">Referencia<input className="field min-w-0" value={reference} maxLength={80} onChange={(event) => editPayment(index, { reference: event.target.value })} /></label>}
+            </fieldset>;
+          })}
+          {payments.length < 6 && <Button variant="outline" onClick={() => updatePayments([...payments, newPayment(lines[lines.length - 1].usd ? "Pago móvil" : "Efectivo USD")])}>
+            Agregar otra forma de pago
+          </Button>}
+          <div role="status" className="grid gap-1 text-sm">
+            {rate && difference !== 0 && <strong>{difference > 0 ? "Falta" : "Sobra"} {money(Math.abs(difference))} · Bs {number(cents(Math.abs(difference) * rate), 2)}</strong>}
+            {items.length > 0 && paymentProblem && <p className="text-crimson">{paymentProblem}</p>}
+          </div>
+        </fieldset>}
         {error && <p role="alert" className="notice-error">{error}</p>}
         {done && <p role="status" className="notice-ok">Venta {done.number} {done.financed_sale_id ? "financiada" : "cobrada"}: {money(done.total)} (Bs {number(done.total_bs, 2)}).{" "}
           <Link className="font-semibold underline" href={`/facturacion/entregas?doc=${done.id}`}>Ver o imprimir</Link></p>}
-        <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || (change != null && change < 0) || Boolean(financing?.problem)}>
+        <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || Boolean(paymentProblem) || Boolean(financing?.problem)}>
           {busy ? "Guardando…" : provider && !paying ? `Registrar venta con ${provider.name}`
-            : `${provider ? "Cobrar inicial" : "Cobrar"} ${usd ? money(owed) : `Bs ${number(owed, 2)}`}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
+            : `${provider ? "Cobrar inicial" : "Cobrar"} ${!hasUsd && rate ? `Bs ${number(cents(due * rate), 2)}` : money(due)}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
       </form>
     </Card>
   </main>;
