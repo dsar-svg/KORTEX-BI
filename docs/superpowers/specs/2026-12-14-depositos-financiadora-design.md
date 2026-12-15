@@ -87,6 +87,14 @@ En `financed_installments`, dos columnas nuevas:
 - `deposit_id`: depósito que la cubrió (nulo si se cobró sola o está por cobrar);
 - `withheld_bs`: lo que la financiadora retuvo de esa cuota.
 
+### Historial de cuotas y anulación
+
+Al registrar el depósito se guarda una línea histórica por cuota en la misma transacción. Incluye identificadores originales, referencia, cliente, número de cuota, importe en USD, bruto en Bs, diferencia asignada y comisión esperada. La consulta del detalle usa estas líneas incluso después de anular el depósito o eliminar una venta manual.
+
+La anulación exige motivo, usuario y fecha. Libera las cuotas para otro cobro y conserva el detalle original. Solo el depósito vigente afecta Tesorería. El historial respeta los mismos permisos de márgenes que el detalle activo.
+
+Hasta confirmar el contrato y revisar una liquidación real, mostrar el descuento calculado como «Retención estimada». Una diferencia puede incluir otros cargos. Validar la tasa, las comisiones y las retenciones antes de presentarla como comisión real.
+
 ### Registrar un depósito
 
 1. Se elige la financiadora. La lista muestra sus cuotas por cobrar, de la más vencida a la más lejana.

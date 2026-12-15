@@ -200,6 +200,12 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ## Siguiente trabajo
 
+### Fase 0 · Consolidación de caja y financiación
+
+Se validaron en una base aislada con migraciones hasta 0029 las seis pruebas integrales, las 14 autopruebas de servicios y TypeScript. Para repetir Compras, el proceso del script necesita la misma `DATABASE_URL` que la API porque verifica directamente las capas FIFO y la ventana de edición de pagos.
+
+La caja valida moneda y tasa, conserva los datos del pago para reintentos y reconoce condiciones anteriores sin `tender`. Las cuotas en USD buscan la cuenta de su moneda. Si la empresa carece de cuentas activas en esa moneda se conserva la modalidad sin Tesorería. El cambio aplica al registrar cobros nuevos. Los cobros históricos sin cuenta requieren conciliación.
+
 ### Lo próximo: depósitos de financiadora y pago mixto (antes de Reportes)
 
 El cliente pide sobre todo dos cosas: saber cuánto pierde por vender financiado y cuadrar los cobros con Cashea. Por eso esto va antes que Reportes y Fiscal.
@@ -318,10 +324,5 @@ Revisión de Codex sobre Ventas financiadas (14 dic, `d540a4b` + correcciones): 
 
 - Un cobro con menos Bs de los debidos se cuenta como cuota cobrada; lo que faltó queda como pérdida («Faltó»), no como saldo por cobrar. Es lo que hace el Excel del cliente; confirmar con él.
 - El margen esperado de la venta financiada incluye el IVA en el precio (en la nota de entrega no). Hay que separarlo.
-- Deshacer un cobro o borrar una venta manual con cobros lo quita de Tesorería sin dejar rastro.
+- Falta el historial de reversos de cuotas individuales. La venta manual con cobros ahora exige deshacerlos antes de borrarla.
 - El cobro en lote no acepta el monto real del depósito: usa USD × BCV de cada cuota.
-- La caja acepta Zelle con moneda VES en la inicial; validar forma de pago y moneda juntas.
-
-Pendientes menores:
-
-- Proteger la caja si la tasa cambia entre que se abre la pantalla y se cobra.

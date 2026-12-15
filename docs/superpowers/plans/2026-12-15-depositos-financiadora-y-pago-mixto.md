@@ -71,7 +71,8 @@
     - `reference: str|None (80)`, `notes: str|None (500)`;
     - `is_cancelled: bool` (default false), `cancelled_at: datetime|None`, `cancelled_by: UUID|None` (FK `users`, SET NULL);
     - `created_at`, `created_by: UUID|None` (FK `users`, SET NULL).
-    - Único `(tenant_id, number)`.
+    - Único `(tenant_id, number)`. Agregar `cancellation_reason` (500), obligatorio al anular.
+  - **`FinancingDepositLine`**, detalle histórico inmutable con FK al depósito (RESTRICT), UUID originales de venta y cuota preservados aunque se borre una venta manual, referencia, cliente, número de cuota, monto USD, bruto Bs, diferencia Bs y comisión esperada USD. Único por depósito y cuota. Exportar el modelo e incluirlo en ambas direcciones de la migración.
   - **`FinancedInstallment.deposit_id: UUID|None`** (FK `financing_deposits`, RESTRICT, index) y **`FinancedInstallment.withheld_bs: MONEY|None`**.
   - **`FinancedInstallmentPart`**, tabla `financed_installment_parts`: las partes adicionales de una inicial mixta. Campos:
     - `id`;
@@ -162,7 +163,8 @@ assert q(extra["summary"]["exchange_loss_binance"]) == q(D("6000") / 100 - D("60
     - la fecha no es futura (`business_today()`).
     Toma `lock_tenant` y el número con `pg_advisory_xact_lock(hashtext('liq:{tenant_id}'))` más `max+1`. Llena en cada cuota `paid_date`, `paid_bs=gross`, `currency="VES"`, `paid_amount=gross`, `payment_method="Depósito de financiadora"`, `bank=account.name`, `reference`, `deposit_id`, `withheld_bs`, y deja `account_id=None`.
   - **`class DepositConflict(DocumentError)`**: la API la convierte en 409.
-  - **`async cancel_deposit(db, deposit: FinancingDeposit, user_id: UUID) -> None`**: toma `lock_tenant`. Si ya está anulado, `DocumentError`. Si no, marca `is_cancelled`, `cancelled_at=now()` y `cancelled_by`, y vacía en sus cuotas los campos de cobro, `deposit_id` y `withheld_bs`.
+  - Al crear, guardar las líneas históricas en la misma transacción que las cuotas.
+  - **`async cancel_deposit(db, deposit: FinancingDeposit, user_id: UUID, reason: str) -> None`**: tomar `lock_tenant`, releer el depósito y validar motivo y estado. Guardar motivo, usuario, fecha y estado anulado. Limpiar el cobro y el vínculo activo solo de las cuotas que todavía pertenecen al depósito. Conservar las líneas.
   - **`deposit_label(number: int) -> str`** → `f"LIQ-{number:05d}"`.
 
 - [ ] **Step 1: Prueba que falla.** Agregar a `scripts/smoke_financing.py` una sección «Depósitos» que:
@@ -218,7 +220,8 @@ assert q(extra["summary"]["exchange_loss_binance"]) == q(D("6000") / 100 - D("60
   - `POST /depositos` `{provider_id, deposit_date, account_id, amount_bs, reference, notes, installment_ids}` → `201 {id, number}`. `DepositConflict` → 409; otro `DocumentError` → 422.
   - `GET /depositos` → lista `[{id, number, deposit_date, provider, account, installments: int, received_bs, gross_bs, is_cancelled}]`, más `difference_bs` si `full`.
   - `GET /depositos/{id}` → cabecera más `installments: [{customer_name, reference, number, amount_usd, gross_bs}]`, más `withheld_bs` por cuota y totales de diferencia si `full`.
-  - `POST /depositos/{id}/anular` → 204.
+  - `POST /depositos/{id}/anular` recibe `{reason}` desde el formulario de anulación → 204. Listado y detalle consultan las líneas históricas y respetan los permisos de margen. La pantalla identifica la retención como estimada mientras se verifica el contrato.
+  - Prueba de historial: anular y volver a cobrar las cuotas en otro depósito. Verificar que el primero conserva importes, cuotas, motivo, fecha y responsable y que el saldo solo suma el segundo. Repetir con permisos reducidos.
   - Quitar los campos debe hacerse en el servidor: la vista reducida no los calcula ni los envía.
 
 - [ ] **Step 1: Pruebas que fallan** en `smoke_financing.py`, además de las de la Task 3:
