@@ -150,7 +150,7 @@ function Overview({ summary }: { summary: Summary }) {
   const overdue = summary.totals.balance - (summary.totals[summary.buckets[0]] ?? 0);
   return <>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Metric label="Por pagar" value={money(summary.totals.balance)} detail={`${summary.purchases.length} ${summary.purchases.length === 1 ? "compra" : "compras"} pendientes`} icon="wallet-money" />
+      <Metric label="Por pagar" value={money(summary.totals.balance)} detail={`${summary.purchases.length} ${summary.purchases.length === 1 ? "compra pendiente" : "compras pendientes"}`} icon="wallet-money" />
       <Metric label="Vencido" value={money(overdue)} detail={summary.totals.balance ? `${number(100 * overdue / summary.totals.balance, 1)}% del total` : "Nada vencido"} icon="alarm" tone={overdue > 0 ? "red" : "teal"} />
       <Metric label="Por vencer" value={money(summary.totals[summary.buckets[0]] ?? 0)} detail="Dentro del plazo" icon="clock-circle" tone="teal" />
       <Metric label="Pagado este mes" value={money(summary.month_paid.amount_usd)} detail={`${summary.month_paid.count} ${summary.month_paid.count === 1 ? "pago" : "pagos"}`} icon="check-circle" tone="amber" />

@@ -8,9 +8,9 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.access import require_owner
 from app.core.db import get_db
-from app.core.plans import PLANS
+from app.core.plans import tenant_plan
 from app.core.security import passwords
-from app.models import Role, Tenant, UnifiedInvoice, User, WarehouseStock
+from app.models import PlanTier, Role, Tenant, UnifiedInvoice, User, WarehouseStock
 from app.schemas.accounts import MemberConfig, MemberCreate
 
 router = APIRouter(prefix="/team", tags=["equipo"])
@@ -23,10 +23,22 @@ def member_data(user: User):
     )}
 
 
-async def member_config(payload: MemberConfig, tenant: Tenant, db: AsyncSession):
+async def member_config(payload: MemberConfig, tenant: Tenant, db: AsyncSession, existing: User | None = None):
     fields = payload.model_dump(include=set(MemberConfig.model_fields))
+    if tenant.plan_tier == PlanTier.PULSO:
+        if existing is None and payload.role != Role.OWNER_ADMIN:
+            raise HTTPException(422, "Pulso solo permite crear administradores.")
+        if existing is not None and payload.role != existing.role:
+            raise HTTPException(422, "Pulso no permite cambiar el rol de una cuenta anterior.")
+    if payload.role == Role.OWNER_ADMIN:
+        if existing is not None or tenant.plan_tier != PlanTier.PULSO:
+            raise HTTPException(422, "No se puede asignar este rol.")
+        if payload.allowed_modules or payload.allowed_warehouses or payload.company_warehouses is not None or payload.erp_salesperson_name:
+            raise HTTPException(422, "El administrador tiene acceso completo a la empresa.")
+        fields["can_view_margins"] = True
+        return fields
     requested = set(payload.allowed_modules)
-    if not requested <= PLANS[tenant.plan_tier].modules:
+    if not requested <= tenant_plan(tenant).modules:
         raise HTTPException(422, "El plan no incluye todos los módulos seleccionados.")
     if payload.role == Role.SALES_REP:
         if not payload.erp_salesperson_name or not requested <= {"ventas", "clientes", "finanzas"}:
@@ -59,9 +71,9 @@ async def list_team(owner: User = Depends(require_owner), db: AsyncSession = Dep
 
 @router.post("", status_code=201)
 async def create_member(payload: MemberCreate, owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
-    tenant = await db.scalar(select(Tenant).where(Tenant.id == owner.tenant_id).with_for_update())
+    tenant = await db.get(Tenant, owner.tenant_id, with_for_update=True, populate_existing=True)
     count = await db.scalar(select(func.count()).select_from(User).where(User.tenant_id == owner.tenant_id))
-    limit = PLANS[tenant.plan_tier].user_limit
+    limit = tenant_plan(tenant).user_limit
     if limit is not None and count >= limit:
         raise HTTPException(409, "La empresa alcanzó el límite de usuarios del plan.")
     user = User(tenant_id=owner.tenant_id, email=payload.email, **await member_config(payload, tenant, db),
@@ -77,12 +89,12 @@ async def create_member(payload: MemberCreate, owner: User = Depends(require_own
 @router.patch("/{member_id}")
 async def edit_member(member_id: UUID, payload: MemberConfig,
                       owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
-    tenant = await db.scalar(select(Tenant).where(Tenant.id == owner.tenant_id).with_for_update())
+    tenant = await db.get(Tenant, owner.tenant_id, with_for_update=True, populate_existing=True)
     user = await db.scalar(select(User).where(User.id == member_id, User.tenant_id == owner.tenant_id,
                                              User.role.in_([Role.AREA_MANAGER, Role.SALES_REP])))
     if user is None:
         raise HTTPException(404, "Usuario no encontrado.")
-    for key, value in (await member_config(payload, tenant, db)).items():
+    for key, value in (await member_config(payload, tenant, db, existing=user)).items():
         setattr(user, key, value)
     await db.commit()
     return member_data(user)

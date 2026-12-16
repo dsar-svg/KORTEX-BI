@@ -195,9 +195,9 @@ export const analysis: Record<string, TourStep[]> = {
       body: "Proyecta tu caja semana a semana: parte de lo que tienes en bancos y caja, suma lo que vas a cobrar y resta lo que debes pagar a proveedores. Disponible para Dirección desde el Plan Brújula.",
     },
     {
-      title: "Elige la empresa",
-      body: "Si manejas varias razones sociales, escoge cuál quieres proyectar.",
-      text: "Razón social",
+      title: "Elige la fuente",
+      body: "Elige Operación para consultar las cuentas de KÓRTEX o una razón social del ERP para usar sus datos sincronizados.",
+      text: "Fuente",
     },
     {
       title: "Cuánto tiempo ver",

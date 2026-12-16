@@ -45,7 +45,7 @@ export default function SettingsPage() {
   }
 
   return <main className="workspace grid gap-5">
-    {session.role === "owner_admin" && <InventorySettingsCard />}
+    {session.role === "owner_admin" && session.modules.includes("almacen") && <InventorySettingsCard />}
     <Card className="grid max-w-3xl gap-5">
       <div className="flex items-start gap-3">
         <span className="icon-tile bg-teal-soft text-teal"><SolarIcon name="letter" /></span>

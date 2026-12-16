@@ -161,7 +161,7 @@ export function QuickSale() {
       .then(([productList, customerList, warehouseList, today, providerList, sellerList, accountList]) => {
         setProviders(providerList); setSalespeople(sellerList); setAccounts(accountList);
         setProducts(productList.filter((item) => item.is_active !== false)); setCustomers(customerList); // La caja vende del inventario al detal; si aún no hay almacén al detal, deja elegir cualquiera.
-        const retail = warehouseList.filter((item) => item.channel === "retail");
+        const retail = tenant?.has_dual_sales_channels ? warehouseList.filter((item) => item.channel === "retail") : warehouseList;
         setWarehouses(retail.length ? retail : warehouseList);
         const saved = localStorage.getItem(keys.store);
         setWarehouseId((warehouseList.find((item) => item.id === saved) ?? retail[0] ?? warehouseList[0])?.id ?? ""); setRate(today.bcv);
@@ -398,7 +398,7 @@ export function QuickSale() {
       <form ref={formRef} className="grid min-w-0 gap-3" onSubmit={charge}>
         <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => changeCustomer(event.target.value)}>
           <option value="">Consumidor final</option>
-          {customers.filter((item) => item.name !== "Consumidor final").map((item) => <option key={item.id} value={item.id}>{item.name}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
+          {customers.filter((item) => item.name !== "Consumidor final").map((item) => <option key={item.id} value={item.id}>{item.name}{tenant?.has_dual_sales_channels && item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select></label>
         <label className="field-label">Vendedor<select className="field" value={salesperson} disabled={pendingSeller !== null} onChange={(event) => { setSalesperson(event.target.value); localStorage.setItem(keys.seller, event.target.value); }}>
           {pendingSeller && !salespeople.includes(pendingSeller) && <option value={pendingSeller}>{pendingSeller}</option>}
           <option value="">Sin asignar</option>{salespeople.map((name) => <option key={name} value={name}>{name}</option>)}</select>

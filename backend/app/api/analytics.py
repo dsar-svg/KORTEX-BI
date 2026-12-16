@@ -11,7 +11,7 @@ from app.core.sales_channels import SalesChannel
 from app.models import PlanTier, User
 from app.services.customer_service import Customers
 from app.services.excel_reports import export_analytics
-from app.services.finance_planning import cash_plan
+from app.services.finance_planning import cash_plan, has_operations, operations_plan
 from app.services.kpi_service import Analytics
 from app.services.sync_service import has_snapshot
 
@@ -110,6 +110,7 @@ async def analytics_data(module: Module, service: Analytics):
 
 @router.get("/finanzas/planificador")
 async def cash_planner(
+    source: Literal["auto", "operations", "erp"] | None = None,
     days: int = Query(default=30, ge=30, le=90),
     delay: int = Query(default=0, ge=0, le=30),
     company_id: int | None = Query(default=None, gt=0, le=2147483647),
@@ -123,6 +124,17 @@ async def cash_planner(
     if tenant.plan_tier == PlanTier.BRUJULA and (days != 30 or delay):
         raise HTTPException(403, "Los horizontes de 60 y 90 días y los escenarios de atraso están disponibles en Estratega.")
     companies = company_scope(tenant, owner, company_id)
+    if source is None:
+        source = "erp" if company_id is not None else "auto"
+    if tenant.product_type == "connected":
+        if source == "operations":
+            raise HTTPException(403, "La proyección de Operación requiere KÓRTEX ERP.")
+        source = "erp"
+    if source == "operations" and not owner.can_view_margins:
+        raise HTTPException(403, "La caja de Operación requiere permiso para ver márgenes.")
+    if source == "operations" or (source == "auto" and owner.can_view_margins
+                                  and await has_operations(db, tenant.id)):
+        return await operations_plan(db, tenant.id, business_today(), days, delay)
     if len(companies) != 1:
         raise HTTPException(422, "Selecciona una razón social para proyectar la caja.")
     return await cash_plan(db, tenant, companies[0], business_today(), days, delay)

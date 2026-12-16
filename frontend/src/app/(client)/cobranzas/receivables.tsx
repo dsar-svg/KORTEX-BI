@@ -42,7 +42,7 @@ const dateTime = (value: string) => new Date(value).toLocaleString("es-VE", { da
 export function ReceivablesPage({ view }: { view: View }) {
   const router = useRouter();
   const session = useSession();
-  const deposits = view === "cobros" && session.role !== "sales_rep" &&
+  const deposits = session.tenant?.permits_financing && view === "cobros" && session.role !== "sales_rep" &&
     (session.modules.includes("facturacion") || session.modules.includes("finanzas"));
   const [deposit, setDeposit] = useState<string | null>(null);
   const [depositVersion, setDepositVersion] = useState(0);

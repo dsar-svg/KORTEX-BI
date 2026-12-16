@@ -14,12 +14,13 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.access import require_superadmin
 from app.core.db import get_db
-from app.core.plans import ERP_SETUP_TIERS, PLANS, plan_catalog
+from app.core.plans import ADDON_PRICES, ERP_SETUP_TIERS, PLANS, plan_catalog, tenant_plan
 from app.core.sales_channels import normalize_source
 from app.core.security import encrypt_erp_key, passwords
-from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant, UnifiedInvoice, User
+from app.models import ERPConnection, ERPType, Role, SyncLog, SyncStatus, Tenant, UnifiedInvoice, User, Warehouse
 from app.models.accounts import DEMO_TENANT_ID, PasswordReset
 from app.schemas.accounts import ConnectorConfig, DemoTenantUpdate, ERPScopeConfig, SalesChannelConfig, TenantCreate, TenantUpdate
+from app.services.documents import lock_tenant
 from app.services.demo_service import DEMO_COMPANIES, demo_scope, provision_demo, publish_demo_data, validate_demo_scope
 from app.services.excel_import import parse_workbook, template
 from app.services.sync_service import connector_adapter, persist_snapshots, sync_lock_key, sync_time
@@ -31,7 +32,8 @@ logger = logging.getLogger(__name__)
 
 def tenant_data(tenant: Tenant):
     return {key: getattr(tenant, key) for key in (
-        "id", "company_name", "plan_tier", "base_currency", "is_active", "is_demo", *SalesChannelConfig.model_fields,
+        "extra_users", "extra_entities", "financing_enabled", "legacy_channels", "single_channel",
+        "id", "company_name", "plan_tier", "product_type", "paid_seats", "base_currency", "is_active", "is_demo", *SalesChannelConfig.model_fields,
     )}
 
 
@@ -43,7 +45,7 @@ def connector_data(connection: ERPConnection):
 
 @router.get("/pricing")
 def pricing():
-    return {**plan_catalog(), "setup_tiers": ERP_SETUP_TIERS}
+    return {**plan_catalog(), "addon_prices": ADDON_PRICES, "connected_plans": plan_catalog("connected")["plans"], "setup_tiers": ERP_SETUP_TIERS}
 
 
 @router.get("/tenants")
@@ -108,10 +110,26 @@ async def refresh_demo(db: AsyncSession = Depends(get_db)):
     return demo_data(tenant, scope)
 
 
+def configure_options(tenant: Tenant, payload: TenantCreate | TenantUpdate):
+    for field in ("extra_users", "extra_entities", "single_channel", "financing_enabled", "has_dual_sales_channels"):
+        if isinstance(payload, TenantCreate) or field in payload.model_fields_set:
+            setattr(tenant, field, getattr(payload, field))
+    if tenant.plan_tier == "estratega":
+        if payload.extra_users:
+            raise HTTPException(422, "En Estratega usa el número de usuarios contratados.")
+        tenant.extra_users = 0
+    if tenant.plan_tier != "pulso" or tenant.product_type != "erp":
+        if payload.financing_enabled:
+            raise HTTPException(422, "El complemento de ventas financiadas solo aplica a Pulso ERP.")
+        tenant.financing_enabled = False
+
+
 @router.post("/tenants", status_code=201)
 async def create_tenant(payload: TenantCreate, db: AsyncSession = Depends(get_db)):
-    tenant = Tenant(company_name=payload.company_name, plan_tier=payload.plan_tier, base_currency=payload.base_currency,
+    tenant = Tenant(product_type=payload.product_type, paid_seats=payload.paid_seats,
+                    company_name=payload.company_name, plan_tier=payload.plan_tier, base_currency=payload.base_currency,
                     **payload.model_dump(include=set(SalesChannelConfig.model_fields)))
+    configure_options(tenant, payload)
     db.add(tenant)
     await db.flush()
     db.add(User(tenant_id=tenant.id, role=Role.OWNER_ADMIN, email=payload.owner_email, full_name=payload.owner_name,
@@ -125,13 +143,26 @@ async def create_tenant(payload: TenantCreate, db: AsyncSession = Depends(get_db
 
 @router.patch("/tenants/{tenant_id}")
 async def update_tenant(tenant_id: UUID, payload: TenantUpdate, db: AsyncSession = Depends(get_db)):
+    await lock_tenant(db, tenant_id)
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
     if tenant is None:
         raise HTTPException(404, "Empresa no encontrada.")
     if tenant.is_demo:
         raise HTTPException(409, "Edita la empresa en su panel de demostración.")
-    limit = PLANS[payload.plan_tier].user_limit
-    if len(tenant.erp_companies) > PLANS[payload.plan_tier].legal_entity_limit:
+    product = payload.product_type or tenant.product_type
+    seats = payload.paid_seats or tenant.paid_seats
+    old_limit = tenant_plan(tenant).warehouse_limit
+    tenant.product_type, tenant.paid_seats, tenant.plan_tier = product, seats, payload.plan_tier
+    configure_options(tenant, payload)
+    plan = tenant_plan(tenant)
+    if product == "erp" and plan.warehouse_limit and (not old_limit or plan.warehouse_limit < old_limit):
+        count = await db.scalar(select(func.count()).select_from(Warehouse).where(Warehouse.tenant_id == tenant_id))
+        if count > plan.warehouse_limit:
+            raise HTTPException(409, "La empresa tiene más almacenes de los que admite el plan.")
+    if product == "erp" and plan.id == "pulso" and tenant.valuation_method != "average" and not old_limit:
+        raise HTTPException(409, "Cambia la valuación a promedio antes de pasar a Pulso.")
+    limit = plan.user_limit
+    if len(tenant.erp_companies) > plan.legal_entity_limit:
         raise HTTPException(409, "Reduce las razones sociales del conector antes de cambiar el plan.")
     if limit is not None and await db.scalar(select(func.count()).select_from(User).where(User.tenant_id == tenant_id)) > limit:
         raise HTTPException(409, "La empresa excede el límite de usuarios del plan seleccionado.")
@@ -151,7 +182,7 @@ async def update_tenant(tenant_id: UUID, payload: TenantUpdate, db: AsyncSession
     if rule_changed:
         await db.execute(update(UnifiedInvoice).where(UnifiedInvoice.tenant_id == tenant_id,
                                                       UnifiedInvoice.sales_channel.is_not(None)).values(sales_channel=None))
-    tenant.plan_tier, tenant.is_active = payload.plan_tier, payload.is_active
+    tenant.is_active = payload.is_active
     await db.commit()
     return tenant_data(tenant)
 
@@ -215,7 +246,7 @@ async def erp_scope(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
     employees = await odoo_request(connection, tenant, "find_partners", "", tenant.excluded_partner_ids) if tenant.excluded_partner_ids else []
     return {"companies": companies, "selected_ids": [item["id"] for item in tenant.erp_companies],
             "employees": employees, "exclude_intercompany": tenant.exclude_intercompany,
-            "limit": PLANS[tenant.plan_tier].legal_entity_limit}
+            "limit": tenant_plan(tenant).legal_entity_limit}
 
 
 @router.get("/connectors/{tenant_id}/partners")
@@ -227,7 +258,7 @@ async def erp_partners(tenant_id: UUID, q: str = Query(min_length=2, max_length=
 async def validate_erp_scope(tenant, connection, payload):
     companies = await odoo_request(connection, tenant, "discover_companies")
     requested = set(payload.company_ids)
-    if len(requested) != len(payload.company_ids) or len(requested) > PLANS[tenant.plan_tier].legal_entity_limit:
+    if len(requested) != len(payload.company_ids) or len(requested) > tenant_plan(tenant).legal_entity_limit:
         raise HTTPException(422, "La selección excede el límite de razones sociales del plan o incluye duplicados.")
     selected = [item for item in companies if item["id"] in requested]
     if len(selected) != len(requested):

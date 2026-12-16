@@ -22,6 +22,23 @@ def deposit_label(number: int) -> str:
     return f"LIQ-{number:05d}"
 
 
+async def expected_commissions(db: AsyncSession, pairs) -> dict[UUID, Decimal]:
+    """Prorratea la comisión de la venta completa entre sus cuotas, sin la inicial."""
+    if not pairs:
+        return {}
+    totals = await db.execute(select(
+        FinancedInstallment.sale_id, func.sum(FinancedInstallment.amount_usd),
+        func.sum(FinancedInstallment.amount_usd).filter(FinancedInstallment.number > 0)
+    ).where(FinancedInstallment.sale_id.in_({sale.id for _, sale in pairs})).group_by(FinancedInstallment.sale_id))
+    bases = {sale_id: (total, financed) for sale_id, total, financed in totals}
+    expected = {}
+    for item, sale in pairs:
+        total, financed = bases[sale.id]
+        expected[item.id] = (total * sale.commission_pct / 100 * item.amount_usd / financed
+                             if item.number > 0 and financed else Decimal(0))
+    return expected
+
+
 async def prepare_deposit(db: AsyncSession, tenant_id: UUID, provider_id: UUID, deposit_date: date,
                           amount_bs: Decimal, installment_ids: list[UUID], full: bool = True):
     if deposit_date > business_today():
@@ -49,17 +66,7 @@ async def prepare_deposit(db: AsyncSession, tenant_id: UUID, provider_id: UUID, 
             raise DepositConflict(f"La cuota {item.number} de {sale.reference or sale.customer_name} ya se cobró.")
         if deposit_date < sale.sale_date:
             raise DocumentError(f"El depósito es anterior a la venta de {sale.customer_name}.")
-    expected = {}
-    if full:
-        # La comisión se calcula sobre toda la venta y se reparte entre las cuotas financiadas.
-        totals = await db.execute(select(
-            FinancedInstallment.sale_id, func.sum(FinancedInstallment.amount_usd),
-            func.sum(FinancedInstallment.amount_usd).filter(FinancedInstallment.number > 0)
-        ).where(FinancedInstallment.sale_id.in_({sale.id for _, sale in pairs})).group_by(FinancedInstallment.sale_id))
-        bases = {sale_id: (total, financed) for sale_id, total, financed in totals}
-        for item, sale in pairs:
-            total, financed = bases[sale.id]
-            expected[item.id] = total * sale.commission_pct / 100 * item.amount_usd / financed
+    expected = await expected_commissions(db, pairs) if full else {}
     return rate, pairs, expected
 
 

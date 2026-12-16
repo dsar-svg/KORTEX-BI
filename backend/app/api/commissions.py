@@ -20,6 +20,8 @@ access = module_access("facturacion")
 
 async def sensitive(context=Depends(access)):
     user, tenant, db = context
+    if tenant.plan_tier == "pulso":
+        raise HTTPException(403, "Comisiones está disponible desde Brújula.")
     if not user.can_view_margins:
         raise HTTPException(403, "Las comisiones muestran costos y utilidad: requieren permiso de márgenes.")
     return user, tenant, db

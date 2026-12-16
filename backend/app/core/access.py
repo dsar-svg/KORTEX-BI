@@ -8,7 +8,7 @@ from jwt import InvalidTokenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
-from app.core.plans import PLANS
+from app.core.plans import tenant_plan
 from app.core.security import token_subject
 from app.models import Role, Tenant, User
 
@@ -58,7 +58,7 @@ async def require_owner(user: User = Depends(current_user)) -> User:
 
 
 def modules_for(user: User, tenant: Tenant) -> frozenset[str]:
-    available = PLANS[tenant.plan_tier].modules
+    available = tenant_plan(tenant).modules
     if user.role == Role.OWNER_ADMIN:
         return available | {"equipo", "suscripcion", "configuracion"}
     if user.role == Role.SALES_REP:

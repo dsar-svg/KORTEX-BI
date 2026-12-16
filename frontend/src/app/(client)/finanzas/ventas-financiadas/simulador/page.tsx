@@ -1,7 +1,5 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { FinancedSalesPage } from "../financed";
-
-export default function Page() {
-  return <FinancedSalesPage tab="simulador" />;
+export default function SimulatorPage() {
+  redirect("/finanzas/planificador");
 }

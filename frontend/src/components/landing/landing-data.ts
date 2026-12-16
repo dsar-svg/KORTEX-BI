@@ -37,34 +37,33 @@ export const plans: {
   {
     name: "Pulso", monthly: 105, annual: 1050, icon: "chart-square",
     description: "Para pymes y equipos que quieren revisar ventas y cobranza desde una sola sede.",
-    features: ["1 razón social y 1 almacén", "Sincronización cada 24 h", "Pulso Ejecutivo y Ventas Top 10", "Cartera vencida (+30 días)", "Días promedio hasta liquidar una factura", "Hasta 3 usuarios"],
+    features: ["1 razón social y 1 almacén", "Facturación, venta rápida, compras y caja", "Pulso Ejecutivo y Ventas Top 10", "Cartera vencida (+30 días)", "Días promedio hasta liquidar una factura", "Hasta 3 usuarios"],
   },
   {
     name: "Brújula", monthly: 210, annual: 2100, icon: "graph-up", featured: true,
     description: "Para equipos que necesitan controlar inventario, cobranza y pagos a proveedores.",
     features: [
-      "Todo Pulso, hasta 2 razones sociales y múltiples almacenes", "Sincronización cada 4 h",
+      "Todo Pulso, hasta 2 razones sociales y múltiples almacenes", "Ventas financiadas y comisiones",
       "Inventario y Rotación · Inteligencia de Clientes", "Proyección de caja a 30 días con datos del ERP",
       "Capital de trabajo: días entre abonos, cobro ponderado por monto y días de pago a proveedores",
       "Resumen semanal y alertas operativas", "Hasta 10 usuarios con roles granulares",
     ],
   },
   {
-    name: "Estratega", monthly: 375, annual: 3750, icon: "stars",
+    name: "Estratega", monthly: 440, annual: 4400, icon: "stars",
     description: "Para grupos que quieren anticipar faltantes de caja y consultar sus datos con IA.",
     features: [
-      "Todo Brújula, hasta 5 razones sociales y múltiples almacenes", "Sincronización cada 30 min",
+      "Todo Brújula, hasta 5 razones sociales y múltiples almacenes", "Mayor y detal incluidos",
       "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
-      "Agente Estratega (IA ilimitada)", "Resumen diario con IA y alertas por anomalías", "Usuarios ilimitados y soporte VIP",
+      "Agente Estratega con IA", "Resumen diario con IA y alertas por anomalías", "Soporte VIP",
     ],
   },
 ];
 
 export const setup = [
-  ["Odoo / Nube", "$225"],
-  ["Profit Plus / SQL Local", "$420"],
-  ["Legacy / Saint", "$600"],
-  ["Sin sistema / Excel", "$600"],
+  ["Pulso", "$350"],
+  ["Brújula", "$650"],
+  ["Estratega", "$1.250"],
 ];
 
 export const demoQuestions = [

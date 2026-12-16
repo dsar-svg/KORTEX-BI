@@ -1,5 +1,24 @@
 # Pendientes
 
+## Orden de trabajo
+
+1. Continuar planes y precios por los límites de IA, paquetes de consultas y consumo en la suscripción.
+2. Migrar ventas históricas con la plantilla de KÓRTEX.
+3. Migrar ventas financiadas con su propia plantilla vinculada a las ventas.
+4. Reportes con datos propios, incluidos los históricos importados.
+5. Fiscal.
+
+## Migración de ventas históricas y financiadas
+
+Ampliar Migración inicial después de planes y antes de reportes. Ofrecer dos plantillas Excel descargables, versionadas, con instrucciones, ejemplos separados, columnas obligatorias marcadas y listas de valores válidos. Vincular los archivos por empresa, sistema de origen e identificador estable de venta.
+
+1. **Ventas históricas.** Hasta 12 meses para análisis. Una fila por línea con identificador de línea, documento, fecha y hora, cliente, SKU, almacén, canal, vendedor, cantidad, precio, costo histórico, descuento, impuestos, moneda, tasa y estado. Incluir devoluciones y anulaciones vinculadas al documento original.
+2. **Ventas financiadas.** Incluir también operaciones anteriores que sigan abiertas. Hojas de condiciones, cuotas y liquidaciones. Vincular financiadora, orden, venta, nivel, inicial, comisión y su base, vencimientos, importes en USD, cobros reales con fecha, moneda y tasa, referencias y depósitos con su retención. Admitir un depósito para varias cuotas sin repetir el ingreso.
+
+Antes de confirmar, mostrar vista previa, duplicados, errores por hoja y fila y totales por moneda. Conciliar el saldo de cada venta con cuotas, depósitos y saldos de apertura. Permitir corregir y reintentar sin duplicar. Registrar el lote y permitir reversión segura si no hay movimientos dependientes.
+
+Respetar la fecha de corte. Las ventas históricas ya incluidas en la apertura no vuelven a descontar existencias ni a mover caja o generar deuda. Solo los saldos pendientes pasan a cobro y proyección. Validar con archivos reales de Treinta y Cashea, una venta parcialmente pagada y una segunda carga idéntica.
+
 ## Conector Galac (bloqueado: requiere una PC con permisos de administrador)
 
 No existen respaldos públicos de Galac, Profit ni Saint. Galac es el único que publica sus instaladores, firmados, en su sitio. En la laptop del trabajo no se pudo instalar porque está en un dominio y Windows pide la aprobación de un administrador.

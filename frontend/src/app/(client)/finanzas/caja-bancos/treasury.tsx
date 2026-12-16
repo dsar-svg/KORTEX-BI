@@ -6,7 +6,11 @@ import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { api } from "@/lib/api";
-import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+import { businessDate, cn, localDate, money as formatMoney, number } from "@/lib/utils";
+
+function money(value: unknown, currency: string) {
+  return formatMoney(value, currency).replace("VES", "Bs");
+}
 
 type Currency = "USD" | "VES";
 type Account = { id: string; name: string; currency: Currency; kind: "cash" | "bank"; is_active: boolean; opening_balance: number; balance: number };
@@ -30,6 +34,7 @@ export function TreasuryPage() {
   const [accounts, setAccounts] = useState<Account[]>();
   const [totals, setTotals] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<string>();
+  const [closingTarget, setClosingTarget] = useState<string>();
   const [tick, setTick] = useState(0);  // las mutaciones de gastos recargan también el detalle abierto
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
 
@@ -46,6 +51,7 @@ export function TreasuryPage() {
     return () => controller.abort();
   }, [load]);
 
+  const tills = accounts?.filter(account => account.kind === "cash" && account.is_active);
   const active = accounts?.find((account) => account.id === selected);
 
   return <main className="workspace grid gap-5">
@@ -56,20 +62,27 @@ export function TreasuryPage() {
       {Object.entries(totals).map(([currency, amount]) => <strong key={currency} className="text-ink">{money(amount, currency)}</strong>)}
       {!accounts.length && <span>Aún no hay cuentas. Crea la primera para empezar a registrar movimientos.</span>}
     </div>}
+    {!!tills?.length && <section className="flex flex-wrap items-center gap-3" aria-label="Cierre del día">
+      <h2 className="font-semibold">Cierre del día</h2>
+      {tills.map(till => <Button key={till.id} variant="outline" onClick={() => {
+        setSelected(till.id);
+        setClosingTarget(till.id);
+      }}>Cerrar {till.name}</Button>)}
+    </section>}
     {!accounts && !notice && <KortexSpinner label="Abriendo caja y bancos…" />}
     {accounts && <section aria-label="Cuentas" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {accounts.map((account) => <button key={account.id} type="button" onClick={() => setSelected(account.id === selected ? undefined : account.id)}
+      {accounts.map((account) => <button key={account.id} type="button" onClick={() => { setClosingTarget(undefined); setSelected(account.id === selected ? undefined : account.id); }}
         aria-pressed={account.id === selected}
         className={cn("rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:border-primary/40", account.id === selected ? "border-primary/50 ring-2 ring-primary/15" : "border-line")}>
         <div className="flex items-start justify-between gap-2">
-          <div><h3 className="font-semibold">{account.name}</h3><p className="text-xs text-muted">{kindLabels[account.kind]}{!account.is_active && " · inactiva"}</p></div>
-          <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-primary">{account.currency}</span>
+          <div><h2 className="font-semibold">{account.name}</h2><p className="text-xs text-muted">{kindLabels[account.kind]}{!account.is_active && " · inactiva"}</p></div>
+          <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-primary">{account.currency === "VES" ? "Bs" : "USD"}</span>
         </div>
         <p className="mt-3 text-2xl font-bold tabular-nums">{money(account.balance, account.currency)}</p>
       </button>)}
       <NewAccountCard onCreated={(account) => { setSelected(account.id); load().catch(() => undefined); }} />
     </section>}
-    {active && <AccountDetail key={active.id} account={active} tick={tick} onChanged={() => load().catch(() => undefined)} />}
+    {active && <AccountDetail key={active.id} account={active} tick={tick} focusClosing={closingTarget === active.id} onFocused={() => setClosingTarget(undefined)} onChanged={() => load().catch(() => undefined)} />}
     {accounts && <ExpensesPanel accounts={accounts.filter((account) => account.is_active)}
       onChanged={() => { load().catch(() => undefined); setTick((value) => value + 1); }} />}
   </main>;
@@ -104,12 +117,12 @@ function NewAccountCard({ onCreated }: { onCreated: (account: Account) => void }
     + Nueva cuenta</button>;
 
   return <Card className="grid gap-3 p-4">
-    <h3 className="font-semibold">Nueva cuenta</h3>
+    <h2 className="font-semibold">Nueva cuenta</h2>
     <form className="grid gap-3" onSubmit={save}>
       <label className="field-label">Nombre<input name="name" required maxLength={80} className="field" placeholder="Caja USD, Banesco…" /></label>
       <div className="grid grid-cols-2 gap-3">
         <label className="field-label">Tipo<select name="kind" className="field"><option value="cash">Caja de efectivo</option><option value="bank">Cuenta bancaria</option></select></label>
-        <label className="field-label">Moneda<select name="currency" className="field"><option value="USD">USD</option><option value="VES">VES</option></select></label>
+        <label className="field-label">Moneda<select name="currency" className="field"><option value="USD">USD</option><option value="VES">Bs</option></select></label>
       </div>
       <label className="field-label">Saldo inicial<input name="opening_balance" type="number" min="0" step="0.01" defaultValue="0" className="field" /></label>
       {notice && <p role="alert" className="notice-error">{notice.message}</p>}
@@ -119,7 +132,10 @@ function NewAccountCard({ onCreated }: { onCreated: (account: Account) => void }
   </Card>;
 }
 
-function AccountDetail({ account, tick, onChanged }: { account: Account; tick: number; onChanged: () => void }) {
+function AccountDetail({ account, tick, onChanged, focusClosing, onFocused }: {
+  account: Account; tick: number; onChanged: () => void; focusClosing: boolean; onFocused: () => void;
+}) {
+  const closingPanel = useRef<HTMLDivElement>(null);
   const [movements, setMovements] = useState<Movement[]>();
   const [balance, setBalance] = useState(account.balance);
   const [day, setDay] = useState(today);
@@ -127,6 +143,13 @@ function AccountDetail({ account, tick, onChanged }: { account: Account; tick: n
   const [counted, setCounted] = useState("");
   const [closings, setClosings] = useState<Closing[]>();
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
+
+  useEffect(() => {
+    if (!focusClosing || !movements || !book || !closingPanel.current) return;
+    closingPanel.current.focus({ preventScroll: true });
+    closingPanel.current.scrollIntoView({ block: "start" });
+    onFocused();
+  }, [focusClosing, movements, book, onFocused]);
 
   const loadMovements = useCallback((signal?: AbortSignal) =>
     api<{ movements: Movement[]; balance: number }>(`/tesoreria/cuentas/${account.id}/movimientos`, { signal })
@@ -176,7 +199,7 @@ function AccountDetail({ account, tick, onChanged }: { account: Account; tick: n
   return <section aria-label={`Detalle de ${account.name}`} className="grid gap-4">
     <Card className="grid gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><h3 className="font-semibold">Movimientos de {account.name}</h3>
+        <div><h2 className="font-semibold">Movimientos de {account.name}</h2>
           <p className="text-xs text-muted">Saldo actual: <strong className="text-ink">{money(balance, account.currency)}</strong></p></div>
         <Button variant="ghost" className="px-2" aria-label="Actualizar" onClick={() => { loadMovements().catch(() => undefined); onChanged(); }}><SolarIcon name="refresh" /></Button>
       </div>
@@ -194,9 +217,9 @@ function AccountDetail({ account, tick, onChanged }: { account: Account; tick: n
         </table></div>}
     </Card>
 
-    {account.kind === "cash" && <div className="grid gap-4 xl:grid-cols-2">
+    {account.kind === "cash" && <div id="cierre-diario" ref={closingPanel} data-scroll-target tabIndex={-1} className="grid gap-4 xl:grid-cols-2">
       <Card className="grid gap-3 p-4">
-        <div><h3 className="font-semibold">Cierre de caja</h3>
+        <div><h2 className="font-semibold">Cierre de caja</h2>
           <p className="text-xs text-muted">Cuadra el efectivo al final del día: lo esperado sale de los movimientos registrados.</p></div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="field-label">Fecha<input type="date" value={day} max={today} onChange={(event) => setDay(event.target.value)} className="field" /></label>
@@ -215,7 +238,7 @@ function AccountDetail({ account, tick, onChanged }: { account: Account; tick: n
         </>}
       </Card>
       <Card className="grid gap-3 p-4">
-        <h3 className="font-semibold">Cierres anteriores</h3>
+        <h2 className="font-semibold">Cierres anteriores</h2>
         {!closings ? <KortexSpinner label="Cargando cierres…" /> : !closings.length
           ? <p className="text-sm text-muted">Todavía no hay cierres en esta caja.</p>
           : <ul className="grid gap-1 text-sm">{closings.map((closing) => <li key={closing.id} className="flex flex-wrap justify-between gap-2 border-b border-line/60 py-1.5">
@@ -320,14 +343,14 @@ function ExpensesPanel({ accounts, onChanged }: { accounts: Account[]; onChanged
   }
 
   return <Card className="grid gap-3 p-4" aria-label="Gastos">
-    <div><h3 className="font-semibold">Gastos</h3>
+    <div><h2 className="font-semibold">Gastos</h2>
       <p className="text-xs text-muted">Salidas de dinero que no son pagos a proveedores: salen de la cuenta que elijas.</p></div>
     <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" onSubmit={save}>
       <label className="field-label">Moneda<select name="currency" className="field" value={currency} onChange={(event) => changeCurrency(event.target.value as Currency)}>
-        <option value="USD">USD</option><option value="VES">VES</option></select></label>
+        <option value="USD">USD</option><option value="VES">Bs</option></select></label>
       <label className="field-label">Cuenta<select name="account_id" required className="field">
         {accounts.filter((account) => account.currency === currency).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-        {!accounts.some((account) => account.currency === currency) && <option value="">Sin cuentas en {currency}</option>}</select></label>
+        {!accounts.some((account) => account.currency === currency) && <option value="">Sin cuentas en {currency === "VES" ? "Bs" : currency}</option>}</select></label>
       <label className="field-label">Fecha<input name="spent_date" type="date" value={spent} max={today} required className="field"
         onChange={(event) => changeSpent(event.target.value)} /></label>
       <label className="field-label">Monto<input name="amount" type="number" min="0.01" step="0.01" required className="field" /></label>
@@ -344,7 +367,7 @@ function ExpensesPanel({ accounts, onChanged }: { accounts: Account[]; onChanged
         <strong className={cn(expense.is_cancelled && "line-through")}>{expense.number}</strong>
         <span className="min-w-40 flex-1 text-muted">{expense.account} · {expense.category ?? "Sin categoría"} · {expense.description}</span>
         <span className={cn("tabular-nums", expense.is_cancelled && "line-through")}>{money(expense.amount, expense.currency)}</span>
-        {!expense.is_cancelled && expense.editable && <Button variant="ghost" className="px-2 text-crimson" onClick={() => cancel(expense)}>Anular</Button>}
+        {!expense.is_cancelled && expense.editable && <Button variant="ghost" className="px-2 text-crimson" onClick={() => { if (confirm(`¿Anular el gasto ${expense.number} por ${money(expense.amount, expense.currency)}?`)) cancel(expense); }}>Anular</Button>}
         {expense.is_cancelled && <span className="text-xs text-crimson">Anulado</span>}
       </li>)}</ul>}
   </Card>;

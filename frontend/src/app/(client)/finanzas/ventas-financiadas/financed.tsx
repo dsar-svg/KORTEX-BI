@@ -4,7 +4,6 @@ import { useRouter } from "next/navigation";
 import { financedSalesPath } from "@/lib/api";
 import { useEffect, useState, type FormEvent } from "react";
 import { Metric } from "@/components/kpi-cards/metric";
-import { CashSimulator } from "@/components/landing/cash-demo";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,12 +41,12 @@ type Listing = {
   sales: Summary[]; totals: Pick<Summary, "price" | "expected_margin" | "exchange_loss_binance" | "pending_usd" | "commission" | "commission_withheld" | "surplus_bs">;
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
 };
-export type Tab = "ventas" | "cuotas" | "productos" | "financiadoras" | "tasas" | "simulador";
+export type Tab = "ventas" | "cuotas" | "productos" | "financiadoras" | "tasas";
 
 const bs = (value: unknown) => value == null ? "—" : `Bs ${number(value, 2)}`;
 const pct = (value: unknown) => value == null ? "—" : `${number(100 * Number(value), 2)}%`;
 const usd = (value: unknown) => money(value);
-const statusLabel = { paid: ["Saldada", "bg-brand-soft text-[#005049]"], overdue: ["Atrasada", "bg-red-50 text-crimson"], current: ["Al día", "bg-canvas text-ink"] } as const;
+const statusLabel = { paid: ["Saldada", "bg-brand-soft text-[#005049]"], overdue: ["Atrasada", "bg-red-50 text-rose-700"], current: ["Al día", "bg-canvas text-ink"] } as const;
 
 export function FinancedSalesPage({ tab }: { tab: Tab }) {
   const session = useSession();
@@ -58,24 +57,32 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
   const [version, setVersion] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const basic = session.tenant?.plan_tier === "pulso";
   const allowed = session.role !== "sales_rep" && session.can_view_margins;
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
+    if (basic) {
+      api<Provider[]>("/financiamiento/proveedores", { signal: controller.signal })
+        .then(list => { setProviders(list); setError(""); })
+        .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+      return () => controller.abort();
+    }
     Promise.all([api<Listing>("/financiamiento/ventas", { signal: controller.signal }),
       api<Provider[]>("/financiamiento/proveedores", { signal: controller.signal })])
       .then(([data, list]) => { setListing(data); setProviders(list); setError(""); })
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, [allowed, version]);
+  }, [allowed, basic, version]);
   const reload = () => setVersion((value) => value + 1);
 
   if (!allowed) return <main className="workspace"><Card className="max-w-xl p-6"><h2>Ventas financiadas</h2>
     <p className="mt-2 text-sm text-muted">Este módulo muestra costos y márgenes. Pide a la dirección el permiso para ver márgenes.</p></Card></main>;
   return <main className="workspace grid gap-5">
     {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={reload}>Reintentar</Button></div>}
-    {tab === "simulador" ? <CashSimulator company={session.tenant?.company_name} />
-      : tab === "tasas" ? <Rates />
+    {tab === "tasas" ? <Rates />
+      : basic && tab === "financiadoras" ? (providers ? <Providers providers={providers} onSaved={reload} /> : !error && <KortexSpinner label="Cargando financiadoras…" />)
+      : basic ? <PendingInstallments rates={{ bcv: null, binance: null }} />
       : !listing || !providers ? (!error && <KortexSpinner label="Cargando ventas financiadas…" />)
       : tab === "financiadoras" ? <Providers providers={providers} onSaved={reload} />
       : tab === "cuotas" ? <PendingInstallments rates={listing.rates} />
@@ -92,8 +99,9 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
           <Metric label="Por cobrar" value={usd(listing.totals.pending_usd)} detail={`Hoy ${listing.rates.bcv ? bs(listing.totals.pending_usd * listing.rates.bcv) : "—"} · BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
         </div>
         <Card className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <p className="basis-full text-sm text-muted">La comisión se calcula sobre la venta completa. La retención se estima restando el depósito recibido del bruto de las cuotas liquidadas.</p>
           <p>Comisión esperada <strong>{usd(listing.totals.commission)}</strong></p>
-          <p>Comisión retenida (estimada en depósitos) <strong>{usd(listing.totals.commission_withheld)}</strong></p>
+          <p>Retención estimada en depósitos <strong>{usd(listing.totals.commission_withheld)}</strong></p>
           {listing.totals.surplus_bs > 0 && <p>Sobrante <strong>{bs(listing.totals.surplus_bs)}</strong></p>}
         </Card>
         {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}
@@ -121,7 +129,7 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
   </main>;
 }
 
-type Pending = { id: string; sale_id: string; number: number; due_date: string; amount_usd: number; customer_name: string; reference: string | null;
+type Pending = { net_usd: number; id: string; sale_id: string; number: number; due_date: string; amount_usd: number; customer_name: string; reference: string | null;
   provider: string; provider_id: string; days_overdue: number };
 
 function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
@@ -141,6 +149,18 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
   const providers = new Map(rows.map(row => [row.provider_id, row.provider]));
   const visible = rows.filter(row => !provider || row.provider_id === provider);
   const eligible = visible.filter(row => row.number > 0);
+  const weeks = new Map<string, { name: string; start: string; end: string; rows: Pending[] }>();
+  for (const row of eligible) {
+    const monday = new Date(row.due_date + "T00:00:00Z");
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    const start = monday.toISOString().slice(0, 10);
+    const key = row.provider_id + ":" + start;
+    if (!weeks.has(key)) {
+      monday.setUTCDate(monday.getUTCDate() + 6);
+      weeks.set(key, { name: row.provider, start, end: monday.toISOString().slice(0, 10), rows: [] });
+    }
+    weeks.get(key)!.rows.push(row);
+  }
   const chosen = visible.filter((row) => picked.has(row.id));
   const mixed = chosen.some(row => row.provider_id !== chosen[0].provider_id);
   const total = chosen.reduce((sum, row) => sum + Number(row.amount_usd), 0);
@@ -161,6 +181,19 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
         <option value="">Todas las financiadoras</option>{Array.from(providers, ([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}
     </div>
     {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
+    {weeks.size > 0 && <section className="grid gap-2">
+      <h3 className="font-semibold">Depósitos pendientes por financiadora</h3>
+      <p className="text-sm text-muted">Neto estimado por semana de vencimiento, descontando la comisión prevista. Las iniciales se cobran en la venta.</p>
+      {Array.from(weeks, ([key, group]) => <div key={key} className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line py-3">
+        <div className="mr-auto"><strong>{group.name}</strong>
+          <p className="text-sm text-muted">{localDate(group.start)} – {localDate(group.end)}</p></div>
+        <span className="tabular-nums">{group.rows.length} {group.rows.length === 1 ? "cuota" : "cuotas"} · <strong>{usd(group.rows.reduce((sum, row) => sum + Number(row.net_usd), 0))}</strong></span>
+        <Button variant="outline" onClick={() => {
+          setPicked(new Set(group.rows.map(row => row.id)));
+          setDepositing(true);
+        }}>Registrar depósito</Button>
+      </div>)}
+    </section>}
     {chosen.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3">
       <p className="font-semibold">{chosen.length} {chosen.length === 1 ? "cuota" : "cuotas"} por {usd(total)}{rates.bcv ? ` (hoy ${bs(total * rates.bcv)})` : ""}</p>
       {mixed ? <p className="notice-error" role="alert">Elige cuotas de una sola financiadora para registrar el depósito.</p>

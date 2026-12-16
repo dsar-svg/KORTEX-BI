@@ -22,6 +22,8 @@ async def access(user: User = Depends(current_user), db=Depends(get_db)):
     """Finanzas con saldos: igual que Ventas financiadas, los saldos son dato sensible."""
     from app.core.access import require_module
     tenant = await require_module("finanzas", user, db)
+    if tenant.product_type == "connected":
+        raise HTTPException(403, "Esta operación requiere KÓRTEX ERP.")
     if user.role == Role.SALES_REP or not user.can_view_margins:
         raise HTTPException(403, "Caja y bancos muestra saldos: requiere permiso para ver márgenes.")
     return user, tenant, db

@@ -41,9 +41,26 @@ class Tenant(Identity, Base):
     __tablename__ = "tenants"
     __table_args__ = (
         sa.CheckConstraint("sales_channel_rule IN ('journal_pos', 'sales_team', 'pricelist')", name="sales_channel_rule"),
+        sa.CheckConstraint("product_type IN ('erp', 'connected')", name="product_type"),
+        sa.CheckConstraint("extra_users >= 0", name="extra_users"),
+        sa.CheckConstraint("extra_entities >= 0", name="extra_entities"),
+        sa.CheckConstraint("single_channel IN ('retail', 'wholesale')", name="single_channel"),
+        sa.CheckConstraint("paid_seats >= 8", name="paid_seats"),
         sa.CheckConstraint("valuation_method IN ('average', 'fifo', 'lifo')", name="valuation_method"),
     )
 
+    extra_users: Mapped[int] = mapped_column(server_default="0")
+    extra_entities: Mapped[int] = mapped_column(server_default="0")
+    legacy_channels: Mapped[bool] = mapped_column(server_default=sa.false())
+    financing_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
+    single_channel: Mapped[str] = mapped_column(sa.String(10), server_default="retail")
+
+    @property
+    def permits_financing(self) -> bool:
+        return self.product_type == "erp" and (self.plan_tier != PlanTier.PULSO or self.financing_enabled)
+
+    product_type: Mapped[str] = mapped_column(sa.String(12), server_default="erp")
+    paid_seats: Mapped[int] = mapped_column(sa.Integer, server_default="8")
     company_name: Mapped[str] = mapped_column(sa.String(240))
     valuation_method: Mapped[str] = mapped_column(sa.String(10), server_default="average")
     plan_tier: Mapped[PlanTier] = mapped_column(enum_column(PlanTier, "plan_tier"))

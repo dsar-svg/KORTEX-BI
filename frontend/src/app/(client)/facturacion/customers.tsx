@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
@@ -19,6 +20,7 @@ const statusLabel = { draft: "Borrador", confirmed: "Confirmado", cancelled: "An
 const credit = (item: Customer) => item.credit_limit == null ? "Sin límite" : money(item.credit_limit);
 
 export function Customers({ customers, onSaved }: { customers: Customer[]; onSaved: () => void }) {
+  const dual = useSession().tenant?.has_dual_sales_channels;
   const [selected, setSelected] = useState<string | "new" | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "debt" | "overdue" | "inactive">("all");
@@ -41,11 +43,11 @@ export function Customers({ customers, onSaved }: { customers: Customer[]; onSav
           <option value="all">Activos</option><option value="debt">Con saldo</option><option value="overdue">Con deuda vencida</option><option value="inactive">Inactivos</option></select>
       </div>
       {visible.length ? <div className="overflow-x-auto"><table className="data-table">
-        <thead><tr><th>Cliente</th><th>Teléfono</th><th>Precios</th><th className="text-right">Crédito</th><th className="text-right">Saldo</th><th className="text-right">Vencido</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Teléfono</th>{dual && <th>Precios</th>}<th className="text-right">Crédito</th><th className="text-right">Saldo</th><th className="text-right">Vencido</th></tr></thead>
         <tbody>{visible.map((item) => <tr key={item.id} className={cn(selected === item.id && "bg-brand-soft")}>
           <td><button type="button" className="text-left font-semibold text-primary hover:underline" onClick={() => setSelected(item.id)}>{item.name}</button>
             {item.tax_id && <small className="block text-muted">{item.tax_id}</small>}</td>
-          <td className="whitespace-nowrap">{item.phone ?? "—"}</td><td>{item.price_list === "wholesale" ? "Al mayor" : "Al detal"}</td>
+          <td className="whitespace-nowrap">{item.phone ?? "—"}</td>{dual && <td>{item.price_list === "wholesale" ? "Al mayor" : "Al detal"}</td>}
           <td className="text-right whitespace-nowrap">{credit(item)}{item.credit_days ? <small className="block text-muted">{item.credit_days} días</small> : null}</td>
           <td className="text-right whitespace-nowrap">{Number(item.balance) > 0 ? money(item.balance) : "—"}</td>
           <td className={cn("text-right whitespace-nowrap", Number(item.overdue) > 0 && "font-semibold text-crimson")}>{Number(item.overdue) > 0 ? money(item.overdue) : "—"}</td>
@@ -60,6 +62,7 @@ export function Customers({ customers, onSaved }: { customers: Customer[]; onSav
 }
 
 function CustomerCard({ id, version, onClose, onSaved }: { id: string; version: unknown; onClose: () => void; onSaved: () => void }) {
+  const dual = useSession().tenant?.has_dual_sales_channels;
   const [data, setData] = useState<Card_>();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
@@ -73,7 +76,7 @@ function CustomerCard({ id, version, onClose, onSaved }: { id: string; version: 
   if (!data) return error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Cargando ficha…" />;
   if (editing) return <CustomerForm customer={data} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onSaved(); }} />;
   const facts: [string, string | null | undefined][] = [["RIF / cédula", data.tax_id], ["Teléfono", data.phone], ["Correo", data.email], ["Contacto", data.contact_name],
-    ["Dirección", data.address], ["Precios", data.price_list === "wholesale" ? "Al mayor" : "Al detal"]];
+    ["Dirección", data.address], ...(dual ? [["Precios", data.price_list === "wholesale" ? "Al mayor" : "Al detal"] as [string, string]] : [])];
   const available = data.available_credit == null ? null : Number(data.available_credit);
   return <Card className="grid content-start gap-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -112,6 +115,7 @@ function CustomerCard({ id, version, onClose, onSaved }: { id: string; version: 
 }
 
 function CustomerForm({ customer, onCancel, onSaved }: { customer?: Customer; onCancel: () => void; onSaved: (id: string) => void }) {
+  const dual = useSession().tenant?.has_dual_sales_channels;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -123,7 +127,7 @@ function CustomerForm({ customer, onCancel, onSaved }: { customer?: Customer; on
       const result = await api<{ id: string }>(customer ? `/facturacion/clientes/${customer.id}` : "/facturacion/clientes", {
         method: customer ? "PUT" : "POST", body: JSON.stringify({
           name: text("name"), tax_id: text("tax_id"), phone: text("phone"), email: text("email"), address: text("address"),
-          contact_name: text("contact_name"), price_list: form.get("price_list"), notes: text("notes"), is_active: form.has("is_active"),
+          contact_name: text("contact_name"), price_list: form.get("price_list") ?? "retail", notes: text("notes"), is_active: form.has("is_active"),
           credit_limit: text("credit_limit") == null ? null : Number(form.get("credit_limit")), credit_days: Number(form.get("credit_days") || 0) }) });
       onSaved(result.id);
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
@@ -140,8 +144,8 @@ function CustomerForm({ customer, onCancel, onSaved }: { customer?: Customer; on
       <label className="field-label">Dirección<input className="field" name="address" maxLength={300} defaultValue={customer?.address ?? ""} /></label>
       <fieldset className="grid gap-3 rounded-xl border border-line p-3"><legend className="px-2 font-semibold">Condiciones</legend>
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="field-label">Precios<select className="field" name="price_list" defaultValue={customer?.price_list ?? "retail"}>
-            <option value="retail">Al detal</option><option value="wholesale">Al mayor</option></select></label>
+          {dual && <label className="field-label">Precios<select className="field" name="price_list" defaultValue={customer?.price_list ?? "retail"}>
+            <option value="retail">Al detal</option><option value="wholesale">Al mayor</option></select></label>}
           <label className="field-label">Límite de crédito USD<input className="field" type="number" name="credit_limit" min="0" step="0.01" placeholder="Sin límite"
             defaultValue={customer?.credit_limit ?? ""} /></label>
           <label className="field-label">Días de crédito<input className="field" type="number" name="credit_days" min="0" max="365" step="1" defaultValue={customer?.credit_days ?? 0} /></label>

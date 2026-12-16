@@ -1,8 +1,11 @@
 import type { Plan } from "@/lib/api";
 
 export interface CommercialPlan {
+  product_type: "erp" | "connected";
   id: Plan;
   name: string;
+  setup_usd: number;
+  seat_price_usd: number | null;
   monthly_usd: number;
   annual_usd: number;
   sync_minutes: number;
@@ -25,15 +28,36 @@ type SetupTier = SetupTierBase & (
 );
 
 export interface PlanCatalog {
+  product_type: "erp" | "connected";
   currency: "USD";
   plans: CommercialPlan[];
 }
 
-export type Subscription = PlanCatalog & { active_plan: Plan };
-export type AdminPricing = PlanCatalog & { setup_tiers: SetupTier[] };
+export const addonLabels = {
+  extra_users: "Usuarios adicionales", extra_entities: "Razones sociales adicionales",
+  dual_channels: "Mayor y detal", financing: "Ventas financiadas",
+};
+export type Subscription = PlanCatalog & {
+  active_plan: Plan;
+  monthly_total_usd: number;
+  addons: { id: keyof typeof addonLabels; quantity: number; monthly_usd: number }[];
+};
+export type AdminPricing = PlanCatalog & { addon_prices: Record<keyof typeof addonLabels, number>; connected_plans: CommercialPlan[]; setup_tiers: SetupTier[] };
 
-const usd = new Intl.NumberFormat("es-VE", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 });
+const usd = new Intl.NumberFormat("es-VE", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const priceUSD = (amount: number) => usd.format(amount);
+
+export function setupBase(plan: CommercialPlan, seats: number) {
+  return plan.setup_usd + (plan.seat_price_usd ? Math.max(0, seats - 10) * 50 : 0);
+}
+
+export function setupPayments(base: number, credit: number, extras: number, annual: boolean) {
+  const difference = Math.max(0, base - credit);
+  const total = difference * (annual ? 0.5 : 1) + extras;
+  const cents = Math.round(total * 100);
+  const installment = Math.round(cents / 3);
+  return { difference, total, installments: [installment, installment, cents - 2 * installment].map(n => n / 100) };
+}
 
 export function syncInterval(minutes: number) {
   return minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;

@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.access import authenticated_user, company_scope, current_user, modules_for, report_predicates
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.plans import PLANS
+from app.core.plans import PLANS, tenant_plan
 from app.core.security import DUMMY_PASSWORD_HASH, issue_token, passwords
 from app.models import Role, Tenant, UnifiedInvoice, User, WarehouseStock
 from app.schemas.accounts import ChangePassword, Login
@@ -62,7 +62,9 @@ async def me(user: User = Depends(authenticated_user), db: AsyncSession = Depend
         return response
     if user.tenant_id:
         tenant = await db.get(Tenant, user.tenant_id)
-        response["tenant"] = {"id": tenant.id, "company_name": tenant.company_name, "plan_tier": tenant.plan_tier,
+        response["tenant"] = {"id": tenant.id, "company_name": tenant.company_name, "plan_tier": tenant.plan_tier, "product_type": tenant.product_type,
+                              "permits_financing": tenant.permits_financing, "single_channel": tenant.single_channel,
+                              "warehouse_limit": tenant_plan(tenant).warehouse_limit,
                               "has_dual_sales_channels": tenant.has_dual_sales_channels,
                               "is_demo": tenant.is_demo,
                               "plan_name": PLANS[tenant.plan_tier].name,

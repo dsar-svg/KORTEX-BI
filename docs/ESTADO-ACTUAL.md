@@ -1,6 +1,16 @@
 # Estado actual de KÓRTEX
 
-Última actualización: 15 de diciembre de 2026 (recorrido guiado en todas las pantallas, ventas financiadas en la empresa demo, y diseño y plan de los depósitos de financiadora y del pago mixto en la venta rápida, listos para construir).
+Última actualización del 15 de diciembre de 2026. Se avanzó en Finanzas, planes y precios, complementos, cotizador y permisos de Pulso.
+
+## Retomar el 16 de diciembre
+
+**Empezar por la tarea 8 de planes, límites de IA.** Revisar el acceso de Brújula al agente, el conteo mensual por empresa y el límite diario por usuario. Después implementar los paquetes de consultas, el consumo visible en la suscripción y el manejo del error 429. Ver [reglas comerciales](PRECIOS-Y-PLANES.md#8-avance-de-implementación).
+
+Después siguen las ventas históricas, las financiadas, los reportes propios y Fiscal, en ese orden. Las dos plantillas Excel y el importador están especificados en [Pendientes](PENDIENTES.md) y faltan por construir.
+
+En la otra PC, confirmar que el código incluye las migraciones 0032 y 0033 y `backend/scripts/test_plans.py`. Tras preparar el entorno, ejecutar `python -m alembic current` y `python -m unittest scripts.test_plans` desde `backend`, y `npx tsc --noEmit` desde `frontend`.
+
+Pasaron cuatro pruebas de planes y roles, TypeScript y las comprobaciones de API en una base aislada. Se revisó el cotizador de Pulso y Estratega en Chromium. Falta probar el alta de administradores de Pulso en navegador. El cotizador es informativo. Antes de cobrar, revisar los contratos Pulso con financiadoras previas y definir el método de cobro.
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -13,7 +23,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0031`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0033`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -197,6 +207,8 @@ Verificación rápida:
 | 0029 | Niveles por financiadora, condiciones de la venta financiada (nivel, número de orden, condiciones en la nota) y moneda, monto y cuenta de cada cuota cobrada |
 | 0030 | Esquema para depósitos, detalle histórico de cuotas, partes de la inicial y base del IGTF |
 | 0031 | Nombres de cuentas de Tesorería de hasta 80 caracteres, el largo del banco en cada cobro. Los nombres más largos se recortan sin repetirse |
+| 0032 | Producto por empresa y usuarios contratados de Estratega. Las empresas anteriores quedan en ERP, con al menos tantos cupos como usuarios existentes en Estratega. |
+| 0033 | Complementos por empresa, canal único y conservación del doble canal existente sin recargo. |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
@@ -204,10 +216,11 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ### Lo próximo, en orden (15/12/2026)
 
-1. **Corregir los hallazgos de la crítica de diseño** de Administración y finanzas y de Ventas financiadas. Están en la sección «Crítica de diseño…» más abajo. Empezar por los 5 prioritarios, del P0 al P2, y después los menores.
+1. **Finanzas validado en Chromium** a 375 y 1440 px con datos de prueba. Ver el detalle en la crítica de diseño.
 2. **Planes, complementos y precios nuevos.** Ver la sección del mismo nombre; tiene 17 tareas.
-3. **Reportes** con los datos propios.
-4. **Fiscal.**
+3. **Migrar ventas históricas y financiadas** con plantillas Excel de KÓRTEX, validación y fecha de corte. Ver [Pendientes](PENDIENTES.md).
+4. **Reportes** con los datos propios.
+5. **Fiscal.**
 
 ### Fase 0 · Consolidación de caja y financiación
 
@@ -265,8 +278,9 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 2. ~~Caja, bancos y gastos~~ — hecho (migración 0023, incluye auto-registro de cobros y pagos en su cuenta y cierre de caja diario).
 3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
 4. ~~Comisiones por vendedor~~ — hecho (migraciones 0025–0028: tabulador por vigencias, margen exacto, instantáneas, devoluciones y anulaciones, recuperación de intentos de Venta rápida). Cuatro rondas de Codex; la última dejó solo hallazgos de bases con datos antiguos, anotados abajo.
-5. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
-6. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
+5. **Migración de ventas históricas y financiadas** con plantillas propias antes de reportes.
+6. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
+7. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
 Fuera de alcance por ahora: contabilidad completa (plan de cuentas y asientos).
 
@@ -310,7 +324,15 @@ Pendientes de Análisis (anotados el 14/12/2026; van después de administración
    - temporada;
    - agrupar la sugerencia por proveedor para armar la orden de compra.
 
-### Crítica de diseño de Administración y finanzas y Ventas financiadas (15/12/2026, sin empezar)
+### Crítica de diseño de Administración y finanzas y Ventas financiadas (15/12/2026)
+
+**Avance local del 15/12.** El planificador detecta Operación a partir de cuentas activas, documentos, compras o ventas financiadas. Dirección con permiso de márgenes puede alternar entre Operación (toda la empresa) y ERP (por razón social). La proyección suma saldos activos en USD y Bs a tasa BCV, notas por cobrar y cuotas netas de comisión prevista, y descuenta compras pendientes. Si falta la tasa para convertir fondos, el saldo queda sin calcular. El simulador del portal redirige a la proyección.
+
+Caja y bancos pasó a Operación con acceso directo al cierre por caja. Cuotas muestra netos por financiadora y semana de vencimiento como aproximación a la liquidación. Se aclararon las comisiones, se avisó también de retenciones inferiores a las esperadas y se corrigió el error de cancelación en Proveedores. Se ajustaron el recorrido, la navegación entre espacios, los títulos, el contraste, los plurales y la confirmación para anular gastos.
+
+Verificado con TypeScript y una base PostgreSQL temporal migrada a 0031. En Chromium a 375 y 1440 px se revisaron Proyección, Caja y bancos, Cuotas, Depósitos y Proveedores sin desborde de página. Se comprobó el cambio de fuente ERP/Operación, el cierre de USD 100 sin diferencia y las alertas de retención en ambos sentidos. Un depósito de Bs 864 a 50 Bs/USD bajó las cuotas de 27 a 26 y subió el saldo de USD 765,72 a USD 783,00. Se corrigieron el selector de fuente, las etiquetas en Bs y el desplazamiento al cierre móvil. Falta confirmar con el cliente el calendario real de liquidación.
+
+**Hallazgos originales de la revisión**
 
 Se revisaron Cuentas por cobrar, Compras, Comisiones, Caja y bancos, Proyección de caja, Ventas financiadas y la caja con Cashea. La revisión se hizo con datos limpios de una tienda de electrodomésticos, en una base local aparte (`kortex_audit`). Puntaje: **24/40 (aceptable)**.
 
@@ -347,9 +369,9 @@ Menores:
 
 Sin revisar: la caja en teléfono, la navegación solo con teclado y el formulario «Registrar venta financiada».
 
-### Planes, complementos y precios nuevos (anotado el 15/12/2026, sin empezar)
+### Planes, complementos y precios nuevos (en curso)
 
-El usuario definió planes, complementos y precios nuevos. Nada está aplicado en el código. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
+La primera entrega local incluye catálogo por producto, selección en la consola, tarifas de suscripción e implementación, límite de usuarios de Estratega y precios base en la landing. Conectado tiene acceso a Análisis. El portal desglosa los complementos activos y el total mensual. Faltan el cobro automático y los límites y paquetes de IA. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
 
 - **KÓRTEX ERP** (Operación y Análisis): $105 y $210 al mes, y Estratega a $55 por usuario con mínimo de 8.
 - **KÓRTEX Conectado** (solo Análisis sobre el ERP del cliente): $69, $139 y $249. Solo para Odoo y fuera de la landing.
@@ -361,24 +383,15 @@ El usuario definió planes, complementos y precios nuevos. Nada está aplicado e
   - paquete de IA: $20 por cada 1,000 consultas.
 - Las empresas existentes conservan Mayor y detal sin costo.
 
-**Cuándo:** después de integrar los depósitos de financiadora y el pago mixto, y antes de lanzar la nueva landing. Las tareas 3, 4 y 6 cambian quién ve Ventas financiadas y Mayor y detal, así que no conviene hacerlas mientras se trabaja en esas pantallas.
+Avance por tarea
 
-Pendientes, en orden:
-
-1. **Tipo de producto por empresa** (ERP o Conectado), con un catálogo de precios para cada uno en `plans.py`. Hoy hay uno solo.
-2. **Reasignar los módulos de Operación por plan:**
-   - Pulso: Facturación, Venta rápida, Clientes, Cuentas por cobrar, Compras, Devoluciones, Caja y bancos.
-   - Brújula y Estratega: además Comisiones, varios almacenes y FIFO o LIFO.
-
-   Hoy `PULSO_MODULES` le da toda la Operación a todos los planes. Primero revisar qué módulo protege a Compras, Comisiones y Ventas financiadas.
-3. **Complementos por empresa:** un modelo nuevo, activable desde la consola de administración. Los complementos suman a los límites del plan. Hoy no existe nada de esto.
-4. **Canal único por empresa.**
-   - Sin el complemento Mayor y detal, la empresa elige mayor o detal.
-   - Se ocultan el segundo precio, las listas de precios, el canal del almacén y la comparación entre canales.
-   - Las empresas existentes quedan con el complemento activo y sin costo.
-5. **Aplicar `warehouse_limit`:** Pulso tiene 1 almacén, o 2 con el complemento Mayor y detal. El campo existe pero no se usa.
-6. **Separar operación y análisis de Ventas financiadas.** Pulso con el complemento solo registra cuotas y depósitos. La pérdida cambiaria y el margen real quedan para Brújula y Estratega.
-7. **Roles en Pulso:** solo administrador. Revisar `team.py`.
+1. **Hecho.** Producto ERP o Conectado por empresa, catálogos y controles de acceso.
+2. **Operación por plan.** Pulso mantiene las operaciones básicas. Comisiones y selección de FIFO o LIFO requieren Brújula o Estratega.
+3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. Queda pendiente el paquete de IA.
+4. **Canal único.** La consola permite elegir mayor o detal. Quienes ya usaban ambos canales conservan el doble canal sin recargo.
+5. **Almacenes de Pulso.** Uno con canal único y dos con doble canal. Se valida el alta manual, la importación y la reducción de cupos.
+6. **Ventas financiadas.** Pulso ERP con el complemento permite cuotas y depósitos. El análisis de margen y pérdida cambiaria requiere Brújula o Estratega. La migración conserva la operación de Pulso si tenía financiadoras configuradas. Revisar esos contratos antes de facturar porque la estimación incluye $45 mensuales.
+7. **Roles en Pulso.** Solo se crean administradores, con aviso de acceso completo. Los gerentes y vendedores anteriores conservan su rol. Dirección puede ajustar sus permisos.
 8. **Tope de consultas del agente IA.**
    - Brújula: 100 al mes para la empresa.
    - Estratega: el administrador elige desde la gestión del equipo qué usuarios tienen acceso. La empresa recibe 200 consultas al mes por cada usuario con acceso, sumadas para todos.
@@ -389,16 +402,16 @@ Pendientes, en orden:
    Hoy la IA es ilimitada y la API key es de KÓRTEX.
 9. **Errores 429 de OpenAI:** mostrar «intenta en un minuto». Configurar un límite de gasto mensual en OpenAI.
 10. **Sincronización de Conectado en horario laboral:** Estratega cada 30 minutos de 7 a. m. a 7 p. m., más una vez de madrugada. Revisar dónde se programa, porque `sync_minutes` no se usa en el backend.
-11. **Importar el historial de ventas de 12 meses** en la migración inicial.
-12. **Cotizador de setup** (`erp-setup-quote.tsx`): precios de KÓRTEX ERP de $350, $650 y $1,250, con extras, cuotas, descuento anual y la diferencia al cambiar de plan.
-13. **Landing:** nueva tabla de planes, complementos, funciones «próximamente» y nueva tabla de setup. Quitar «Sin sistema» y no mostrar Conectado.
-14. **Página `/suscripcion`:** plan, complementos activos y uso de la IA en el mes.
+11. **Migración histórica y financiada.** Movida al bloque posterior a precios, antes de reportes. Ver [plantillas y criterios](PENDIENTES.md).
+12. **Cotizador de implementación.** Implementado como simulación. La importación histórica se cotizará cuando esté disponible.
+13. **Landing.** Precios e implementación actualizados. Complementos publicados. Faltan funciones «próximamente».
+14. **Página `/suscripcion`:** plan y complementos activos disponibles. Falta el uso mensual de IA.
 15. **Funciones «próximamente» de Estratega:** consolidado de varias empresas, presupuesto contra lo real, metas por vendedor y por sucursal, y bitácora de cambios.
 16. **Servidor:**
     - backup externo de Postgres desde Coolify a S3, con una prueba de restauración al mes;
     - `EXECUTIONS_DATA_PRUNE` de 7 días en n8n;
     - monitoreo de caídas, RAM y disco.
-17. **Estratega cobrado por usuario.**
+17. **Estratega ERP por usuario.** Tarifas y cupos aplicados en la consola y en la suscripción.
     - El límite de usuarios es el de usuarios pagados, con un mínimo de 8.
     - El complemento «Usuario extra» de $8 no aplica a Estratega.
     - El cotizador de setup cobra $1,250 hasta 10 usuarios y suma $50 por cada usuario por encima de 10.

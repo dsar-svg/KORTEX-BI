@@ -20,7 +20,6 @@ const icons = {
 } satisfies Record<Module, SolarIconName>;
 const financeLinks = [
   { href: routes.finanzas, label: "Cartera" },
-  { href: treasuryPath, label: "Caja y bancos" },
   { href: cashPlannerPath, label: "Proyección de caja" },
 ];
 type Space = "analisis" | "operacion";
@@ -42,11 +41,11 @@ const operationEntries: Entry[] = [
     { href: purchasesPath, label: "Resumen" }, { href: `${purchasesPath}/documentos`, label: "Compras" },
     { href: `${purchasesPath}/por-pagar`, label: "Por pagar" }, { href: `${purchasesPath}/pagos`, label: "Pagos" },
     { href: `${purchasesPath}/proveedores`, label: "Proveedores" }] },
+  { href: treasuryPath, label: "Caja y bancos", icon: "wallet", module: "finanzas" },
   { href: financedSalesPath, label: "Ventas financiadas", icon: "calendar", module: "finanzas", sections: [
     { href: financedSalesPath, label: "Ventas" }, { href: `${financedSalesPath}/cuotas`, label: "Cuotas por cobrar" },
     { href: `${financedSalesPath}/productos`, label: "Por producto" },
-    { href: `${financedSalesPath}/financiadoras`, label: "Financiadoras" }, { href: `${financedSalesPath}/tasas`, label: "Tasas de cambio" },
-    { href: `${financedSalesPath}/simulador`, label: "Simulador de caja" }] },
+    { href: `${financedSalesPath}/financiadoras`, label: "Financiadoras" }, { href: `${financedSalesPath}/tasas`, label: "Tasas de cambio" }] },
   { href: routes.almacen, label: labels.almacen, icon: "box", module: "almacen", sections: [
     { href: routes.almacen, label: "Productos y existencias" }, { href: "/almacen/movimientos", label: "Movimientos" },
     { href: "/almacen/importar", label: "Cargar por Excel" }, { href: "/migracion", label: "Migración inicial" }] },
@@ -63,11 +62,14 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const financeSection = financeLinks.find(link => link.href === financeHref);
   const financeDetail = !!financeSection && pathname !== routes.finanzas;
   const module = operation?.module ?? (financeSection ? "finanzas" : (Object.keys(routes) as Module[]).find((item) => routes[item] === pathname) ?? "pulso");
+  const lastPage = useRef<Partial<Record<Space, string>>>({});
   const [space, setSpace] = useState<Space>(operation ? "operacion" : "analisis");
   useEffect(() => {
+    if (operation) lastPage.current.operacion = pathname;
+    else if (analysisModules.includes(module)) lastPage.current.analisis = pathname;
     if (operation) setSpace("operacion");
     else if (analysisModules.includes(module)) setSpace("analisis");
-  }, [operation, module]);
+  }, [operation, module, pathname]);
   const header = useRef<HTMLElement>(null);
   useEffect(() => {
     const element = header.current;
@@ -110,7 +112,12 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const allowed = (item: Module) => session.modules.includes(item) || (item === "clientes" && lockedCustomers);
   const spaces: Record<Space, Entry[]> = {
     analisis: analysisModules.filter(allowed).map(moduleEntry),
-    operacion: operationEntries.filter((entry) => allowed(entry.module) && (![financedSalesPath, purchasesPath, commissionsPath].includes(entry.href) || session.can_view_margins)),
+    operacion: session.tenant?.product_type === "connected" ? [] : operationEntries.filter(entry => {
+      if (!allowed(entry.module)) return false;
+      if (entry.href === commissionsPath && session.tenant?.plan_tier === "pulso") return false;
+      if (entry.href === financedSalesPath && !session.tenant?.permits_financing) return false;
+      return ![treasuryPath, financedSalesPath, purchasesPath, commissionsPath].includes(entry.href) || session.can_view_margins;
+    }),
   };
   const both = spaces.analisis.length > 0 && spaces.operacion.length > 0;
   const shown = both ? spaces[space] : [...spaces.analisis, ...spaces.operacion];
@@ -122,7 +129,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
       {entry.module === "clientes" && lockedCustomers && <SolarIcon name="lock-keyhole" size={15} className="ml-auto text-slate-500" />}
     </Link>{entry.href === routes.finanzas && financeNavigation(true)}
       {active && entry.sections && <ul aria-label={`Secciones de ${entry.label}`} className="ml-5 grid border-l border-sidebar/20 pl-2">
-        {entry.sections.filter((section) => !section.href.endsWith("/simulador") || session.tenant?.is_demo).map((section) => <li key={section.href}><Link href={section.href} onNavigate={() => setDrawer(false)}
+        {entry.sections.filter(section => !(entry.href === financedSalesPath && session.tenant?.plan_tier === "pulso" && [financedSalesPath, `${financedSalesPath}/productos`].includes(section.href))).map((section) => <li key={section.href}><Link href={section.href} onNavigate={() => setDrawer(false)}
           aria-current={section.href === pathname ? "page" : undefined}
           className={cn("flex min-h-9 items-center rounded-lg px-3 text-[13px] whitespace-nowrap hover:bg-white/70", section.href === pathname && "bg-white font-bold text-primary")}>
           {section.label}</Link></li>)}
@@ -157,7 +164,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           {([["analisis", "Análisis"], ["operacion", "Operación"]] as [Space, string][]).map(([key, label]) =>
             <button key={key} type="button" aria-pressed={space === key}
               className={cn("min-h-9 rounded-lg text-[13px] font-semibold", space === key ? "bg-white text-primary shadow-sm" : "text-sidebar/80 hover:bg-white/70")}
-              onClick={() => { setSpace(key); if (!spaces[key].some((entry) => entry.href === pathname)) router.push(spaces[key][0].href); }}>{label}</button>)}
+              onClick={() => { setSpace(key); if (!spaces[key].some((entry) => entry.href === pathname)) router.push(lastPage.current[key] ?? spaces[key][0].href); }}>{label}</button>)}
         </div>}
         <nav aria-label="Navegación principal" className="mt-4 grid gap-1">
           {shown.map(navLink)}
@@ -243,7 +250,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
         {module === "finanzas" && !operation && session.modules.includes(module) && <nav aria-label="Secciones de Finanzas" className="lg:hidden">{financeNavigation(false)}</nav>}
       </header>
       <FilterContext.Provider value={activeFilters}>
-        {session.modules.includes(module) || (module === "clientes" && lockedCustomers)
+        {(!operation || spaces.operacion.includes(operation)) && (session.modules.includes(module) || (module === "clientes" && lockedCustomers))
           ? children : <main className="workspace"><p className="empty">Este módulo no está disponible para tu cuenta.</p></main>}
       </FilterContext.Provider>
       {tour.element}

@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module
+from app.core.plans import tenant_plan
 from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
                         User, Warehouse)
@@ -53,6 +54,8 @@ async def import_file(kind: Kind, request: Request, context=Depends(access)):
 async def import_products(db, tenant, user, content):
     rows = migration.products(content)
     await lock_tenant(db, tenant.id)  # la existencia se lee ya bloqueada
+    await db.refresh(tenant)
+    limit = tenant_plan(tenant).warehouse_limit
     stores, twins = {}, set()
     for item in await db.scalars(select(Warehouse).where(Warehouse.tenant_id == tenant.id)):
         if key(item.name) in stores:
@@ -92,7 +95,7 @@ async def import_products(db, tenant, user, content):
             named.setdefault(key(row.name), []).append(product)
             created += 1
         product.name, product.category, product.price = row.name, row.category, row.price
-        if row.wholesale_price is not None:
+        if tenant.has_dual_sales_channels and row.wholesale_price is not None:
             product.wholesale_price = row.wholesale_price
         if row.tax_rate is not None:
             product.tax_rate = row.tax_rate
@@ -112,7 +115,10 @@ async def import_products(db, tenant, user, content):
                 raise ValueError(f"Hay varios almacenes que se escriben como «{name}». Renómbralos para distinguirlos antes de importar.")
             store = stores.get(key(name))
             if store is None:
-                store = stores[key(name)] = Warehouse(tenant_id=tenant.id, name=name)
+                if limit and len(stores) >= limit:
+                    raise ValueError(f"El plan permite hasta {limit} almacenes. Revisa el archivo antes de importar.")
+                channel = "wholesale" if tenant.has_dual_sales_channels else tenant.single_channel
+                store = stores[key(name)] = Warehouse(tenant_id=tenant.id, name=name, channel=channel)
                 db.add(store)
             entry["stock"][key(name)] = entry["stock"].get(key(name), Decimal(0)) + quantity.quantize(scale, ROUND_HALF_UP)
     await db.flush()
@@ -150,6 +156,8 @@ async def import_customers(db, tenant, user, content):
         for field_, value in vars(row).items():
             if value is not None or field_ in {"name", "price_list", "credit_days"}:
                 setattr(item, field_, value)
+        if not tenant.has_dual_sales_channels:
+            item.price_list = tenant.single_channel
         by_name[key(row.name)] = item
         if row.tax_id:
             by_tax[key(row.tax_id)] = item
@@ -178,7 +186,7 @@ async def import_balances(db, tenant, user, content):
     by_name = {key(item.name): item for item in customers}
     warehouse = await db.scalar(select(Warehouse).where(Warehouse.tenant_id == tenant.id).order_by(Warehouse.name).limit(1))
     if warehouse is None:
-        warehouse = Warehouse(tenant_id=tenant.id, name="Principal")
+        warehouse = Warehouse(tenant_id=tenant.id, name="Principal", channel="wholesale" if tenant.has_dual_sales_channels else tenant.single_channel)
         db.add(warehouse)
         await db.flush()
     product = await opening_product(db, tenant)

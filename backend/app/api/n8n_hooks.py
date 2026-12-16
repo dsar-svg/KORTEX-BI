@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.access import business_today, require_owner, require_superadmin
+from app.core.access import business_today, require_module, require_owner, require_superadmin
 from app.core.config import settings
 from app.core.db import get_db
 from sqlalchemy import func
@@ -65,18 +65,20 @@ class InventorySettings(BaseModel):
 
 @router.get("/settings/inventory")
 async def read_inventory_settings(owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
-    tenant = await db.get(Tenant, owner.tenant_id)
+    tenant = await require_module("almacen", owner, db)
     return {"valuation_method": tenant.valuation_method}
 
 
 @router.put("/settings/inventory")
 async def edit_inventory_settings(payload: InventorySettings, owner: User = Depends(require_owner), db: AsyncSession = Depends(get_db)):
-    tenant = await db.get(Tenant, owner.tenant_id)
+    tenant = await require_module("almacen", owner, db)
     try:
         await lock_tenant(db, tenant.id)
         await db.refresh(tenant, ["valuation_method"])
         previous = tenant.valuation_method
         target = payload.valuation_method
+        if tenant.plan_tier == PlanTier.PULSO and target != "average" and target != previous:
+            raise HTTPException(403, "FIFO y LIFO están disponibles desde Brújula.")
         if previous != target:
             if previous == "average" and target in {"fifo", "lifo"}:
                 on_hand = dict((await db.execute(select(Stock.product_id, func.sum(Stock.quantity))

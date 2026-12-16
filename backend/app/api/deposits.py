@@ -40,7 +40,7 @@ async def deposit_access(user: User = Depends(current_user), db: AsyncSession = 
     if user.role == Role.SALES_REP or not user.tenant_id:
         raise HTTPException(403, "Sin acceso a depósitos.")
     tenant = await db.get(Tenant, user.tenant_id, populate_existing=True)
-    modules = modules_for(user, tenant) if tenant and tenant.is_active else set()
+    modules = modules_for(user, tenant) if tenant and tenant.is_active and tenant.permits_financing else set()
     if not modules.intersection({"facturacion", "finanzas"}):
         raise HTTPException(403, "Módulo fuera de tu plan o permisos.")
     return user, tenant, db, user.can_view_margins and "finanzas" in modules

@@ -12,8 +12,8 @@ export const finance: Record<string, TourStep[]> = {
       body: "Ponle nombre (por ejemplo «Caja USD» o «Banesco»), elige si es caja de efectivo o cuenta bancaria, la moneda y el saldo con que arranca." },
     { title: "Gastos", text: "Salidas de dinero que no son pagos", area: true,
       body: "Registra salidas que no son pagos a proveedores, como alquiler o servicios. Si el gasto es en Bs, la tasa BCV de esa fecha se llena sola cuando está publicada. Un gasto se puede anular." },
-    { title: "Cierre de caja diario",
-      body: "1. Toca la tarjeta de tu caja de efectivo.\n2. En «Cierre de caja», revisa la fecha y el saldo esperado.\n3. Escribe el efectivo contado y pulsa «Cerrar caja».\nLa diferencia queda en «Cierres anteriores»." },
+    { title: "Cierre de caja diario", text: "Cierre del día",
+      body: "1. En «Cierre del día», elige la caja de efectivo.\n2. En «Cierre de caja», revisa la fecha y el saldo esperado.\n3. Escribe el efectivo contado y pulsa «Cerrar caja».\nLa diferencia queda en «Cierres anteriores»." },
   ],
 
   "/finanzas/ventas-financiadas": [
@@ -38,6 +38,8 @@ export const finance: Record<string, TourStep[]> = {
       body: "Aquí ves los pendientes por vencimiento. Para cobrar una inicial o un pago individual, abre la venta y pulsa «Cobrar» en la cuota." },
     { title: "Resumen de pendientes", text: "Cuotas por cobrar",
       body: "Debajo del título ves cuántas cuotas faltan y por cuánto. Las vencidas salen en rojo. Si trabajas con varias financiadoras, puedes filtrar por una." },
+    { title: "Depósitos pendientes", text: "Depósitos pendientes por financiadora",
+      body: "Revisa el neto estimado por semana de vencimiento. Registrar depósito selecciona las cuotas del grupo para que las compares con la liquidación." },
     { title: "Vencimiento", text: "Vence",
       body: "La fecha en que vence cada cuota. Si ya pasó, sale en rojo con los días de atraso." },
     { title: "USD y Bs de hoy", text: "Bs hoy",
@@ -45,7 +47,7 @@ export const finance: Record<string, TourStep[]> = {
     { title: "Elegir cuotas", selector: "main input[aria-label='Elegir todas']",
       body: "Marca las cuotas que vas a cobrar, una por una o todas con esta casilla. Arriba aparece el total a cobrar." },
     { title: "Cobrar con un depósito",
-      body: "1. Marca cuotas de una sola financiadora y pulsa «Cobrar con un depósito».\n2. Indica la fecha, la cuenta en Bs, el monto recibido y la referencia.\n3. Compara la retención estimada con la comisión configurada y pulsa «Registrar depósito». En Cobros puedes consultar o anular el documento LIQ." },
+      body: "1. Marca cuotas de una sola financiadora y pulsa «Cobrar con un depósito».\n2. Indica la fecha, la cuenta en Bs, el monto recibido y la referencia.\n3. Compara la retención estimada con la comisión esperada de esas cuotas y pulsa «Registrar depósito». En Cobros puedes consultar o anular el documento LIQ." },
   ],
 
   "/finanzas/ventas-financiadas/productos": [
@@ -87,22 +89,5 @@ export const finance: Record<string, TourStep[]> = {
       body: "El dólar paralelo. La distancia entre esta tasa y la BCV es lo que pierdes al cambiar los Bs que cobras." },
     { title: "Cómo leerla",
       body: "1. Busca la fecha que te interesa.\n2. Compara la tasa BCV con la de Binance.\n3. Mientras más grande la diferencia, más pierdes por cada cuota cobrada en Bs." },
-  ],
-
-  "/finanzas/ventas-financiadas/simulador": [
-    { title: "Simulador de caja",
-      body: "Un ejemplo con datos ficticios de cómo entran los cobros de ventas financiadas y si alcanzan para los gastos en las próximas cuatro semanas. No usa tus datos." },
-    { title: "Flujo de caja", text: "Flujo de caja",
-      body: "La vista principal: el próximo cobro, si alcanza el dinero y cómo evoluciona el saldo día a día." },
-    { title: "Próximo cobro", text: "Próximo cobro financiado",
-      body: "El siguiente dinero que llega de una financiadora, con su fecha de vencimiento." },
-    { title: "¿Alcanza el dinero?", text: "¿Alcanza para los gastos?",
-      body: "Te dice si el saldo aguanta los pagos previstos o el primer día en que faltaría dinero." },
-    { title: "Probar otro escenario", text: "Probar otro escenario",
-      body: "Cambia cómo paga Cashea (por cuotas o adelanto semanal) y supón que los cobros llegan al vencimiento, 7 o 14 días después." },
-    { title: "Ventas y cuotas", text: "Ventas y cuotas",
-      body: "Muestra las ventas del ejemplo por fuente de financiamiento, con sus cuotas y el dinero neto que recibe el comercio." },
-    { title: "Probar un atraso",
-      body: "1. Abre «Probar otro escenario».\n2. En «Supuesto de cobro», elige «14 días después».\n3. Mira si «¿Alcanza para los gastos?» avisa de un faltante y en qué día." },
   ],
 };

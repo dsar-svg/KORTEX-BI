@@ -271,6 +271,7 @@ function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; ma
 function Editor({ kind, catalog, initial, onClose, onSaved }: {
   kind: Kind; catalog: Catalog; initial?: Detail; onClose: () => void; onSaved: (id: string) => void;
 }) {
+  const { tenant } = useSession();
   const [customerId, setCustomerId] = useState(initial?.customer.id ?? "");
   const storeFor = (id: string) => {
     const channel = catalog.customers.find((item) => item.id === id)?.price_list ?? "retail";
@@ -344,14 +345,14 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
           }));
           setCustomerId(event.target.value); setWarehouseId(storeFor(event.target.value)); }}>
           {!customerId && <option value="" disabled>Elige un cliente</option>}
-          {catalog.customers.filter((item) => item.is_active !== false || item.id === customerId).map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select>
+          {catalog.customers.filter((item) => item.is_active !== false || item.id === customerId).map((item) => <option key={item.id} value={item.id}>{item.name}{item.tax_id ? ` · ${item.tax_id}` : ""}{tenant?.has_dual_sales_channels && item.price_list === "wholesale" ? " · mayor" : ""}</option>)}</select>
           {customer && (payment === "credit" || Number(customer.balance) > 0) && <small className={cn("text-xs", customer.available_credit != null && Number(customer.available_credit) < totals.total && "font-semibold text-crimson")}>
             Debe {money(customer.balance ?? 0)}{Number(customer.overdue) > 0 ? ` (vencido ${money(customer.overdue)})` : ""} · {customer.credit_limit == null ? "sin límite" : `disponible ${money(customer.available_credit)}`}{customer.credit_days ? ` · ${customer.credit_days} días` : ""}</small>}</label>
         <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
           {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.channel ? ` · ${item.channel === "retail" ? "detal" : "mayor"}` : ""}</option>)}</select></label>
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
         <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
-          {(Object.keys(paymentLabel) as Payment[]).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
+          {(Object.keys(paymentLabel) as Payment[]).filter(key => key !== "financed" || tenant?.permits_financing).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
         {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
           {providers.length ? providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
         {payment === "credit" && <label className="field-label">Vence<input className="field" type="date" name="due_date" min={docDate} defaultValue={initial?.due_date ?? ""} />

@@ -41,7 +41,9 @@ export function WarehousePage({ tab }: { tab: Tab }) {
 }
 
 function Products({ products, warehouses, onSaved }: { products: Product[]; warehouses: Warehouse[]; onSaved: () => void }) {
-  const { can_view_margins } = useSession();
+  const { can_view_margins, tenant } = useSession();
+  const dual = tenant?.has_dual_sales_channels;
+  const atLimit = tenant?.warehouse_limit != null && warehouses.length >= tenant.warehouse_limit;
   const [editing, setEditing] = useState<Product | null>(null);
   const [panel, setPanel] = useState<"producto" | "ajuste" | "traslado" | "almacen">("producto");
   const [kind, setKind] = useState("entry");
@@ -100,17 +102,17 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
       {lowCount > 0 && filter !== "low" && <button type="button" className="notice-error text-left" onClick={() => setFilter("low")}>
         {lowCount === 1 ? "1 producto está" : `${lowCount} productos están`} en su existencia mínima o por debajo. Ver cuáles reponer.</button>}
       {visible.length ? <div className="overflow-x-auto"><table className="data-table">
-        <thead><tr><th>SKU</th><th>Producto</th><th className="text-right">Detal</th><th className="text-right">Mayor</th>{can_view_margins && <th className="text-right">Costo prom.</th>}<th className="text-right">IVA</th>
-          {warehouses.map((item) => <th key={item.id} className="text-right">{item.name}<span className="block text-xs font-normal text-muted">{channelLabel[item.channel]}</span></th>)}
-          <th className="text-right">Total mayor</th><th className="text-right">Total detal</th></tr></thead>
+        <thead><tr><th>SKU</th><th>Producto</th><th className="text-right">{dual ? "Detal" : "Precio"}</th>{dual && <th className="text-right">Mayor</th>}{can_view_margins && <th className="text-right">Costo prom.</th>}<th className="text-right">IVA</th>
+          {warehouses.map((item) => <th key={item.id} className="text-right">{item.name}{dual && <span className="block text-xs font-normal text-muted">{channelLabel[item.channel]}</span>}</th>)}
+          {dual && <><th className="text-right">Total mayor</th><th className="text-right">Total detal</th></>}</tr></thead>
         <tbody>{visible.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft", !item.is_active && "opacity-60")}>
           <td className="whitespace-nowrap font-mono text-xs">{item.sku}</td>
           <td><button type="button" className="text-left font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setPanel("producto"); setNotice(undefined); }}>{item.name}</button>
             <small className="block text-muted">{item.category}{low(item) && item.is_active && <span className="font-semibold text-crimson"> · reponer (mín. {number(item.min_stock)})</span>}</small></td>
-          <td className="text-right">{money(item.price)}</td><td className="text-right">{item.wholesale_price != null ? money(item.wholesale_price) : "—"}</td>{can_view_margins && <td className="text-right">{money(item.unit_cost)}</td>}
+          <td className="text-right">{money(item.price)}</td>{dual && <td className="text-right">{item.wholesale_price != null ? money(item.wholesale_price) : "—"}</td>}{can_view_margins && <td className="text-right">{money(item.unit_cost)}</td>}
           <td className="text-right">{number(item.tax_rate)}%</td>
           {warehouses.map((store) => <td key={store.id} className="text-right">{number(item.stock[store.name] ?? 0, (item.stock[store.name] ?? 0) % 1 ? 2 : 0)}</td>)}
-          {(["wholesale", "retail"] as const).map((channel) => <td key={channel} className={cn("text-right font-semibold", sumOf(item, channel) <= 0 && "text-crimson")}>
+          {dual && (["wholesale", "retail"] as const).map((channel) => <td key={channel} className={cn("text-right font-semibold", sumOf(item, channel) <= 0 && "text-crimson")}>
             {number(sumOf(item, channel), sumOf(item, channel) % 1 ? 2 : 0)}</td>)}
         </tr>)}</tbody></table></div> : <p className="empty">{products.length ? "Ningún producto coincide." : "Crea productos o cárgalos por Excel."}</p>}
     </Card>
@@ -126,8 +128,8 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
         </div>
         <label className="field-label">Nombre<input className="field" name="name" required maxLength={200} defaultValue={editing?.name} /></label>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="field-label">Precio detal USD<input className="field" type="number" name="price" min="0" step="0.01" required defaultValue={editing?.price ?? ""} /></label>
-          <label className="field-label">Precio mayor USD<input className="field" type="number" name="wholesale_price" min="0" step="0.01" placeholder="Igual al detal" defaultValue={editing?.wholesale_price ?? ""} /></label>
+          <label className="field-label">{dual ? "Precio detal USD" : "Precio USD"}<input className="field" type="number" name="price" min="0" step="0.01" required defaultValue={editing?.price ?? ""} /></label>
+          {dual && <label className="field-label">Precio mayor USD<input className="field" type="number" name="wholesale_price" min="0" step="0.01" placeholder="Igual al detal" defaultValue={editing?.wholesale_price ?? ""} /></label>}
           {can_view_margins && <label className="field-label">Costo USD<input className="field" type="number" name="unit_cost" min="0" step="0.0001" required defaultValue={editing?.unit_cost ?? ""}
             disabled={editing ? !editing.can_edit_cost : products[0]?.can_edit_cost === false} />
             {editing && !editing.can_edit_cost && <small className="text-xs text-muted">En FIFO/LIFO el costo lo calculan las compras.</small>}</label>}
@@ -145,7 +147,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
         <label className="field-label">Producto<select className="field" name="product_id" required defaultValue={editing?.id}>
           {products.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="field-label">Almacén<select className="field" name="warehouse_id" required>{warehouses.map((item) => <option key={item.id} value={item.id}>{item.name} · {channelLabel[item.channel]}</option>)}</select></label>
+          <label className="field-label">Almacén<select className="field" name="warehouse_id" required>{warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{dual && ` · ${channelLabel[item.channel]}`}</option>)}</select></label>
           <label className="field-label">Tipo<select className="field" name="kind" value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="entry">Ingreso manual (devolución de cliente o ajuste)</option><option value="exit">Egreso (consumo, merma, daño)</option>
             <option value="adjustment">Ajuste por conteo (+ o −)</option></select></label>
@@ -163,9 +165,9 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           {products.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}</select></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">Desde<select className="field" name="from" required defaultValue={byChannel("wholesale")[0]?.id}>
-            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name} · {channelLabel[item.channel]}</option>)}</select></label>
+            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{dual && ` · ${channelLabel[item.channel]}`}</option>)}</select></label>
           <label className="field-label">Hacia<select className="field" name="to" required defaultValue={byChannel("retail")[0]?.id}>
-            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name} · {channelLabel[item.channel]}</option>)}</select></label>
+            {warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{dual && ` · ${channelLabel[item.channel]}`}</option>)}</select></label>
           <label className="field-label">Cantidad<input className="field" type="number" name="quantity" min="0.0001" step="any" required /></label>
           <label className="field-label">Nota (opcional)<input className="field" name="note" maxLength={240} placeholder="Reposición de tienda…" /></label>
         </div>
@@ -176,19 +178,20 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
       : <div className="grid gap-4">
         <ul className="grid gap-2">{warehouses.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-canvas px-3 py-2">
           <span className="font-semibold">{item.name}</span>
-          <label className="flex items-center gap-2 text-sm">Inventario<select className="field" value={item.channel} disabled={busy}
+          {dual && <label className="flex items-center gap-2 text-sm">Inventario<select className="field" value={item.channel} disabled={busy}
             onChange={(event) => void send(`/almacen/almacenes/${item.id}`, "PUT", { name: item.name, channel: event.target.value }, `${item.name} ahora es inventario ${event.target.value === "retail" ? "al detal" : "al mayor"}.`)}>
-            <option value="wholesale">Al mayor</option><option value="retail">Al detal</option></select></label></li>)}</ul>
+            <option value="wholesale">Al mayor</option><option value="retail">Al detal</option></select></label>}</li>)}</ul>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget);
-          void send("/almacen/almacenes", "POST", { name: form.get("name"), channel: form.get("channel") }, "Almacén creado."); }}>
+          void send("/almacen/almacenes", "POST", { name: form.get("name"), channel: form.get("channel") ?? tenant?.single_channel }, "Almacén creado."); }}>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="field-label">Nuevo almacén<input className="field" name="name" required maxLength={120} placeholder="Principal, Tienda Este…" /></label>
-            <label className="field-label">Inventario<select className="field" name="channel"><option value="wholesale">Al mayor</option><option value="retail">Al detal</option></select></label>
+            {dual && <label className="field-label">Inventario<select className="field" name="channel"><option value="wholesale">Al mayor</option><option value="retail">Al detal</option></select></label>}
           </div>
           {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
-          <Button type="submit" className="justify-self-end" disabled={busy}>Crear almacén</Button>
+          <Button type="submit" className="justify-self-end" disabled={busy || atLimit}>Crear almacén</Button>
         </form>
-        <p className="text-xs text-muted">La venta rápida descuenta del inventario al detal. Las notas de clientes al mayor salen por defecto del inventario al mayor.</p>
+        {atLimit && <p className="text-sm text-muted">Alcanzaste el límite de almacenes de tu plan.</p>}
+        {dual && <p className="text-xs text-muted">La venta rápida descuenta del inventario al detal. Las notas de clientes al mayor salen por defecto del inventario al mayor.</p>}
       </div>}
     </Card>
   </div>;

@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DashboardSkeleton } from "@/components/ui/dashboard-skeleton";
 import { api, type Plan } from "@/lib/api";
-import { priceUSD, type AdminPricing } from "@/lib/pricing";
+import { priceUSD, setupBase, type AdminPricing } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 const salesChannelRules = {
@@ -24,8 +24,9 @@ const salesChannelRules = {
 };
 
 type Tenant = {
-  id: string; company_name: string; plan_tier: Plan; base_currency: string; is_active: boolean; is_demo: boolean;
-  has_dual_sales_channels: boolean; sales_channel_rule: keyof typeof salesChannelRules;
+  id: string; company_name: string; product_type: "erp" | "connected"; paid_seats: number; plan_tier: Plan; base_currency: string; is_active: boolean; is_demo: boolean;
+  extra_users: number; extra_entities: number; financing_enabled: boolean; legacy_channels: boolean;
+  single_channel: "retail" | "wholesale"; has_dual_sales_channels: boolean; sales_channel_rule: keyof typeof salesChannelRules;
   wholesale_erp_values: string[]; retail_erp_values: string[];
 };
 type Connector = {
@@ -34,20 +35,26 @@ type Connector = {
 };
 type SyncLog = { id: string; occurred_at: string; action: string; succeeded: boolean; message: string };
 
-function SalesChannelFields({ tenant }: { tenant?: Tenant }) {
-  const [enabled, setEnabled] = useState(tenant?.has_dual_sales_channels ?? true);
+function SalesChannelFields({ tenant, enabled, onChange, price }: {
+  tenant?: Tenant; enabled: boolean; onChange: (value: boolean) => void; price: number;
+}) {
   return <fieldset className="grid gap-3 rounded-xl border border-line p-4">
     <legend className="px-2 font-semibold">Canales de venta</legend>
     <label className="flex cursor-pointer items-start gap-3">
       <span className="relative mt-0.5 shrink-0">
         <input className="peer sr-only" name="has_dual_sales_channels" type="checkbox" role="switch"
-          checked={enabled} onChange={(event) => setEnabled(event.target.checked)} aria-describedby="sales-channel-help" />
+          checked={enabled} onChange={(event) => onChange(event.target.checked)} aria-describedby="sales-channel-help" />
         <span aria-hidden="true" className="block h-6 w-11 rounded-full bg-slate-300 transition-colors peer-checked:bg-teal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary" />
         <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 size-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5" />
       </span>
-      <span className="text-sm font-semibold">Habilitar segmentación Al Mayor / Al Detal</span>
+      <span className="text-sm font-semibold">Mayor y detal · {price ? `${priceUSD(price)}/mes` : "Incluido"}</span>
     </label>
     <p className="text-xs text-muted" id="sales-channel-help">Actívalo si la empresa maneja ambos canales de venta en su ERP para mostrar el filtro y comparativa en sus reportes.</p>
+    {!enabled && <label className="field-label">Canal de venta
+      <select name="single_channel" className="field" defaultValue={tenant?.single_channel ?? "retail"}>
+        <option value="retail">Al detal</option><option value="wholesale">Al mayor</option>
+      </select>
+    </label>}
     <div className={enabled ? "grid gap-3" : "hidden"}>
       <label className="field-label">Regla de detección en el ERP
         <select name="sales_channel_rule" className="field" defaultValue={tenant?.sales_channel_rule ?? "journal_pos"}>
@@ -72,11 +79,25 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
   pricing: AdminPricing; onSaveDemo: (value: DemoCompanyData) => void;
 }) {
   const [creating, setCreating] = useState(false);
+  const [contract, setContract] = useState<{ product: Tenant["product_type"]; seats: string }>();
+  const product = contract?.product ?? (creating ? "erp" : selected?.product_type ?? "erp");
+  const seats = contract?.seats ?? String(creating ? 8 : selected?.paid_seats ?? 8);
+  const plans = product === "erp" ? pricing.plans : pricing.connected_plans;
   const [planSelection, setPlanSelection] = useState<{ key: string; plan: Plan } | null>(null);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const formKey = creating ? "new" : selected?.id ?? "";
   const plan = planSelection?.key === formKey ? planSelection.plan : creating ? "pulso" : selected?.plan_tier ?? "pulso";
+  const [options, setOptions] = useState<{ dual: boolean; financing: boolean; users: number; entities: number }>();
+  const current = creating ? undefined : selected;
+  const addons = options ?? { dual: current?.has_dual_sales_channels ?? false, financing: current?.financing_enabled ?? false,
+    users: current?.extra_users ?? 0, entities: current?.extra_entities ?? 0 };
+  const costs = pricing.addon_prices;
+  const dualPrice = current?.legacy_channels || plan === "estratega" ? 0 : costs.dual_channels;
+  const financingAvailable = product === "erp" && plan === "pulso";
+  const extraUsers = plan === "estratega" ? 0 : addons.users;
+  const surcharge = (addons.dual ? dualPrice : 0) + (financingAvailable && addons.financing ? costs.financing : 0)
+    + extraUsers * costs.extra_users + addons.entities * costs.extra_entities;
   const planName = (tier: Plan) => pricing.plans.find((item) => item.id === tier)?.name;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -84,7 +105,8 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
     setNotice(null);
     const form = Object.fromEntries(new FormData(event.currentTarget));
     const channels = {
-      has_dual_sales_channels: "has_dual_sales_channels" in form,
+      has_dual_sales_channels: addons.dual, single_channel: form.single_channel,
+      extra_users: extraUsers, extra_entities: addons.entities, financing_enabled: financingAvailable && addons.financing,
       sales_channel_rule: form.sales_channel_rule,
       wholesale_erp_values: String(form.wholesale_erp_values).split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
       retail_erp_values: String(form.retail_erp_values).split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
@@ -93,10 +115,11 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
       const tenant = await api<Tenant>(creating ? "/superadmin/tenants" : `/superadmin/tenants/${selected?.id}`, {
         method: creating ? "POST" : "PATCH",
         body: JSON.stringify(creating ? { ...form, ...channels } : {
-          plan_tier: form.plan_tier, is_active: form.is_active === "active", ...channels,
+          product_type: product, paid_seats: form.paid_seats, plan_tier: form.plan_tier, is_active: form.is_active === "active", ...channels,
         }),
       });
       onSave(tenant);
+      setOptions(undefined); setContract(undefined);
       setCreating(false);
       setNotice({ error: false, text: "Empresa guardada." });
     } catch (error) { setNotice({ error: true, text: error instanceof Error ? error.message : "No se pudo guardar la empresa." }); }
@@ -105,14 +128,14 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
   return <div className="grid gap-5 xl:grid-cols-[5fr_7fr]">
     <Card className="grid content-start gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2>Empresas</h2>
-        <Button variant="outline" onClick={() => { setCreating(true); setPlanSelection(null); setNotice(null); }}><SolarIcon name="add-circle" /> Nueva empresa</Button>
+        <Button variant="outline" onClick={() => { setCreating(true); setPlanSelection(null); setOptions(undefined); setContract(undefined); setNotice(null); }}><SolarIcon name="add-circle" /> Nueva empresa</Button>
       </div>
       {!tenants.length && <p className="empty">Todavía no hay empresas.</p>}
       <ul className="grid gap-2">{tenants.map((tenant) => <li key={tenant.id}>
         <button type="button" className={cn("flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left hover:bg-canvas", !creating && selected?.id === tenant.id && "border-primary/25 bg-brand-soft")}
-          onClick={() => { onChange(tenant.id); setCreating(false); setPlanSelection(null); setNotice(null); }}>
+          onClick={() => { onChange(tenant.id); setCreating(false); setPlanSelection(null); setOptions(undefined); setContract(undefined); setNotice(null); }}>
           <span className={cn("icon-tile", tenant.is_demo && "bg-teal-soft text-sidebar")}><SolarIcon name={tenant.is_demo ? "test-tube" : "buildings-2"} /></span>
-          <span><strong className="block">{tenant.company_name}</strong><small className="text-muted">{planName(tenant.plan_tier)} · {tenant.is_active ? "Activa" : tenant.is_demo ? "Desactivada" : "Suspendida"}</small></span>
+          <span><strong className="block">{tenant.company_name}</strong><small className="text-muted">{tenant.product_type === "connected" ? "Conectado" : "ERP"} · {planName(tenant.plan_tier)} · {tenant.is_active ? "Activa" : tenant.is_demo ? "Desactivada" : "Suspendida"}</small></span>
         </button>
       </li>)}</ul>
     </Card>
@@ -123,14 +146,40 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
         <form key={formKey} onSubmit={submit} className="grid gap-4">
           {creating && <label className="field-label">Razón social<input className="field" name="company_name" required maxLength={240} /></label>}
           <div className="grid gap-4 sm:grid-cols-2">
+            <label className="field-label">Producto<select className="field" name="product_type" value={product}
+              onChange={event => setContract({ product: event.target.value as Tenant["product_type"], seats })}>
+              <option value="erp">KÓRTEX ERP</option><option value="connected">KÓRTEX Conectado · Odoo 17</option>
+            </select></label>
             <label className="field-label">Plan<select className="field" name="plan_tier" value={plan} onChange={(event) => setPlanSelection({ key: formKey, plan: event.target.value as Plan })}>
-              {pricing.plans.map((item) => <option key={item.id} value={item.id}>{item.name} · {priceUSD(item.monthly_usd)}/mes · {priceUSD(item.annual_usd)}/año{item.badge ? ` · ${item.badge}` : ""}</option>)}</select></label>
+              {plans.map(item => <option key={item.id} value={item.id}>{item.name} · {item.seat_price_usd ? `${priceUSD(item.seat_price_usd)}/usuario al mes` : `${priceUSD(item.monthly_usd)}/mes`}</option>)}</select></label>
             {creating ? <label className="field-label">Moneda base<input className="field" name="base_currency" defaultValue="USD" pattern="[A-Za-z]{3}" required /></label> :
               <label className="field-label">Estado<select className="field" name="is_active" defaultValue={selected?.is_active ? "active" : "suspended"}><option value="active">Activa</option><option value="suspended">Suspendida</option></select></label>}
           </div>
-          <PlanFeatures plan={pricing.plans.find((item) => item.id === plan)} />
-          <SalesChannelFields tenant={creating ? undefined : selected} />
-          {creating && <ErpSetupQuote plan={plan} tiers={pricing.setup_tiers} />}
+          {plan === "estratega" && <label className="field-label">Usuarios contratados (mínimo 8)
+            <input className="field" name="paid_seats" value={seats} type="number" min={8} max={2147483647} required
+              onChange={event => setContract({ product, seats: event.target.value })} />
+          </label>}
+          <PlanFeatures plan={plans.find(item => item.id === plan)} />
+          <fieldset className="grid gap-3 rounded-xl border border-line p-4 sm:grid-cols-2">
+            <legend className="px-2 font-semibold">Complementos mensuales</legend>
+            {plan !== "estratega" && <label className="field-label">Usuarios extra · {priceUSD(costs.extra_users)} c/u
+              <input className="field" type="number" min={0} max={1000000} value={addons.users}
+                onChange={event => setOptions({ ...addons, users: Number(event.target.value) })} /></label>}
+            <label className="field-label">Razones sociales extra · {priceUSD(costs.extra_entities)} c/u
+              <input className="field" type="number" min={0} max={1000000} value={addons.entities}
+                onChange={event => setOptions({ ...addons, entities: Number(event.target.value) })} /></label>
+            {financingAvailable && <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={addons.financing} onChange={event => setOptions({ ...addons, financing: event.target.checked })} />
+              Ventas financiadas · {priceUSD(costs.financing)}/mes
+            </label>}
+          </fieldset>
+          <SalesChannelFields tenant={current} enabled={addons.dual} price={dualPrice}
+            onChange={dual => setOptions({ ...addons, dual })} />
+          <ErpSetupQuote key={product} plan={plans.find(item => item.id === plan)!} seats={Number(seats)} surcharge={surcharge}
+            credit={current?.product_type === product ? setupBase(plans.find(item => item.id === current.plan_tier)!, current.paid_seats) : 0}
+            newEntities={Math.max(0, addons.entities - (current?.extra_entities ?? 0))}
+            newDual={addons.dual && !current?.has_dual_sales_channels}
+            newFinancing={financingAvailable && addons.financing && !current?.financing_enabled} />
           {creating && <fieldset className="grid gap-3 rounded-xl border border-line p-4">
             <legend className="px-2 font-semibold">Cuenta de dirección inicial</legend>
             <label className="field-label">Nombre<input className="field" name="owner_name" required maxLength={240} /></label>
@@ -217,7 +266,7 @@ function ConnectionPanel({ selected, connector, pricing, onSave }: {
     <div className="grid gap-5 xl:grid-cols-[7fr_5fr]">
       <Card className="grid content-start gap-4">
         <div><h2>Credenciales Odoo 17 (API)</h2><p className="mt-1 text-xs text-muted">Configura el acceso XML-RPC de la empresa seleccionada.</p></div>
-        <ErpSetupQuote plan={selected.plan_tier} tiers={pricing.setup_tiers} />
+
         <form onSubmit={submit} className="grid gap-4">
           <input type="hidden" name="erp_type" value="odoo_17" />
           <label className="field-label">URL de la instancia<input name="url" required type="url" className="field" placeholder="https://empresa.odoo.com" defaultValue={connector?.url} /></label>

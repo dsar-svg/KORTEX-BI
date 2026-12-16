@@ -15,6 +15,7 @@ from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancingDeposit,
                         FinancedSale, FinancedSaleLine, FinancingProvider, Role,
                         SalesDocument, Tenant, User)
+from app.services.deposits import expected_commissions
 from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
@@ -93,6 +94,8 @@ class RateIn(BaseModel):
 
 async def access(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> tuple[User, Tenant, AsyncSession]:
     tenant = await require_module("finanzas", user, db)
+    if not tenant.permits_financing:
+        raise HTTPException(403, "Ventas financiadas requiere un plan o complemento habilitado.")
     if user.role == Role.SALES_REP or not user.can_view_margins:
         raise HTTPException(403, "Ventas financiadas muestra costos y márgenes: requiere permiso para ver márgenes.")
     return user, tenant, db
@@ -214,6 +217,8 @@ def sale_data(sale: FinancedSale, provider: str, summary: dict):
 @router.get("/ventas")
 async def sales(start: date | None = None, end: date | None = None, context=Depends(access)):
     _, tenant, db = context
+    if tenant.plan_tier == "pulso":
+        raise HTTPException(403, "El análisis de ventas financiadas está disponible desde Brújula.")
     end = end or business_today()
     start = start or end - timedelta(days=90)
     rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.sale_date.between(start, end))
@@ -248,6 +253,8 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
 @router.get("/ventas/{sale_id}")
 async def sale_detail(sale_id: UUID, context=Depends(access)):
     _, tenant, db = context
+    if tenant.plan_tier == "pulso":
+        raise HTTPException(403, "El análisis de ventas financiadas está disponible desde Brújula.")
     rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.id == sale_id)
     if not rows:
         raise HTTPException(404, "Venta no encontrada.")
@@ -354,7 +361,10 @@ async def pending_installments(context=Depends(access)):
     rows = await db.execute(select(FinancedInstallment, FinancedSale).join(FinancedSale, FinancedSale.id == FinancedInstallment.sale_id)
                             .where(FinancedSale.tenant_id == tenant.id, FinancedInstallment.paid_date.is_(None))
                             .order_by(FinancedInstallment.due_date, FinancedSale.customer_name))
+    rows = rows.all()
+    expected = await expected_commissions(db, rows)
     return [{"id": item.id, "sale_id": sale.id, "number": item.number, "due_date": item.due_date, "amount_usd": item.amount_usd,
+             "net_usd": item.amount_usd - expected[item.id],
              "customer_name": sale.customer_name, "reference": sale.reference, "provider_id": sale.provider_id, "provider": names.get(sale.provider_id, "—"),
              "sale_date": sale.sale_date, "days_overdue": max((today - item.due_date).days, 0)} for item, sale in rows]
 

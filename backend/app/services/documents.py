@@ -226,6 +226,9 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
     if not lines:
         raise DocumentError("El documento no tiene productos.")
     if document.payment_method == PaymentMethod.FINANCED:
+        tenant = await db.get(Tenant, document.tenant_id, populate_existing=True)
+        if not tenant.permits_financing:
+            raise DocumentError("Activa Ventas financiadas antes de confirmar la venta.")
         document.igtf_applies = False  # la financiadora cobra las cuotas; el total financiado no lleva IGTF
     if document.kind == DocumentKind.INVOICE and document.payment_method == PaymentMethod.CREDIT:
         customer = await db.get(Customer, document.customer_id)

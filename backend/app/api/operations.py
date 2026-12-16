@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.access import business_today, current_user, require_module
+from app.core.plans import tenant_plan
 from app.core.db import get_db
 from app.models import (CommissionPlan, Customer, DocumentKind, DocumentStatus, FinancedInstallment, FinancedInstallmentPart,
                         FinancingProvider, Payment, PaymentMethod, Product, SalesDocument,
@@ -93,10 +94,12 @@ class AdjustmentIn(BaseModel):
     note: str | None = Field(default=None, max_length=240)
 
 
-def product_data(product: Product, stock: dict, margins: bool, valuation: str = "average"):
+def product_data(product: Product, stock: dict, margins: bool, valuation: str, dual: bool):
     data = {key: getattr(product, key) for key in ("id", "sku", "name", "category", "price", "wholesale_price", "tax_rate", "is_active", "min_stock")}
     data["stock"] = stock
     data["on_hand"] = sum(stock.values(), Decimal(0))
+    if not dual:
+        data["wholesale_price"] = None
     data["can_edit_cost"] = margins and valuation == "average"
     if margins:
         data["unit_cost"] = product.unit_cost
@@ -124,7 +127,12 @@ async def create_warehouse(payload: WarehouseIn, context=Depends(stock_access)):
     _, tenant, db = context
     await lock_tenant(db, tenant.id)
     await same_store_name(db, tenant, payload.name)
-    item = Warehouse(tenant_id=tenant.id, name=payload.name.strip(), channel=payload.channel)
+    await db.refresh(tenant)
+    limit = tenant_plan(tenant).warehouse_limit
+    if limit and await db.scalar(select(func.count()).select_from(Warehouse).where(Warehouse.tenant_id == tenant.id)) >= limit:
+        raise HTTPException(409, "Alcanzaste el límite de almacenes del plan.")
+    item = Warehouse(tenant_id=tenant.id, name=payload.name.strip(),
+                     channel=payload.channel if tenant.has_dual_sales_channels else tenant.single_channel)
     db.add(item)
     await commit(db, "Ya existe un almacén con ese nombre.")
     return {"id": item.id, "name": item.name, "channel": item.channel}
@@ -136,7 +144,8 @@ async def update_warehouse(warehouse_id: UUID, payload: WarehouseIn, context=Dep
     await lock_tenant(db, tenant.id)
     item = await owned(db, Warehouse, warehouse_id, tenant, "Almacén")
     await same_store_name(db, tenant, payload.name, exclude=item.id)
-    item.name, item.channel = payload.name.strip(), payload.channel
+    item.name = payload.name.strip()
+    item.channel = payload.channel if tenant.has_dual_sales_channels else tenant.single_channel
     await commit(db, "Ya existe un almacén con ese nombre.")
     return {"id": item.id, "name": item.name, "channel": item.channel}
 
@@ -175,7 +184,7 @@ async def products(q: str | None = None, context=Depends(stock_access)):
         for row in await db.scalars(select(Stock).where(Stock.product_id.in_([item.id for item in items]))):
             stock[row.product_id][names.get(row.warehouse_id, "—")] = row.quantity
     valuation = await tenant_valuation(db, tenant.id)
-    return [product_data(item, stock[item.id], user.can_view_margins, valuation) for item in items]
+    return [product_data(item, stock[item.id], user.can_view_margins, valuation, tenant.has_dual_sales_channels) for item in items]
 
 
 @stock_router.post("/productos")
@@ -203,6 +212,8 @@ async def store_product(product: Product, payload: ProductIn, context, valuation
     await lock_tenant(db, tenant.id)  # una corrección de costo no se cruza con un ingreso en curso
     valuation = valuation or await tenant_valuation(db, tenant.id)
     values = payload.model_dump(exclude={"base_unit_cost"})
+    if not tenant.has_dual_sales_channels:
+        values.pop("wholesale_price", None)
     if not user.can_view_margins:
         values.pop("unit_cost")  # sin permiso de márgenes no se ve ni se fija el costo: el producto nuevo empieza en 0
     if values.get("unit_cost") is None:
@@ -219,7 +230,7 @@ async def store_product(product: Product, payload: ProductIn, context, valuation
     product.tenant_id = tenant.id
     db.add(product)
     await commit(db, "Ya existe un producto con ese SKU.")
-    return product_data(product, {}, user.can_view_margins, valuation)
+    return product_data(product, {}, user.can_view_margins, valuation, tenant.has_dual_sales_channels)
 
 
 @stock_router.post("/ajustes")
@@ -270,7 +281,7 @@ async def inventory_template(context=Depends(stock_access)):
     for item in items:
         for store, quantity in (stock[item.id] or {next(iter(names.values()), "Principal"): Decimal(0)}).items():
             rows.append((item.sku, item.name, item.category, item.unit_cost if user.can_view_margins else None, item.price,
-                         item.wholesale_price, item.tax_rate, quantity, store, item.min_stock))
+                         item.wholesale_price if tenant.has_dual_sales_channels else None, item.tax_rate, quantity, store, item.min_stock))
     return Response(migration.inventory_book(rows), media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="inventario-{business_today():%Y-%m-%d}.xlsx"'})
 
@@ -422,6 +433,8 @@ async def store_customer(item: Customer, payload: CustomerIn, context):
     await lock_tenant(db, tenant.id)  # no se cruza con una importación de clientes o saldos
     for key, value in payload.model_dump().items():
         setattr(item, key, (value.strip() or None) if isinstance(value, str) else value)
+    if not tenant.has_dual_sales_channels:
+        item.price_list = tenant.single_channel
     item.tenant_id = tenant.id
     db.add(item)
     await commit(db, "Ya existe un cliente con ese nombre.")
@@ -447,6 +460,8 @@ def document_summary(document: SalesDocument, customer: str, lines, margins: boo
 async def sale_providers(context=Depends(sales_access)):
     """Financiadoras y sus niveles para la caja y la facturación. Sin comisión: eso es dato de Ventas financiadas."""
     _, tenant, db = context
+    if not tenant.permits_financing:
+        return []
     return [{"id": item.id, "name": item.name, "down_payment_pct": item.down_payment_pct, "installments": item.installments,
              "interval_days": item.interval_days, "levels": item.levels or []}
             for item in await db.scalars(select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id).order_by(FinancingProvider.name))]
@@ -536,6 +551,8 @@ async def fill(document: SalesDocument, payload: DocumentIn, tenant: Tenant, db:
     await owned(db, Customer, payload.customer_id, tenant, "Cliente")
     await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
     if payload.payment_method == PaymentMethod.FINANCED:
+        if not tenant.permits_financing:
+            raise HTTPException(403, "Activa el complemento Ventas financiadas.")
         if payload.provider_id is None:
             raise HTTPException(422, "Elige la financiadora de la venta.")
         provider = await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
@@ -903,6 +920,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     await owned(db, Warehouse, payload.warehouse_id, tenant, "Almacén")
     financed = payload.provider_id is not None
     if financed:
+        if not tenant.permits_financing:
+            raise HTTPException(403, "Activa el complemento Ventas financiadas.")
         await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
     elif not payload.payments and not payload.method:
         raise HTTPException(422, "Elige la forma de pago.")
@@ -917,7 +936,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     bcv = await resolve_rate(db, "bcv", None, today)
     if payload.rate is not None and abs(payload.rate - bcv) > Decimal("0.0000005"):
         raise HTTPException(422, f"La tasa BCV cambió a {bcv:,.4f} Bs/USD. Revisa el monto en Bs y cobra de nuevo.")
-    wholesale = customer.price_list == "wholesale"
+    wholesale = tenant.has_dual_sales_channels and customer.price_list == "wholesale"
     document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=DocumentKind.INVOICE, status=DocumentStatus.DRAFT,
                              number=await next_number(db, tenant.id, DocumentKind.INVOICE), customer_id=customer.id,
                              warehouse_id=payload.warehouse_id, doc_date=today, salesperson=clean_seller(payload.salesperson) or None,

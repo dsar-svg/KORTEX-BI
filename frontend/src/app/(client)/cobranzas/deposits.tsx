@@ -60,10 +60,8 @@ function totals(data: Amounts, usd: number, full: boolean) {
   const { gross_bs: gross, difference_bs: difference, expected_commission_bs: expected } = data;
   if (data.bcv_rate != null) rows.push({ label: "Tasa BCV", value: number(data.bcv_rate, 4) });
   if (gross != null) rows.push({ label: "Bruto esperado", value: bs(gross) });
-  if (difference != null) rows.push({ label: "Diferencia · retención estimada", value: bs(difference) +
-    (gross ? ` (${number(100 * difference / gross, 2)} %)` : "") });
-  if (expected != null) rows.push({ label: "Comisión configurada", value: bs(expected) +
-    (gross ? ` (${number(100 * expected / gross, 2)} %)` : "") });
+  if (difference != null) rows.push({ label: "Retención estimada · bruto menos depósito", value: bs(Math.max(0, difference)) });
+  if (expected != null) rows.push({ label: "Comisión esperada · parte de la comisión de la venta asignada a estas cuotas", value: bs(expected) });
   if (data.surplus_bs && data.surplus_bs > 0) rows.push({ label: "Sobrante", value: bs(data.surplus_bs) });
   return rows;
 }
@@ -79,8 +77,8 @@ function warning({ difference_bs, gross_bs, expected_commission_bs }: Amounts) {
   if (difference_bs == null) return;
   if (difference_bs < 0) return "Llegó más de lo esperado. Revisa la tasa y el monto recibido. El sobrante no aumenta el margen.";
   if (gross_bs && expected_commission_bs != null &&
-    Math.round(difference_bs * 100) - Math.round(expected_commission_bs * 100) > Math.round(gross_bs * 100) * 0.02)
-    return "La retención estimada supera la comisión configurada en más de 2 puntos porcentuales. Revisa si hubo otros cargos.";
+    Math.abs(Math.round(difference_bs * 100) - Math.round(expected_commission_bs * 100)) > Math.round(gross_bs * 100) * 0.02)
+    return "La diferencia entre la retención y la comisión esperada supera el 2 % del bruto. Revisa el monto, la tasa y los cargos.";
 }
 
 export function DepositForm({ providerId, preselected, onSaved, onClose }: {

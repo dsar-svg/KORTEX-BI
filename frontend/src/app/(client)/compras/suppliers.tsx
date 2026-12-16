@@ -31,7 +31,11 @@ export function SuppliersPage() {
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    api<Supplier[]>("/compras/proveedores", { signal: controller.signal }).then(setSuppliers).catch((reason: Error) => setError(reason.message));
+    api<Supplier[]>("/compras/proveedores", { signal: controller.signal }).then((rows) => {
+      if (!controller.signal.aborted) setSuppliers(rows);
+    }).catch((reason: Error) => {
+      if (!controller.signal.aborted) setError(reason.message);
+    });
     return () => controller.abort();
   }, [version]);
   const openSupplier = (id: string | null) => {

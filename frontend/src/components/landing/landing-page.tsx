@@ -254,7 +254,7 @@ export function LandingPage() {
           <section id="planes" className={styles.section} aria-labelledby="plans-title">
             <div className={styles.container}>
               <div className={`${styles.sectionHeading} ${styles.pricingHeading}`}>
-                <h2 id="plans-title">Planes y Tarifas</h2>
+                <h2 id="plans-title">Planes de KÓRTEX ERP</h2>
                 <p>Empieza con una razón social y suma módulos, usuarios y sedes según crezca tu operación.</p>
                 <Segmented<Billing> label="Frecuencia de facturación" items={[...billingOptions]} value={billing} onChange={setBilling} layoutId="billing" />
               </div>
@@ -273,11 +273,12 @@ export function LandingPage() {
                         <strong><span className="sr-only">{priceUSD(amount)}</span><AnimatedNumber value={amount} /></strong>
                         <span>USD / {annual ? "año" : "mes"}</span>
                       </div>
+                      {name === "Estratega" && <p>{annual ? "$550 al año" : "$55 al mes"} por usuario · mínimo 8 usuarios</p>}
                       <DemoButton onClick={() => openDemo(name)} tone={featured ? "primary" : "outline"}>Consultar {name}</DemoButton>
                       <ul>{features.map((feature) => (
                         <li key={feature}>
                           <SolarIcon name="check-circle" size={17} />
-                          {feature === "Agente Estratega (IA ilimitada)" ? <strong>{feature}</strong> : <span>{feature}</span>}
+                          <span>{feature}</span>
                         </li>
                       ))}</ul>
                       {name === "Estratega" && <a className={styles.textLink} href="#ventas-financiadas">
@@ -288,8 +289,20 @@ export function LandingPage() {
                 })}
               </motion.div>
               <div className={styles.setup}>
-                <div className={styles.setupTitle}><SolarIcon name="settings" size={26} /><div><h3>Implementación Llave en Mano</h3><p>Pago único según tu ERP o el estado de tus datos</p></div></div>
-                <dl>{setup.map(([erp, price]) => <div key={erp}><dt>{erp}</dt><dd>Desde {price}</dd></div>)}</dl>
+                <div className={styles.setupTitle}><SolarIcon name="add-circle" size={26} /><div>
+                  <h3>Complementos mensuales</h3>
+                  <p>Brújula y Estratega incluyen ventas financiadas con análisis. Estratega también incluye mayor y detal y se cobra por usuario.</p>
+                </div></div>
+                <dl>
+                  <div><dt>Usuario extra en Pulso o Brújula</dt><dd>$8</dd></div>
+                  <div><dt>Razón social adicional</dt><dd>$25</dd></div>
+                  <div><dt>Mayor y detal</dt><dd>$30</dd></div>
+                  <div><dt>Cuotas y depósitos en Pulso</dt><dd>$45</dd></div>
+                </dl>
+              </div>
+              <div className={styles.setup}>
+                <div className={styles.setupTitle}><SolarIcon name="settings" size={26} /><div><h3>Implementación</h3><p>Pago único con 50 % de descuento al contratar el año. Estratega incluye 10 usuarios y suma $50 por cada usuario adicional.</p></div></div>
+                <dl>{setup.map(([plan, price]) => <div key={plan}><dt>{plan}</dt><dd>Desde {price}</dd></div>)}</dl>
               </div>
             </div>
           </section>

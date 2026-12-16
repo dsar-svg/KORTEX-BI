@@ -1,6 +1,6 @@
 # Precios, planes y costos de KÓRTEX
 
-Propuesta tentativa del 15 de diciembre de 2026. Ningún cambio de este documento está aplicado todavía en el código, en la landing ni en `backend/app/core/plans.py`.
+Tarifas del 15 de diciembre de 2026. El catálogo base está implementado localmente. Ver el avance en la sección 8.
 
 KÓRTEX se vende de dos formas:
 
@@ -327,25 +327,21 @@ Mezcla supuesta: 25 Pulso, 55 Brújula y 20 Estratega con 8 usuarios cada uno, t
 
 ---
 
-## 8. Lo que falta construir para aplicar estos planes
+## 8. Avance de implementación
 
-Esta lista solo incluye trabajo que no existe ni está en desarrollo. Al 15 de diciembre de 2026, el otro chat trabaja en `main` sobre Caja, Ventas financiadas y Venta rápida (fase 0 y depósitos de financiadora). Ninguna tarea de esta lista toca esos flujos por dentro. Las tareas 3 y 4 cambian quién puede ver Ventas financiadas y Mayor y detal, así que conviene hacerlas cuando ese trabajo esté integrado.
+La migración 0032 incorpora producto y cupos. La consola permite seleccionar ambos, cotizar la implementación base y consultar el descuento anual de ERP. El portal muestra las tarifas del producto y la landing publica las de ERP. Conectado Estratega tiene precio fijo y cupos configurables desde ocho, según la interpretación de los límites equivalentes. La migración 0033 añade los complementos operativos. La suscripción muestra su desglose mensual. El cobro automático queda pendiente.
 
 Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes básicos con datos propios, Fiscal, el análisis del detal por hora y día, el modelo de reposición, el importador de Cashea y la migración desde Treinta.
 
 ### A. Planes y cobro (necesario para lanzar)
 
-1. **Tipo de producto por empresa: ERP o Conectado.** Cada uno con su propio catálogo de precios en `plans.py`. Hoy hay un solo catálogo.
-2. **Reasignar los módulos de Operación por plan.**
-   - Pulso: Facturación, Venta rápida, Clientes, Cuentas por cobrar, Compras, Devoluciones, Caja y bancos.
-   - Brújula: además Comisiones, varios almacenes y FIFO o LIFO.
-
-   Hoy `PULSO_MODULES` le da toda la Operación a todos los planes. Hay que verificar qué módulo protege hoy a Compras, Comisiones y Ventas financiadas.
-3. **Modelo de complementos por empresa.** Complementos: Ventas financiadas, Mayor y detal, usuarios extra, razones sociales extra y paquete de IA. Deben poder activarse desde la consola de administración y sumarse a los límites del plan. Hoy no existe nada de esto.
-4. **Canal único por empresa.** Sin el complemento Mayor y detal, la empresa elige mayor o detal en el setup. Se ocultan el segundo precio, las listas de precios por cliente, el tipo de canal del almacén y la comparación entre canales. Las empresas existentes quedan con el complemento activo y sin costo.
-5. **Aplicar `warehouse_limit`.** Pulso: 1 almacén, o 2 con el complemento Mayor y detal. El campo existe pero ningún código lo usa.
-6. **Separar operación y análisis de Ventas financiadas.** Pulso con el complemento solo registra cuotas y depósitos. La pérdida cambiaria y el margen real quedan en Brújula y Estratega.
-7. **Roles en Pulso: solo administrador.** Verificar qué permite hoy `team.py` y limitarlo.
+1. **Tipo de producto por empresa: ERP o Conectado.** Implementado con un catálogo por producto en `plans.py`.
+2. **Operación por plan.** Pulso mantiene las operaciones básicas. Comisiones y selección de FIFO o LIFO requieren Brújula o Estratega.
+3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. Queda pendiente el paquete de IA.
+4. **Canal único.** La consola permite elegir mayor o detal. Quienes ya usaban ambos canales conservan el doble canal sin recargo.
+5. **Almacenes de Pulso.** Uno con canal único y dos con doble canal. Se valida el alta manual, la importación y la reducción de cupos.
+6. **Ventas financiadas.** Pulso ERP con el complemento permite cuotas y depósitos. El análisis de margen y pérdida cambiaria requiere Brújula o Estratega. La migración conserva la operación de Pulso si tenía financiadoras configuradas. Revisar esos contratos antes de facturar porque la estimación incluye $45 mensuales.
+7. **Roles en Pulso.** Solo se crean administradores, con aviso de acceso completo. Los gerentes y vendedores anteriores conservan su rol. Dirección puede ajustar sus permisos.
 
 ### B. IA
 
@@ -356,7 +352,7 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
    - Hay que contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro al llegar al tope. El paquete de 1,000 consultas suma al tope del mes.
 
    Hoy la IA es ilimitada y sin conteo, y el acceso al agente depende solo del módulo `agente` del plan.
-9. **Estratega cobrado por usuario:** $55 por usuario al mes, con un mínimo de 8. El límite de usuarios de Estratega pasa a ser los usuarios pagados, y no "ilimitados". El cotizador de setup suma $50 por cada usuario por encima de 10.
+9. **Estratega ERP por usuario** (cotización y límite implementados): $55 por usuario al mes, con un mínimo de 8. El límite de usuarios de Estratega pasa a ser los usuarios pagados, y no "ilimitados". El cotizador de setup suma $50 por cada usuario por encima de 10.
 10. **Manejo de errores 429 de OpenAI.** Mostrar "intenta en un minuto" en vez de un error genérico. Configurar un límite de gasto mensual en la cuenta de OpenAI.
 
 ### C. KÓRTEX Conectado
@@ -372,13 +368,13 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
 
 ### E. Implementación
 
-16. **Importar el historial de ventas de 12 meses.** Hoy la migración inicial solo trae productos, clientes y saldos. Sin historial, los reportes de rotación, recurrencia y caja salen vacíos los primeros meses.
-17. **Cotizador de setup en la consola de administración** (`erp-setup-quote.tsx`): precios nuevos de KÓRTEX ERP, extras, cuotas, descuento anual y diferencia al cambiar de plan.
+16. **Migración histórica y financiada.** Se ejecuta como bloque propio después de planes y antes de reportes, con [plantillas de KÓRTEX](PENDIENTES.md).
+17. **Cotizador de setup en la consola de administración** (`erp-setup-quote.tsx`): simula extras de ERP, cuotas y diferencia dentro del mismo producto. El descuento anual del 50 % se aplica a la diferencia base, sin extras. Los servicios opcionales no se guardan. Se excluye la migración histórica hasta disponer del importador.
 
 ### F. Landing y portal
 
-18. **Landing:** nueva tabla de planes de KÓRTEX ERP, complementos, funciones marcadas como "próximamente" y nueva tabla de setup. Quitar "Sin sistema" y no mostrar Conectado.
-19. **Página de suscripción del cliente** (`/suscripcion`): mostrar el plan, los complementos activos y el uso de la IA del mes.
+18. **Landing.** Tarifas ERP, complementos e implementación publicados en la versión local. Falta identificar las funciones próximas.
+19. **Página de suscripción del cliente** (`/suscripcion`): muestra el plan y los complementos activos. Falta el consumo mensual de IA.
 
 ### G. Operación del servidor
 

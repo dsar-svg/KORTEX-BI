@@ -26,13 +26,14 @@ class MemberConfig(BaseModel):
     full_name: Name
     role: Literal[Role.AREA_MANAGER, Role.SALES_REP]
     erp_salesperson_name: Name | None = None
-    allowed_modules: list[Module] = Field(default_factory=list, max_length=6)
+    allowed_modules: list[Module] = Field(default_factory=list, max_length=8)
     allowed_warehouses: list[Name] = Field(default_factory=list, max_length=200)
-    company_warehouses: dict[str, Annotated[list[Name], Field(max_length=200)]] | None = Field(default=None, max_length=5)
+    company_warehouses: dict[str, Annotated[list[Name], Field(max_length=200)]] | None = None
     can_view_margins: bool = False
 
 
 class MemberCreate(MemberConfig):
+    role: Literal[Role.OWNER_ADMIN, Role.AREA_MANAGER, Role.SALES_REP]
     email: Email
     password: Password
 
@@ -50,7 +51,17 @@ class SalesChannelConfig(BaseModel):
         return self
 
 
-class TenantCreate(SalesChannelConfig):
+class ContractOptions(SalesChannelConfig):
+    extra_users: int = Field(default=0, ge=0, le=1000000)
+    extra_entities: int = Field(default=0, ge=0, le=1000000)
+    financing_enabled: bool = False
+    single_channel: Literal["retail", "wholesale"] = "retail"
+
+
+class TenantCreate(ContractOptions):
+    has_dual_sales_channels: bool = False
+    product_type: Literal["erp", "connected"] = "erp"
+    paid_seats: int = Field(default=8, ge=8, le=2147483647)
     company_name: Name
     plan_tier: PlanTier
     base_currency: Annotated[str, StringConstraints(to_upper=True, pattern=r"^[A-Za-z]{3}$")] = "USD"
@@ -59,7 +70,9 @@ class TenantCreate(SalesChannelConfig):
     owner_password: Password
 
 
-class TenantUpdate(SalesChannelConfig):
+class TenantUpdate(ContractOptions):
+    product_type: Literal["erp", "connected"] | None = None
+    paid_seats: int | None = Field(default=None, ge=8, le=2147483647)
     plan_tier: PlanTier
     is_active: bool
 
@@ -80,6 +93,6 @@ class ConnectorConfig(BaseModel):
 
 
 class ERPScopeConfig(BaseModel):
-    company_ids: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(min_length=1, max_length=5)
+    company_ids: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(min_length=1)
     exclude_intercompany: bool = False
     employee_partner_ids: list[Annotated[int, Field(gt=0, le=2147483647)]] = Field(default_factory=list, max_length=2000)

@@ -18,6 +18,8 @@ export default function Team() {
   const profile = useSession();
   const [users, setUsers] = useState<Member[] | null>(null);
   const [selected, setSelected] = useState<Member | null>(null);
+  const pulso = profile.tenant?.plan_tier === "pulso";
+  const creatingAdmin = pulso && !selected;
   const [role, setRole] = useState<"area_manager" | "sales_rep">("area_manager");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
@@ -32,14 +34,15 @@ export default function Team() {
   }, [attempt]);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setPending(true);
     setNotice(null);
     const body = {
-      full_name: form.get("full_name"), role, erp_salesperson_name: form.get("erp_salesperson_name") || null,
+      full_name: form.get("full_name"), role: creatingAdmin ? "owner_admin" : role, erp_salesperson_name: form.get("erp_salesperson_name") || null,
       allowed_modules: form.getAll("module"), allowed_warehouses: form.getAll("warehouse"),
       can_view_margins: role === "area_manager" && form.has("can_view_margins"),
-      company_warehouses: profile.companies.length ? Object.fromEntries(profile.companies
+      company_warehouses: !creatingAdmin && profile.companies.length ? Object.fromEntries(profile.companies
         .filter(({ id }) => form.has(`company-${id}`))
         .map(({ id }) => [id, form.getAll(`warehouses-${id}`)])) : null,
       ...(selected ? {} : { email: form.get("email"), password: form.get("password") }),
@@ -50,8 +53,13 @@ export default function Team() {
       });
       setUsers((current) => [...(current ?? []).filter((user) => user.id !== member.id), member]
         .sort((first, second) => first.email.localeCompare(second.email)));
-      setSelected(member);
-      setNotice({ text: "Permisos guardados.", error: false });
+      if (creatingAdmin) {
+        formElement.reset();
+        setNotice({ text: "Administrador creado.", error: false });
+      } else {
+        setSelected(member);
+        setNotice({ text: "Permisos guardados.", error: false });
+      }
     } catch (error) { setNotice({ text: error instanceof Error ? error.message : "No se pudieron guardar los permisos.", error: true }); }
     finally { setPending(false); }
   }
@@ -66,7 +74,7 @@ export default function Team() {
         <Button variant="outline" onClick={() => { setLoadError(null); setAttempt((value) => value + 1); }}>Reintentar</Button></div>
         : <p className="empty" aria-busy="true">Cargando usuarios…</p>)}
       <ul className="grid gap-2">{(users ?? []).map((member) => <li key={member.id}>
-        <button type="button" title={member.role === "owner_admin" ? "Cuenta de dirección inicial" : undefined}
+        <button type="button" title={member.role === "owner_admin" ? "Administrador" : undefined}
           disabled={member.role === "owner_admin" || pending} className={cn("flex w-full items-center gap-3 rounded-xl border border-line p-3 text-left enabled:hover:bg-canvas", selected?.id === member.id && "bg-brand-soft")}
           onClick={() => {
             if (member.role === "area_manager" || member.role === "sales_rep") {
@@ -74,7 +82,8 @@ export default function Team() {
             }
           }}>
           <span className="icon-tile"><SolarIcon name="users-group-rounded" /></span><span className="min-w-0"><strong className="block truncate">{member.full_name}</strong>
-            <small className="block truncate text-muted">{member.email}</small></span>
+            <small className="block truncate text-muted">{member.email}</small>
+            <small>{member.role === "owner_admin" ? "Administrador" : member.role === "sales_rep" ? "Ejecutivo comercial" : "Gerente de área"}</small></span>
         </button>
       </li>)}</ul>
     </Card>
@@ -86,7 +95,12 @@ export default function Team() {
           <label className="field-label">Correo<input className="field" name="email" type="email" required /></label>
           <label className="field-label">Contraseña inicial<input className="field" name="password" type="password" autoComplete="new-password" minLength={8} required /></label>
         </div>}
-        <label className="field-label">Rol<select className="field" value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
+        {creatingAdmin ? <div className="grid gap-3 rounded-xl border border-line p-4 text-sm">
+          <p>En Pulso, cada usuario nuevo es administrador. Puede gestionar el equipo, cambiar la configuración y consultar los costos y márgenes de toda la empresa.</p>
+          <label className="flex items-center gap-2"><input type="checkbox" required /> Confirmo que esta persona tendrá acceso completo.</label>
+        </div> : <>
+        {pulso && <p className="text-sm text-muted">Esta cuenta conserva su rol anterior. Puedes ajustar sus permisos.</p>}
+        <label className="field-label">Rol<select className="field" disabled={pulso} value={role} onChange={(event) => setRole(event.target.value as typeof role)}>
           <option value="area_manager">Gerente de área</option><option value="sales_rep">Ejecutivo comercial</option>
         </select></label>
         {role === "sales_rep" && <label className="field-label">Nombre exacto del vendedor en el ERP
@@ -123,8 +137,9 @@ export default function Team() {
           {!profile.warehouses.length && !selected?.allowed_warehouses.length && <span className="text-muted">Todavía no hay almacenes disponibles.</span>}
         </fieldset>}
         {role === "area_manager" && <label className="flex items-center gap-2"><input type="checkbox" name="can_view_margins" defaultChecked={selected?.can_view_margins} /> Permitir ver costos y márgenes</label>}
+        </>}
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
-        <Button type="submit" className="justify-self-end" disabled={pending}>{pending ? "Guardando…" : "Guardar usuario"}</Button>
+        <Button type="submit" className="justify-self-end" disabled={pending}>{pending ? "Guardando…" : creatingAdmin ? "Crear administrador" : "Guardar usuario"}</Button>
       </form>
     </Card>
   </main>;
