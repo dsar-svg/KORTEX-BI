@@ -14,6 +14,8 @@ import { businessDate, cn, localDate, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../../cobranzas/receivables";
 import { DepositForm, depositLabel } from "../../cobranzas/deposits";
 import { casheaLevels, emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type Level, type Terms } from "@/components/financing-terms";
+import { FinancedStatementCard } from "./statement-card";
+import type { FinancedDetail, StatementInstallment } from "./statement";
 
 type Num = number | null;
 type Provider = { id: string; name: string; commission_pct: number; down_payment_pct: number; installments: number; interval_days: number; levels: Level[] };
@@ -28,15 +30,18 @@ type Summary = {
   lost_bcv?: number; lost_bcv_pct?: Num; lost_binance?: number; lost_binance_pct?: Num;
   gap_loss_binance?: number; rate_change_bcv?: number; rate_change_binance?: number;
 };
-type Installment = {
+type Installment = StatementInstallment & {
   historical: boolean; historical_deposit?: string | null; deposit_number: Num; withheld_bs: Num;
-  id: string; number: number; due_date: string; amount_usd: number; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
+  id: string; due_date: string; amount_bs: number; paid_bs: Num; expected_usd: number;
   overdue: boolean;
   payment_method: string | null; bank: string | null; reference: string | null; currency: string | null;
-  bcv_rate?: number; usd_bcv?: number; differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
+  differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
   binance_rate?: number; usd_binance?: number; margin_binance?: number; margin_binance_pct?: Num;
 };
-type Detail = Summary & { history_batch?: string | null; installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
+type Detail = Omit<Summary, "installments"> & Omit<FinancedDetail, "installments"> & {
+  installments: Installment[];
+  lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[];
+};
 type Listing = {
   sales: Summary[]; totals: Pick<Summary, "price" | "expected_margin" | "exchange_loss_binance" | "pending_usd" | "commission" | "commission_withheld" | "surplus_bs">;
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
@@ -59,6 +64,19 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
   const [creating, setCreating] = useState(false);
   const basic = session.tenant?.plan_tier === "pulso";
   const allowed = session.role !== "sales_rep" && session.can_view_margins;
+  const openSale = (id: string | null) => {
+    setSelected(id);
+    setCreating(false);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("venta", id); else url.searchParams.delete("venta");
+    window.history.pushState(null, "", url);
+  };
+  useEffect(() => {
+    const fromUrl = () => { setSelected(new URLSearchParams(window.location.search).get("venta")); setCreating(false); };
+    fromUrl();
+    window.addEventListener("popstate", fromUrl);
+    return () => window.removeEventListener("popstate", fromUrl);
+  }, []);
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
@@ -104,10 +122,10 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
           <p>Retención estimada en depósitos <strong>{usd(listing.totals.commission_withheld)}</strong></p>
           {listing.totals.surplus_bs > 0 && <p>Sobrante <strong>{bs(listing.totals.surplus_bs)}</strong></p>}
         </Card>
-        {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); reload(); }}
+        {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { openSale(id); reload(); }}
           onNeedProvider={() => router.push(`${financedSalesPath}/financiadoras`)} />
-          : <Button className="justify-self-start" onClick={() => { setCreating(true); setSelected(null); }}><span aria-hidden="true">＋</span> Registrar venta financiada</Button>}
-        {selected && <SaleDetail id={selected} version={version} onChanged={reload} onClose={() => setSelected(null)} />}
+          : <Button className="justify-self-start" onClick={() => { openSale(null); setCreating(true); }}><span aria-hidden="true">＋</span> Registrar venta financiada</Button>}
+        {selected && <SaleDetail key={selected} id={selected} version={version} onChanged={reload} onClose={() => openSale(null)} />}
         <Card className="grid gap-3">
           <h2>Ventas de los últimos 90 días</h2>
           {listing.sales.length ? <div className="overflow-x-auto"><table className="data-table">
@@ -115,7 +133,7 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
               <th className="text-right">Por cobrar</th><th className="text-right">Margen esperado</th><th className="text-right">Pérdida vs. Binance</th></tr></thead>
             <tbody>{listing.sales.map((sale) => <tr key={sale.id} className={cn(selected === sale.id && "bg-brand-soft")}>
               <td className="whitespace-nowrap">{localDate(sale.sale_date)}</td>
-              <td><button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => { setSelected(sale.id); setCreating(false); }}>
+              <td><button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => openSale(sale.id)}>
                 {sale.customer_name}</button>{sale.reference && <small className="block text-muted">{sale.reference}</small>}</td>
               <td>{sale.provider}</td><td className="text-right">{usd(sale.price)}</td>
               <td className="text-right">{sale.paid_installments} de {sale.installments}</td>
@@ -217,22 +235,32 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
 }
 
 function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: number; onChanged: () => void; onClose: () => void }) {
-  const [sale, setSale] = useState<Detail>();
-  const [error, setError] = useState("");
+  const session = useSession();
+  const [loaded, setLoaded] = useState<{ id: string; version: number; sale?: Detail; error?: string }>({ id, version });
+  const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState<string | null>(null);  // cuota que se está cobrando: el formulario va arriba de la tabla
+  const [showStatement, setShowStatement] = useState(false);
+  const current = loaded.id === id && loaded.version === version;
+  const sale = current ? loaded.sale : undefined;
+  const error = actionError || (current ? loaded.error ?? "" : "");
   useEffect(() => {
     const controller = new AbortController();
     setPaying(null);
-    api<Detail>(`/financiamiento/ventas/${id}`, { signal: controller.signal }).then(setSale)
-      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+    setLoaded({ id, version });
+    api<Detail>(`/financiamiento/ventas/${id}`, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setLoaded({ id, version, sale: data }); })
+      .catch((reason: Error) => { if (!controller.signal.aborted) setLoaded({ id, version, error: reason.message }); });
     return () => controller.abort();
   }, [id, version]);
   async function act(run: () => Promise<unknown>) {
-    setBusy(true); setError("");
-    try { await run(); onChanged(); } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
+    setBusy(true); setActionError("");
+    try { await run(); onChanged(); } catch (reason) { setActionError((reason as Error).message); } finally { setBusy(false); }
   }
-  if (!sale) return error ? <p role="alert" className="notice-error">{error}</p> : <KortexSpinner label="Cargando venta…" />;
+  if (!sale) return error
+    ? <Card className="grid justify-items-start gap-3"><p role="alert" className="notice-error w-full">{error}</p>
+        <Button variant="outline" onClick={onClose}>Volver al listado</Button></Card>
+    : <KortexSpinner label={version ? "Actualizando venta…" : "Cargando venta…"} />;
   const stats: [string, string, string?][] = [
     ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.price ? sale.expected_margin / sale.price : null)}`],
     ["Margen con tasa BCV", sale.margin_bcv == null ? "Sin cobros" : `${usd(sale.margin_bcv)} · ${pct(sale.margin_bcv_pct)}`, "Sobre lo cobrado"],
@@ -248,17 +276,19 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         <p className="text-sm text-muted">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
           {` · Comisión esperada ${usd(sale.commission)} · Comisión retenida (estimada) ${usd(sale.commission_withheld)}`}
           {sale.surplus_bs > 0 && ` · Sobrante ${bs(sale.surplus_bs)}`}</p></div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {sale.history_batch ? <small className="text-muted">Importada desde Migración inicial · Lote {sale.history_batch}</small>
           : sale.installments.some(item => item.deposit_number != null)
           ? <small className="text-muted">Para eliminar la venta, anula primero sus depósitos.</small>
           : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>}
+        <Button variant="outline" aria-expanded={showStatement} onClick={() => setShowStatement((value) => !value)}>Estado de cuenta</Button>
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
       </div>
     </div>
     <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(([label, value, hint]) => <div key={label} className="rounded-xl bg-canvas p-3">
       <dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd>{hint && <dd className="text-xs text-muted">{hint}</dd>}
     </div>)}</dl>
+    {showStatement && <FinancedStatementCard sale={sale} company={session.tenant?.company_name ?? ""} onClose={() => setShowStatement(false)} />}
     {error && <p role="alert" className="notice-error">{error}</p>}
     {(() => {
       const item = sale.installments.find((row) => row.id === paying && !row.paid_date);

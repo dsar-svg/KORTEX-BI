@@ -4,8 +4,8 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancingDeposit,
                         FinancedSale, FinancedSaleLine, FinancingProvider, Role,
                         SalesDocument, Tenant, User)
+from app.services.document_excel import CONTROL_CHARS, MAX_CELL_CHARS, MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, build as build_excel
 from app.services.deposits import expected_commissions
 from app.models.history import HistoryEntry
 from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money
@@ -99,6 +100,13 @@ async def access(user: User = Depends(current_user), db: AsyncSession = Depends(
         raise HTTPException(403, "Ventas financiadas requiere un plan o complemento habilitado.")
     if user.role == Role.SALES_REP or not user.can_view_margins:
         raise HTTPException(403, "Ventas financiadas muestra costos y márgenes: requiere permiso para ver márgenes.")
+    return user, tenant, db
+
+
+async def analysis_access(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> tuple[User, Tenant, AsyncSession]:
+    user, tenant, db = await access(user, db)
+    if tenant.plan_tier == "pulso":
+        raise HTTPException(403, "El análisis de ventas financiadas está disponible desde Brújula.")
     return user, tenant, db
 
 
@@ -217,10 +225,8 @@ def sale_data(sale: FinancedSale, provider: str, summary: dict):
 
 
 @router.get("/ventas")
-async def sales(start: date | None = None, end: date | None = None, context=Depends(access)):
+async def sales(start: date | None = None, end: date | None = None, context=Depends(analysis_access)):
     _, tenant, db = context
-    if tenant.plan_tier == "pulso":
-        raise HTTPException(403, "El análisis de ventas financiadas está disponible desde Brújula.")
     end = end or business_today()
     start = start or end - timedelta(days=90)
     rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.sale_date.between(start, end))
@@ -253,25 +259,147 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
 
 
 @router.get("/ventas/{sale_id}")
-async def sale_detail(sale_id: UUID, context=Depends(access)):
+async def sale_detail(sale_id: UUID, context=Depends(analysis_access)):
     _, tenant, db = context
-    if tenant.plan_tier == "pulso":
-        raise HTTPException(403, "El análisis de ventas financiadas está disponible desde Brújula.")
     rows, lines, installments, names, deposits, parts = await load_sales(db, tenant, FinancedSale.id == sale_id)
     if not rows:
         raise HTTPException(404, "Venta no encontrada.")
     sale = rows[0]
     origin = await db.scalar(select(HistoryEntry).where(
         HistoryEntry.tenant_id == tenant.id, HistoryEntry.financed_id == sale.id))
-    result = evaluate(sale, lines[sale.id], installments[sale.id], await RateBook.load(db), deposits, parts)
+    book = await RateBook.load(db)
+    today = business_today()
+    result = evaluate(sale, lines[sale.id], installments[sale.id], book, deposits, parts)
+    source_doc = await db.scalar(select(SalesDocument).where(
+        SalesDocument.tenant_id == tenant.id, SalesDocument.financed_sale_id == sale.id).limit(1))
+    rate_source = "imported" if origin else (source_doc.rate_source if source_doc else "unknown")
+
+    historical_deposits = {}
     if origin:
-        deposits = {int(q["Numero"]): q["Deposito"] for q in origin.data["quotas"]}
-        for row in result["installments"]:
-            row["historical_deposit"] = deposits.get(row["number"])
-    return {**sale_data(sale, names.get(sale.provider_id, "—"), result["summary"]), "installments": result["installments"],
-            "history_batch": origin.batch_id if origin else None,
-            "lines": [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
-                      for line in lines[sale.id]]}
+        historical_deposits = {int(q["Numero"]): q["Deposito"] for q in origin.data["quotas"]}
+
+    igtf_usd = parts.get("igtf", {}).get(sale.id, Decimal(0))
+    installment_rows = []
+    gross_bs_total, net_bs_received = Decimal(0), Decimal(0)
+    for row in result["installments"]:
+        item = next(i for i in installments[sale.id] if i.id == row["id"])
+        if historical_deposits:
+            row["historical_deposit"] = historical_deposits.get(row["number"])
+        payments = []
+        direct_ves = Decimal(0)
+        if item.paid_date is not None:
+            currency = "USD" if item.payment_method in USD_METHODS else (item.currency or "VES")
+            amount = item.paid_amount
+            if amount is None:
+                amount = row.get("usd_bcv") if currency == "USD" else (item.paid_bs or Decimal(0))
+            payments.append({"currency": currency, "amount": amount, "amount_usd": amount if currency == "USD" else amount / (row.get("bcv_rate") or 1),
+                             "method": item.payment_method, "bank": item.bank, "reference": item.reference,
+                             "reconstructed": item.paid_amount is None})
+            if item.deposit_id is not None:
+                # Cuota liquidada en depósito: el bruto asignado se cuenta una sola vez, nunca como pago directo.
+                gross = item.paid_bs or amount
+                withheld = item.withheld_bs or Decimal(0)
+                gross_bs_total += gross
+                net_bs_received += gross - withheld
+            elif item.historical_rate is not None and item.paid_bs is not None:
+                gross = item.paid_bs
+                withheld = item.historical_withheld_bs or Decimal(0)
+                gross_bs_total += gross
+                net_bs_received += gross - withheld
+            else:
+                direct_ves = sum((p["amount"] for p in payments if p["currency"] == "VES"), Decimal(0))
+                gross_bs_total += direct_ves
+                net_bs_received += direct_ves
+            for part in parts.get(item.id, []):
+                payments.append({"currency": part.currency, "amount": part.amount, "amount_usd": part.amount_usd,
+                                 "method": part.payment_method, "bank": part.bank, "reference": part.reference, "reconstructed": False})
+                if part.currency == "VES":
+                    direct_ves += part.amount
+                    gross_bs_total += part.amount
+                    net_bs_received += part.amount
+        row["payments"] = payments
+        installment_rows.append(row)
+
+    sale_lines = lines[sale.id]
+    products = [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
+                for line in sale_lines]
+    if origin and len(products) == 1 and (products[0]["product_name"] or "").startswith("Apertura"):
+        products[0]["product_name"] = f"Saldo de apertura financiado · {sale.reference or sale.customer_name}"
+        products[0]["is_opening_balance"] = True
+
+    summary = result["summary"]
+    return {**sale_data(sale, names.get(sale.provider_id, "—"), summary), "installments": installment_rows,
+            "history_batch": origin.batch_id if origin else None, "lines": products, "products": products,
+            "bcv_today": book.get("bcv", today), "as_of": today, "rate_source": rate_source,
+            "commission_pct": sale.commission_pct, "collected_usd_bcv": summary["collected_usd_bcv"],
+            "shortfall_usd": summary["shortfall_usd"], "binance_complete": summary["binance_complete"],
+            "igtf_usd": igtf_usd, "gross_bs_total": gross_bs_total, "net_bs_received": net_bs_received}
+
+
+class StatementColumn(BaseModel):
+    label: str = Field(max_length=80)
+    align: Literal["left", "right"] | None = None
+    width: float | None = None
+
+
+class StatementBlock(BaseModel):
+    label: str = Field(max_length=80)
+    lines: list[str] = Field(max_length=12)
+
+
+class StatementTotal(BaseModel):
+    label: str = Field(max_length=80)
+    value: str = Field(max_length=80)
+    strong: bool = False
+
+
+class StatementPrintable(BaseModel):
+    title: str = Field(max_length=80)
+    number: str | None = Field(default=None, max_length=40)
+    badge: str | None = Field(default=None, max_length=80)
+    date: str | None = Field(default=None, max_length=120)
+    company: str = Field(max_length=240)
+    blocks: list[StatementBlock] = Field(default=[], max_length=6)
+    columns: list[StatementColumn] = Field(min_length=1, max_length=12)
+    rows: list[list[str]] = Field(max_length=MAX_EXPORT_ROWS)
+    totals: list[StatementTotal] = Field(default=[], max_length=12)
+    notes: str | None = Field(default=None, max_length=2000)
+    footer: str | None = Field(default=None, max_length=200)
+    filename: str | None = Field(default=None, max_length=80)
+
+
+@router.post("/exportar")
+async def export_statement(request: Request, context=Depends(analysis_access)):
+    import json
+    import re
+
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_EXPORT_BYTES:
+        raise HTTPException(413, "El documento supera 1 MB.")
+    size, chunks = 0, []
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_EXPORT_BYTES:
+            raise HTTPException(413, "El documento supera 1 MB.")
+        chunks.append(chunk)
+    try:
+        body = StatementPrintable.model_validate(json.loads(b"".join(chunks)))
+    except (ValueError, ValidationError):
+        raise HTTPException(422, "Contenido de exportación inválido.") from None
+    if any(len(row) != len(body.columns) for row in body.rows):
+        raise HTTPException(422, "Cada fila debe tener la misma cantidad de celdas que columnas.")
+    if any(len(cell) > MAX_CELL_CHARS for row in body.rows for cell in row):
+        raise HTTPException(422, f"Cada celda puede tener hasta {MAX_CELL_CHARS} caracteres.")
+    texts = [body.title, body.number or "", body.badge or "", body.date or "", body.company, body.notes or "", body.footer or "",
+             *(block.label for block in body.blocks), *(line for block in body.blocks for line in block.lines),
+             *(col.label for col in body.columns), *(cell for row in body.rows for cell in row),
+             *(total.label for total in body.totals), *(total.value for total in body.totals)]
+    if any(CONTROL_CHARS.search(value) for value in texts):
+        raise HTTPException(422, "El documento contiene caracteres de control no admitidos.")
+
+    raw_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", (body.filename or f"{body.title}_{body.number or ''}").strip("_"))[:80] or "estado-cuenta"
+    return Response(build_excel(body.model_dump()), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{raw_name}.xlsx"'})
 
 
 @router.post("/ventas")

@@ -71,7 +71,7 @@ async function proxy(request: NextRequest, context: Context) {
     // arrayBuffer y no text(): los archivos Excel son binarios. Compras acota el stream antes de bufferizar.
     let body: ArrayBuffer | null = null;
     if (request.method !== "GET") {
-      if (path === "compras/exportar") {
+      if (path === "compras/exportar" || path === "financiamiento/exportar") {
         const limited = await readExportBody(request);
         if (limited === null) return NextResponse.json({ detail: "El documento supera 1 MB." }, { status: 413 });
         body = limited;

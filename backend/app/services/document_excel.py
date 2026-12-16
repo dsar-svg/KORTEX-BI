@@ -11,6 +11,9 @@ NUMBER = re.compile(r"^-?(?:\$|Bs\.?\s*)?-?[\d.]+(?:,\d+)?%?$")
 
 
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+MAX_EXPORT_BYTES = 1_000_000
+MAX_EXPORT_ROWS = 500
+MAX_CELL_CHARS = 500
 
 
 def as_value(text: str):

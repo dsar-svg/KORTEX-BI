@@ -12,10 +12,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
 from pathlib import Path
 from threading import Barrier
 
 import httpx
+from openpyxl import load_workbook
 
 API = os.environ.get("KORTEX_API", "http://localhost:3000/api")
 RUN = uuid.uuid4().hex[:6].upper()
@@ -197,17 +199,109 @@ def frozen_margin():
 
 def login_member(client, role, modules):
     companies = c.get("/auth/me").json().get("companies", [])
-    credentials = {"email": f"{role}-{RUN}@prueba.invalid", "password": uuid.uuid4().hex}
-    member = {**credentials, "full_name": f"Prueba {role} {RUN}", "role": role, "allowed_modules": modules,
+    slug = "cobranzas" if role == "area_manager" else "vendedor"
+    credentials = {"email": f"finanzas-{slug}@demo.kortex.invalid", "password": f"Finanzas-{slug}-1234!"}
+    member = {**credentials, "full_name": f"Prueba {role}", "role": role, "allowed_modules": modules,
               "can_view_margins": False, "company_warehouses": {str(row["id"]): [] for row in companies} or None}
     if role == "sales_rep":
-        member["erp_salesperson_name"] = f"Vendedor {RUN}"
+        member["erp_salesperson_name"] = "Vendedor de prueba"
     created = c.post("/team", json=member)
-    check(f"crear {role}", created.status_code == 201, created.status_code)
-    if created.status_code != 201:
-        return None
+    if created.status_code == 201:
+        user = created.json()
+    else:
+        existing = next((row for row in c.get("/team").json() if row["email"] == credentials["email"]), None)
+        check(f"crear o reutilizar {role}", existing is not None, f"{created.status_code} {created.text[:200]}")
+        if existing is None:
+            return None
+        updated = c.patch(f"/team/{existing['id']}", json={key: value for key, value in member.items() if key not in ("email", "password")})
+        check(f"actualizar permisos de {role}", updated.status_code == 200, updated.text[:200])
+        user = existing
     ok(client.post("/auth/login", json=credentials), f"login {role}")
-    return created.json()
+    return user
+
+
+def statement_exports(collections):
+    print("Estado de cuenta de la venta financiada")
+    mixed_sale = ok(c.post("/facturacion/venta-rapida", json={
+        "warehouse_id": store, "customer_id": customer["id"], "lines": [{"product_id": product["id"], "quantity": 2}],
+        "provider_id": provider["id"], "rate": rate, "igtf": True,
+        "payments": [{"currency": "USD", "method": "Zelle", "amount": 30.90, "bank": f"USD {RUN}", "reference": "Z-MIX"},
+                     {"currency": "VES", "method": "Pago móvil", "amount": round(30 * rate, 2), "bank": f"Banco F{RUN}", "reference": "PM-MIX"}],
+        "financing": {"level": "Nivel 1 · Semilla", "down_payment": 60, "installments": 3},
+    }), "venta rápida con inicial mixta (USD + VES) e IGTF")
+    doc_id = mixed_sale["id"]
+    sale_id = mixed_sale["financed_sale_id"]
+    path = f"/financiamiento/ventas/{sale_id}"
+    detail = ok(c.get(path), "detalle de la venta mixta")
+    check("el detalle expone origen de tasa, corte e IGTF",
+          detail.get("rate_source") == "bcv" and detail.get("as_of") == TODAY and detail.get("bcv_today") == rate
+          and Decimal(str(detail.get("igtf_usd", 0))) == Decimal("0.90"), detail.get("igtf_usd"))
+    initial = detail["installments"][0]
+    check("la inicial muestra sus dos partes y reconoce el cobro en divisas",
+          len(initial["payments"]) == 2 and initial["payments"][0]["currency"] == "USD"
+          and initial["payments"][0]["bank"] == f"USD {RUN}" and initial["payments"][1]["currency"] == "VES",
+          initial["payments"])
+    direct_bs = initial["payments"][1]["amount"]
+    ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][1]['id']}",
+               json={"paid_date": TODAY, "payment_method": "Transferencia Bs", "bank": f"Banco F{RUN}"}),
+       "cobrar la cuota 1 directo en Bs")
+    detail = c.get(path).json()
+    direct_bs += detail["installments"][1]["paid_bs"]
+    account = ok(c.post("/tesoreria/cuentas", json={"name": f"Banco Mix {RUN}", "kind": "bank", "currency": "VES"}), "banco depósito mixto")
+    gross = (Decimal(str(detail["installments"][2]["amount_usd"])) * Decimal(str(rate))).quantize(Decimal("0.01"), ROUND_HALF_UP)
+    received = round(float(gross - Decimal("100")), 2)
+    deposit = ok(c.post("/depositos", json={"provider_id": provider["id"], "account_id": account["id"], "deposit_date": TODAY,
+                                            "amount_bs": received, "reference": f"MIX-{RUN}",
+                                            "installment_ids": [detail["installments"][2]["id"]]}), "depósito con retención sobre venta mixta")
+    detail = ok(c.get(path), "detalle tras depósito")
+    expected_gross = Decimal(str(direct_bs)) + gross
+    check("el bruto en Bs suma solo VES reales y el neto descuenta la retención del depósito",
+          abs(Decimal(str(detail["gross_bs_total"])) - expected_gross) < Decimal("0.02")
+          and abs(Decimal(str(detail["net_bs_received"])) - expected_gross + Decimal("100")) < Decimal("0.02"),
+          (detail["gross_bs_total"], expected_gross, detail["net_bs_received"]))
+
+    def printable(chunk_index=0, **overrides):
+        doc = {"title": "Estado de cuenta de venta financiada", "number": "VF-MIX", "company": "Demo",
+               "columns": [{"label": "Concepto / Cuota"}, {"label": "Detalle"}, {"label": "Fecha / Cant.", "align": "right"},
+                           {"label": "Monto USD", "align": "right"}, {"label": "Cobro / Importe", "align": "right"}, {"label": "Estado / Notas"}],
+               "rows": [["PRODUCTOS VENDIDOS", "", "", "", "", ""], [product["sku"], product["name"], "2", "$100,00", "$200,00", ""],
+                        ["CALENDARIO DE CUOTAS", "", "", "", "", ""], ["Inicial", "Zelle + Pago móvil", TODAY, "$60,00", "Bs 7.000,00 + $30,00", "Cobrada"],
+                        ["IGTF (3%)", "Incluido en la inicial", "", "$0,90", "", ""]],
+               "totals": [{"label": "Total de la venta (USD)", "value": "$200,00", "strong": True},
+                          {"label": "Comisión retenida estimada", "value": "$4,00"}],
+               "filename": "estado-financiado-parte-1-de-2"}
+        doc.update(overrides)
+        return doc
+
+    exported = c.post("/financiamiento/exportar", json=printable())
+    check("exportar XLSX devuelve 200 con contenido Excel", exported.status_code == 200 and exported.content[:2] == b"PK",
+          f"{exported.status_code} {exported.text[:200]}")
+    if exported.status_code == 200:
+        check("el nombre de archivo conserva la parte numerada",
+              'filename="estado-financiado-parte-1-de-2.xlsx"' in exported.headers.get("Content-Disposition", ""))
+        sheet = load_workbook(BytesIO(exported.content)).active
+        values = [cell.value for row in sheet.iter_rows() for cell in row if cell.value is not None]
+        check("el XLSX incluye las secciones, el IGTF separado y los totales como números",
+              "PRODUCTOS VENDIDOS" in values and "CALENDARIO DE CUOTAS" in values and "IGTF (3%)" in values
+              and 200 in values and 4 in values, values[:20])
+    part2 = c.post("/financiamiento/exportar", json=printable(filename="estado-financiado-parte-2-de-2", totals=[]))
+    check("la parte 2 se exporta sin totales repetidos", part2.status_code == 200 and 'parte-2-de-2.xlsx' in part2.headers.get("Content-Disposition", ""))
+    check("exportar exige permiso de márgenes", collections.post("/financiamiento/exportar", json=printable()).status_code == 403)
+    check("detalle de venta exige permiso de márgenes", collections.get(path).status_code == 403)
+    check("exportar rechaza filas con ancho distinto a columnas",
+          c.post("/financiamiento/exportar", json=printable(rows=[["Solo una celda"]])).status_code == 422)
+    check("exportar rechaza caracteres de control",
+          c.post("/financiamiento/exportar", json=printable(company="Demo\x07")).status_code == 422)
+    check("exportar rechaza más de 500 filas",
+          c.post("/financiamiento/exportar", json=printable(rows=[["A"] * 6] * 501)).status_code == 422)
+    check("exportar rechaza celdas de más de 500 caracteres",
+          c.post("/financiamiento/exportar", json=printable(rows=[["X" * 501, "", "", "", "", ""]])).status_code == 422)
+    check("exportar rechaza cuerpos de más de 1 MB",
+          c.post("/financiamiento/exportar", content=b" " * 1_000_001, headers={"Content-Type": "application/json"}).status_code == 413)
+    ok(c.post(f"/depositos/{deposit['id']}/anular", json={"reason": "Limpieza de prueba"}), "anular el depósito de la prueba mixta")
+    ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][1]['id']}", json={"paid_date": None}), "deshacer la cuota directa mixta")
+    ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][0]['id']}", json={"paid_date": None}), "deshacer la inicial mixta")
+    ok(c.post(f"/facturacion/documentos/{doc_id}/anular"), "anular la venta rápida mixta")
 
 
 def reduced(response, label):
@@ -399,6 +493,8 @@ def deposits(collections, seller):
 print("Depósitos")
 frozen_margin()
 with httpx.Client(base_url=API, timeout=120) as collections, httpx.Client(base_url=API, timeout=120) as seller:
+    login_member(collections, "area_manager", ["facturacion"])
+    statement_exports(collections)
     deposits(collections, seller)
 
 print("\nTodo bien." if not failures else f"\n{len(failures)} fallas: {failures}")

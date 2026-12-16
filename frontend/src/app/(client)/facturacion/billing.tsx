@@ -206,7 +206,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
         {doc.related.length ? doc.related.map((item) => <button key={item.id} type="button" className="block text-left text-primary hover:underline print:no-underline"
           onClick={() => onOpen(item.id, item.kind)}>{item.relation === "source" ? "Viene de" : "Generó"} {item.number} ({statusLabel[item.status].toLowerCase()})</button>)
           : <p className="text-muted">Ninguno</p>}
-        {doc.financed_sale_id && <a className="mt-1 block text-primary hover:underline" href="/finanzas/ventas-financiadas">Ver venta financiada</a>}</div>
+        {doc.financed_sale_id && <a className="mt-1 block text-primary hover:underline" href={`/finanzas/ventas-financiadas?venta=${doc.financed_sale_id}`}>Ver venta financiada</a>}</div>
     </div>
     {error && <p role="alert" className="notice-error">{error}</p>}
     <div className="overflow-x-auto"><table className="data-table">
