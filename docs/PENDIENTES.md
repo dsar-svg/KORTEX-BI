@@ -2,8 +2,8 @@
 
 ## Orden de trabajo
 
-1. **Agente IA.** Adaptar las consultas de `backend/app/ai_agent/tools.py` a la fuente elegida en Análisis. Mantener los permisos por empresa, almacén, vendedor y margen. Comparar las respuestas de ventas, utilidad y cartera con los reportes para el mismo período y filtros.
-2. **Resúmenes automáticos.** Revisar `backend/app/services/notification_service.py` y `backend/app/api/n8n_hooks.py`. Validar una empresa sin conector, otra con históricos y otra con fuente externa. Comprobar los importes y permisos de cada destinatario sin enviar mensajes reales durante las pruebas.
+1. ~~**Agente IA.**~~ Implementado: `tools.py` reutiliza las relaciones de `operation_reports` cuando la fuente es Operación + históricos, con enmascaramiento de costos/márgenes y alcance por almacén/canal. Las respuestas se comparan con los reportes en `scripts/test_agent_operations.py`. Pendiente probar en navegador con clave real de OpenAI.
+2. ~~**Resúmenes automáticos.**~~ Implementado: `notification_service.py` y `n8n_hooks.py` usan `Analytics.for_report` y `Customers.for_report`; las empresas sin conector reciben una evaluación diaria de alertas. Verificado en pruebas sin envíos reales.
 3. **Validación de apertura.** Probar las plantillas v1 con una exportación de Treinta y liquidaciones de Cashea. Comparar ventas por origen, devoluciones, utilidad, saldos y flujo de caja con un cierre real. Repetir la carga y comprobar que se mantiene el mismo resultado.
 4. **Navegador y despliegue.** Verificar alta de administradores Pulso, consumo de IA, carga y reversión, filtros, selector de fuente y Excel. Comprobar la revisión `0035` en el entorno de destino, los turnos de Conectado y el presupuesto mensual de OpenAI.
 5. **Fiscal.** Retomar después de completar la integración y las validaciones anteriores.

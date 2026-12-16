@@ -156,14 +156,15 @@ async def pending_digests(response: Response, frequency: Literal["weekly", "dail
         # Los destinatarios sin permiso financiero reciben su propio envío sin costos ni márgenes.
         for margins in {owner.can_view_margins for owner in recipients}:
             audience = [owner for owner in recipients if owner.can_view_margins == margins]
-            values = (await Analytics(db, audience[0], tenant, start, end, None).pulse())["metrics"]
+            service = await Analytics.for_report(db, audience[0], tenant, start, end, None, None, None, "pulso")
+            values = (await service.pulse())["metrics"]
             indicators = {name: float(values[key]) if values.get(key) is not None else None for name, key in (
                 ("net_sales", "sales"), ("gross_margin_pct", "margin_rate"),
                 ("overdue_receivables", "overdue"), ("immobilized_capital", "immobilized"),
             )}
             result.append({"digest_key": f"{tenant.id}:{frequency}:{end}:{int(margins)}",
                            "tenant_name": tenant.company_name, "plan_tier": tenant.plan_tier, "frequency": frequency,
-                           "recipient_emails": [owner.email for owner in audience], "currency": tenant.base_currency,
+                           "recipient_emails": [owner.email for owner in audience], "currency": service.currency,
                            "start": str(start), "end": str(end), "kpis": indicators, "dashboard_url": dashboard_url()})
     await db.commit()
     parallel = asyncio.Semaphore(4)

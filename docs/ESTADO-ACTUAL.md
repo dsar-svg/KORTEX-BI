@@ -4,7 +4,7 @@
 
 ## Punto de partida al 16 de diciembre de 2026
 
-**Próximo desarrollo.** Conectar el agente IA y los resúmenes automáticos a Operación e históricos. Hoy los reportes interactivos y Excel ya usan esos datos, pero las consultas del agente y los envíos automáticos aún usan las fuentes anteriores. Ver [orden de trabajo y criterios de aceptación](PENDIENTES.md#orden-de-trabajo).
+**Próximo desarrollo.** El agente IA y los resúmenes/alertas automáticas ya consultan Operación + históricos cuando la empresa trabaja con KÓRTEX ERP (misma selección de fuente y permisos que los reportes interactivos). Falta validar con datos reales en navegador y desplegar. Ver [orden de trabajo y criterios de aceptación](PENDIENTES.md#orden-de-trabajo).
 
 - **IA y planes.** La migración `0034` incorpora conteo, límites, avisos y paquetes. El agente maneja el error 429 del proveedor. Falta verificar el presupuesto en OpenAI.
 - **Conectado.** Estratega usa turnos de media hora entre las 07:00 y las 19:00 más un turno a las 03:00, hora de Caracas. Pulso y Brújula conservan sus intervalos.
@@ -78,7 +78,7 @@ Pulso, Ventas, Inventario, Finanzas y Clientes leen directamente el ERP propio c
 - Los saldos de apertura solo alimentan cartera. Las condiciones de financiación y liquidaciones históricas no generan otra venta. Las cuotas pendientes se muestran aparte del saldo por cobrar a clientes. Al revertir un lote deja de aparecer en las siguientes consultas.
 - Inventario muestra el saldo actual valorizado y usa las ventas del período para la rotación. Los históricos se asocian por SKU. Un SKU sin ficha figura en ventas como Histórico y no genera stock.
 - Finanzas separa saldos actuales, vencimientos proyectados y movimientos reales del período. El flujo por cuenta incluye saldos iniciales y finales, entradas y salidas en la moneda de la cuenta. La tesorería y las compras globales se muestran al administrador con márgenes y sin filtros de almacén o canal.
-- Las vistas y Excel comparten el cálculo y los permisos. Esta integración cubre los reportes interactivos. El agente y los resúmenes automáticos conservan sus fuentes anteriores.
+- Las vistas, Excel, el agente IA y los resúmenes automáticos comparten la selección de fuente y los permisos.
 
 Para verificar, ejecutar `python -m unittest scripts.test_operation_reports` desde `backend` con `TEST_HISTORY_LOCAL=1` en PostgreSQL local. Las pruebas usan un esquema temporal e incluyen filtros, ventas con IVA y descuentos, devoluciones, cartera, caja, compras, inventario, clientes, separación de fuentes, reversión y lectura de Excel.
 
@@ -242,7 +242,7 @@ En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecu
 
 ### Lo próximo, en orden (16/12/2026)
 
-1. Integrar el agente y los resúmenes con las fuentes de Análisis.
+1. ~~Integrar el agente y los resúmenes con las fuentes de Análisis.~~ — hecho en local: `ai_agent/tools.py` consulta las relaciones de Operación + históricos con las mismas máscaras y permisos; el selector «KÓRTEX ERP e históricos» del encabezado envía `source="operations"` al agente; los resúmenes de n8n y las alertas (incluida una pasada diaria para empresas sin conector) usan `Analytics.for_report` y `Customers.for_report`. Verificado con `scripts/test_agent_operations.py` (esquema temporal, OpenAI y webhooks simulados).
 2. Validar migraciones, reportes y permisos con archivos reales y en navegador. Revisar el presupuesto de OpenAI y los turnos de sincronización al desplegar.
 3. Continuar con Fiscal. El [registro de pendientes](PENDIENTES.md#orden-de-trabajo) detalla las comprobaciones.
 

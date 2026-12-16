@@ -53,23 +53,31 @@ async def invoices(db: AsyncSession, tenant_id: UUID, today: date, customer_id: 
     if not documents:
         return []
     ids = [document.id for document, _ in documents]
+    batches = [ids[i:i + 5000] for i in range(0, len(ids), 5000)]  # asyncpg admite hasta 32.767 parámetros
     lines = defaultdict(list)
-    for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_(ids))):
-        lines[line.document_id].append(line)
-    paid = dict((await db.execute(select(PaymentAllocation.document_id, func.sum(PaymentAllocation.amount_usd))
-                                  .where(PaymentAllocation.document_id.in_(ids)).group_by(PaymentAllocation.document_id))).all())
-    returned = dict((await db.execute(select(Return.invoice_id, func.sum(Return.total))
-                                      .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
-                                             Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
-    used_elsewhere = dict((await db.execute(select(Return.invoice_id, func.sum(ReturnAllocation.amount_usd))
-                                            .join(ReturnAllocation, ReturnAllocation.return_id == Return.id)
-                                            .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
-                                                   Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
-    refunded = dict((await db.execute(select(Return.invoice_id, func.sum(Return.refunded_usd))
-                                      .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(ids),
-                                             Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))).all())
-    received_credit = dict((await db.execute(select(ReturnAllocation.document_id, func.sum(ReturnAllocation.amount_usd))
-                                             .where(ReturnAllocation.document_id.in_(ids)).group_by(ReturnAllocation.document_id))).all())
+    paid, returned, used_elsewhere, refunded, received_credit = {}, {}, {}, {}, {}
+    for batch in batches:
+        for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_(batch))):
+            lines[line.document_id].append(line)
+        for target, value in (await db.execute(select(PaymentAllocation.document_id, func.sum(PaymentAllocation.amount_usd))
+                                               .where(PaymentAllocation.document_id.in_(batch)).group_by(PaymentAllocation.document_id))):
+            paid[target] = value
+        for target, value in (await db.execute(select(Return.invoice_id, func.sum(Return.total))
+                                               .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(batch),
+                                                      Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))):
+            returned[target] = value
+        for target, value in (await db.execute(select(Return.invoice_id, func.sum(ReturnAllocation.amount_usd))
+                                               .join(ReturnAllocation, ReturnAllocation.return_id == Return.id)
+                                               .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(batch),
+                                                      Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))):
+            used_elsewhere[target] = value
+        for target, value in (await db.execute(select(Return.invoice_id, func.sum(Return.refunded_usd))
+                                               .where(Return.tenant_id == tenant_id, Return.invoice_id.in_(batch),
+                                                      Return.status == DocumentStatus.CONFIRMED).group_by(Return.invoice_id))):
+            refunded[target] = value
+        for target, value in (await db.execute(select(ReturnAllocation.document_id, func.sum(ReturnAllocation.amount_usd))
+                                               .where(ReturnAllocation.document_id.in_(batch)).group_by(ReturnAllocation.document_id))):
+            received_credit[target] = value
     rows = []
     for document, customer in documents:
         total = totals(lines[document.id], document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]

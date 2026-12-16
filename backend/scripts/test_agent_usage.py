@@ -105,6 +105,7 @@ class AgentUsage(unittest.IsolatedAsyncioTestCase):
         last.choices[0].message.content = '{"markdown":"Una venta"}'
         with (patch.object(analyst, "settings") as config,
               patch.object(analyst.openai, "AsyncOpenAI") as client,
+              patch.object(analyst, "resolve_source", new=AsyncMock(return_value=False)),
               patch.object(analyst, "execute_safe_readonly_sql", return_value=[{"count": 1}]) as sql):
             config.return_value.openai_api_key = SecretStr("mock")
             client.return_value.__aenter__.return_value.chat.completions.create = AsyncMock(side_effect=[first, last])
@@ -151,7 +152,8 @@ class AgentUsage(unittest.IsolatedAsyncioTestCase):
     async def test_provider_failure_and_retry(self):
         request = analyst.ChatRequest(message="Ventas")
         response = httpx.Response(429, request=httpx.Request("POST", "https://example.test"))
-        with patch.object(analyst, "settings") as config, patch.object(analyst.openai, "AsyncOpenAI") as client:
+        with (patch.object(analyst, "settings") as config, patch.object(analyst.openai, "AsyncOpenAI") as client,
+              patch.object(analyst, "resolve_source", new=AsyncMock(return_value=False))):
             config.return_value.openai_api_key = SecretStr("mock")
             create = AsyncMock(side_effect=openai.RateLimitError("busy", response=response, body=None))
             client.return_value.__aenter__.return_value.chat.completions.create = create

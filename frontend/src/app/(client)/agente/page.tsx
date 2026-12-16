@@ -47,7 +47,8 @@ function Response({ answer }: { answer: Answer }) {
     <div className="border-t border-line pt-3">
       <ReportExport source={report} filename="kortex-estratega" title="Agente Estratega" context="" excelPath="/agent/export.xlsx"
         excelPayload={{ answer, start: filters.start, end: filters.end, warehouse: filters.warehouse || undefined,
-          channel: filters.channel || undefined, company_id: filters.company ? Number(filters.company) : undefined }} />
+          channel: filters.channel || undefined, source: filters.company === "operations" ? "operations" : undefined,
+          company_id: filters.company && filters.company !== "operations" ? Number(filters.company) : undefined }} />
     </div>
   </Card>;
 }
@@ -109,7 +110,8 @@ function ScopedAgent({ storageKey }: { storageKey: string }) {
       ]);
       const answer = await api<Answer>("/agent/chat", { method: "POST", body: JSON.stringify({
         message, history, start: filters.start, end: filters.end, warehouse: filters.warehouse || undefined,
-        channel: filters.channel || undefined, company_id: filters.company ? Number(filters.company) : undefined,
+        channel: filters.channel || undefined, source: filters.company === "operations" ? "operations" : undefined,
+        company_id: filters.company && filters.company !== "operations" ? Number(filters.company) : undefined,
       }) });
       const values = [{ id: conversationId, turns: [...turns, { question: message, answer }] },
         ...conversations.filter((item) => item.id !== conversationId)].slice(0, 20);

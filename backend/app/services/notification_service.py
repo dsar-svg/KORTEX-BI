@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.core.access import business_today, company_scope
 from app.core.config import settings
@@ -62,6 +62,7 @@ async def opted_in_owners(db, tenant_id):
 
 
 async def high_rotation_stockouts(db, service, today):
+    Invoice, Line, Product, Stock = service.models
     quantities = select(
         Invoice.erp_company_id, Invoice.warehouse_name, Line.product_id, func.sum(Line.quantity).label("units"),
     ).select_from(Line).join(Invoice, service.line_join).where(
@@ -72,24 +73,27 @@ async def high_rotation_stockouts(db, service, today):
     ranked = select(*quantities.c, func.row_number().over(partition_by=order, order_by=[
         quantities.c.units.desc(), quantities.c.product_id]).label("rank"),
         func.count().over(partition_by=order).label("total")).subquery()
-    return await records(db, select(Product.external_id, Product.name, Product.sku, ranked.c.warehouse_name, ranked.c.units, Stock.available)
-        .select_from(ranked).join(Stock, (Stock.product_id == ranked.c.product_id)
+    product_key = Product.sku if service.native else Product.external_id
+    available = func.coalesce(Stock.available, 0) if service.native else Stock.available
+    return await records(db, select(product_key.label("external_id"), Product.name, Product.sku, ranked.c.warehouse_name, ranked.c.units, available.label("available"))
+        .select_from(ranked).outerjoin(Stock, (Stock.product_id == ranked.c.product_id)
             & (Stock.warehouse_name == ranked.c.warehouse_name) & (Stock.erp_company_id == ranked.c.erp_company_id))
-        .join(Product, Product.id == Stock.product_id).where(
-            Stock.tenant_id == service.tenant.id, Stock.available <= 0, ranked.c.units >= 5,
+        .join(Product, Product.id == ranked.c.product_id).where(
+            Stock.tenant_id == service.tenant.id, available <= 0, ranked.c.units >= 5,
             ranked.c.rank <= func.ceil(ranked.c.total * 0.2)).order_by(ranked.c.units.desc()))
 
 
 async def strategic_anomalies(db, tenant, owner, today):
     start = today - timedelta(days=30)
-    recent = Analytics(db, owner, tenant, start, today - timedelta(days=1), None)
-    prior = Analytics(db, owner, tenant, start - timedelta(days=30), start - timedelta(days=1), None)
+    recent = await Analytics.for_report(db, owner, tenant, start, today - timedelta(days=1), None, None, None, "ventas")
+    prior = await Analytics.for_report(db, owner, tenant, start - timedelta(days=30), start - timedelta(days=1), None, None, None, "ventas")
     margin_drop = {}
     for company_id in (company_scope(tenant, owner) if owner.can_view_margins else []):
         results = []
         for service in (prior, recent):
+            Invoice, Line = service.models[:2]
             values = (await records(db, select(
-                func.count(func.distinct(Invoice.id)).label("invoices"), func.sum(Line.subtotal).label("sales"),
+                func.count(func.distinct(service.ticket)).label("invoices"), func.sum(Line.subtotal).label("sales"),
                 func.sum(Line.line_margin).label("margin"),
             ).select_from(Line).join(Invoice, service.line_join).where(*service.sales_period, Invoice.erp_company_id == company_id)))[0]
             results.append(values)
@@ -98,34 +102,37 @@ async def strategic_anomalies(db, tenant, owner, today):
             if before > 0 and before - now >= 10:
                 name = next((row["name"] for row in tenant.erp_companies if row["id"] == company_id), tenant.company_name)
                 margin_drop[str(company_id)] = {"company_name": name, "previous_pct": round(before, 2), "current_pct": round(now, 2)}
-    profile = Customers(db, owner, tenant, start, today, None).profile()
+    profile = (await Customers.for_report(db, owner, tenant, start, today, None, None, None, "clientes")).profile()
     risks = await records(db, select(profile.c.customer_name, profile.c.last_purchase_date, profile.c.days_since_last_purchase)
                           .where(profile.c.status == "at_risk").order_by(profile.c.days_since_last_purchase))
     return {"margin_drop": margin_drop, "inactive_customer": {
         row["customer_name"]: {**row, "last_purchase_date": row["last_purchase_date"].isoformat()} for row in risks}}
 
 
-async def queue_sync_alerts(db, tenant, previous_sync):
+async def queue_sync_alerts(db, tenant, previous_sync, daily: bool = False):
     if not settings().n8n_webhook_alerts_url or tenant.plan_tier == PlanTier.PULSO:
         return
+    await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"alerts:{tenant.id}"})
     owners = await opted_in_owners(db, tenant.id)
     if not owners:
         return
     today = business_today()
     day = previous_sync.astimezone(ZoneInfo("America/Caracas")).date() if previous_sync else today
-    service = Analytics(db, owners[0], tenant, today - timedelta(days=29), today, None)
+    service = await Analytics.for_report(db, owners[0], tenant, today - timedelta(days=29), today, None, None, None, "pulso")
     stock = await high_rotation_stockouts(db, service, today)
-    overdue = await records(db, select(Invoice.external_id, Invoice.invoice_number, Invoice.customer_name,
+    Invoice = service.models[0]
+    overdue_filter = (Invoice.due_date < today - timedelta(days=30) if daily
+                      else Invoice.due_date.between(min(day, today) - timedelta(days=31), today - timedelta(days=31)))
+    overdue = await records(db, select(Invoice.id, Invoice.external_id, Invoice.invoice_number, Invoice.customer_name,
                                        Invoice.due_date, Invoice.amount_due).where(
-        *service.scope, Invoice.amount_due > 0,
-        Invoice.due_date.between(min(day, today) - timedelta(days=31), today - timedelta(days=31)),
+        *service.scope, Invoice.amount_due > 0, overdue_filter,
     ).order_by(Invoice.amount_due.desc()))
     events = {
         "critical_stock": {f'{row["external_id"]}:{row["warehouse_name"]}': {
             "sku": row["sku"], "product": row["name"], "warehouse": row["warehouse_name"],
             "units_30d": float(row["units"]), "available": float(row["available"]),
         } for row in stock},
-        "overdue_30": {f'{row["external_id"]}:{row["due_date"]}': {
+        "overdue_30": {(f'op:{row["id"]}' if service.native else f'{row["external_id"]}:{row["due_date"]}'): {
             "invoice_number": row["invoice_number"], "customer_name": row["customer_name"],
             "amount_due": float(row["amount_due"]), "days_overdue": (today - row["due_date"]).days,
         } for row in overdue},
@@ -143,9 +150,11 @@ async def queue_sync_alerts(db, tenant, previous_sync):
         added = [entry for key, entry in rows.items() if key not in previous]
         if added:
             db.add(NotificationDelivery(tenant_id=tenant.id, alert_type=kind,
-                                        summary={"count": len(added), "items": added[:10], "currency": tenant.base_currency,
+                                        summary={"count": len(added), "items": added[:10], "currency": service.currency,
                                                  "company_ids": company_ids}))
     active = {"companies": company_ids, **{kind: list(rows) for kind, rows in events.items()}}
+    if "native_checked_day" in before:
+        active["native_checked_day"] = before["native_checked_day"]
     if state:
         state.active_keys = active
     else:
@@ -184,8 +193,53 @@ async def send_one_alert():
         return True
 
 
+last_native_day = None
+
+
+async def queue_daily_native_alerts(today):
+    """Una pasada diaria por empresa (aislada y con bloqueo) para empresas sin ERP externo."""
+    from app.services.operation_reports import native_source
+
+    if not settings().n8n_webhook_alerts_url:
+        return True
+    failed = False
+    async with Session() as db:
+        tenant_ids = list(await db.scalars(select(Tenant.id).where(
+            Tenant.is_active.is_(True), Tenant.plan_tier.in_([PlanTier.BRUJULA, PlanTier.ESTRATEGA]))))
+    for tenant_id in tenant_ids:
+        try:
+            async with Session.begin() as db:
+                await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+                tenant = await db.get(Tenant, tenant_id)
+                if tenant is None or not await native_source(db, tenant):
+                    continue
+                await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"alerts:{tenant.id}"})
+                state = await db.get(NotificationState, tenant.id)
+                if state and state.active_keys.get("native_checked_day") == today.isoformat():
+                    continue
+                await queue_sync_alerts(db, tenant, None, daily=True)
+                state = await db.get(NotificationState, tenant.id)
+                if state is None:
+                    db.add(NotificationState(tenant_id=tenant.id, active_keys={"native_checked_day": today.isoformat()}))
+                else:
+                    state.active_keys = {**state.active_keys, "native_checked_day": today.isoformat()}
+        except Exception:
+            failed = True
+            logger.exception("Error en la pasada diaria de alertas para la empresa %s", tenant_id)
+    return not failed
+
+
 async def alert_worker():
+    global last_native_day
     while True:
+        try:
+            now_ve = datetime.now(ZoneInfo("America/Caracas"))
+            today = now_ve.date()
+            if now_ve.hour >= 7 and last_native_day != today:
+                if await queue_daily_native_alerts(today):
+                    last_native_day = today
+        except Exception:
+            logger.exception("Error en el barrido diario de alertas")
         try:
             for _ in range(20):
                 if not await send_one_alert():

@@ -97,10 +97,10 @@ SELECT invoice_id,tenant_id,product_id,quantity,unit_cost,subtotal,subtotal-cost
 """
 
 PRODUCTS = """
-SELECT sku AS id,tenant_id,sku,name,category,unit_cost AS cost_price FROM products
+SELECT sku AS id,tenant_id,sku,name,category,unit_cost AS cost_price,price AS sale_price FROM products
 WHERE tenant_id=:tenant AND sku <> 'SALDO-INICIAL'
 UNION ALL
-SELECT DISTINCT x->>'SKU',h.tenant_id,x->>'SKU',x->>'SKU','Histórico',0
+SELECT DISTINCT x->>'SKU',h.tenant_id,x->>'SKU',x->>'SKU','Histórico',0,0
 FROM history_entries h CROSS JOIN LATERAL jsonb_array_elements(h.data->'lines') AS x
 WHERE h.tenant_id=:tenant AND h.kind='historicas'
 AND NOT EXISTS (SELECT 1 FROM products p WHERE p.tenant_id=h.tenant_id AND p.sku=x->>'SKU')
@@ -133,7 +133,7 @@ def relations(tenant, channel, balances):
     lines = relation(UnifiedInvoiceLine, LINES, "op_lines", {}, invoice_id=Uuid, tenant_id=Uuid,
                      product_id=String, quantity=Numeric, unit_cost=Numeric, subtotal=Numeric, line_margin=Numeric)
     products = relation(UnifiedProduct, PRODUCTS, "op_products", {}, id=String, tenant_id=Uuid, sku=String,
-                        name=String, category=String, cost_price=Numeric)
+                        name=String, category=String, cost_price=Numeric, sale_price=Numeric)
     stock = relation(WarehouseStock, STOCK, "op_stock", {"channel": channel}, product_id=String,
                      tenant_id=Uuid, erp_company_id=Integer, warehouse_name=String, available=Numeric, valuation=Numeric)
     return invoices, lines, products, stock

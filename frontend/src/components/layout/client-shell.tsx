@@ -101,7 +101,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
   const visibleFilters = !operation && !financeDetail && !accountModules.includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
-  const mixedReports = !!session.operation_warehouses && ["ventas", "pulso", "clientes", "inventario", "finanzas"].includes(module);
+  const mixedReports = !!session.operation_warehouses && ["ventas", "pulso", "clientes", "inventario", "finanzas", "agente"].includes(module);
   const native = mixedReports && filters.company === "operations";
   const company = session.companies.find(({ id }) => String(id) === filters.company);
   const warehouses = native ? session.operation_warehouses! : company?.warehouses ?? session.warehouses;
@@ -246,7 +246,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
             <span role="status" className={cn("pill", (simulated || status === "healthy") && "border-transparent bg-teal-soft text-[#005049]", !simulated && status === "error" && "border-transparent bg-crimson-soft text-[#920028]", !simulated && status === "syncing" && "border-transparent bg-brand-soft text-primary")}
               title={!simulated && lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
               <span className={cn("size-2 rounded-full bg-slate-400", (simulated || status === "healthy") && "bg-teal", !simulated && status === "error" && "bg-crimson", !simulated && status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
-              {(native || session.native_reports) && module !== "agente" ? "KÓRTEX ERP" : syncLabel}
+              {native || session.native_reports ? "KÓRTEX ERP" : syncLabel}
             </span>
           </div>
         </div>

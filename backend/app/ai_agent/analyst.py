@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.ai_agent.tools import execute_safe_readonly_sql, get_schema_context
+from app.ai_agent.tools import execute_safe_readonly_sql, get_schema_context, resolve_source
 from app.core.access import business_today, company_scope, current_user, report_predicates, require_module
 from app.core.config import settings
 from app.core.db import get_db
@@ -94,6 +94,7 @@ class ChatRequest(BaseModel):
     warehouse: str | None = Field(default=None, max_length=240)
     channel: SalesChannel | None = None
     company_id: int | None = Field(default=None, gt=0, le=2147483647)
+    source: Literal["operations", "connected"] | None = None
 
 
 NO_DATA = ChatResponse(markdown="**No hay datos suficientes para respaldar la respuesta.** Prueba con otro período o pregunta.")
@@ -106,6 +107,7 @@ class AgentExport(BaseModel):
     warehouse: str | None = Field(default=None, max_length=240)
     channel: SalesChannel | None = None
     company_id: int | None = Field(default=None, gt=0, le=2147483647)
+    source: Literal["operations", "connected"] | None = None
 
 
 def agent_column(key, label):
@@ -136,7 +138,11 @@ def build_agent_excel(payload, company, currency):
 @router.post("/export.xlsx")
 async def export_answer(payload: AgentExport, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     tenant = await require_module("agente", user, db)
-    companies = company_scope(tenant, user, payload.company_id)
+    try:
+        native = await resolve_source(db, tenant, user, payload.company_id, payload.source)
+    except ValueError as error:
+        raise HTTPException(403, str(error)) from None
+    companies = [0] if native else company_scope(tenant, user, payload.company_id)
     report_predicates(UnifiedInvoice, user, companies, payload.warehouse)
     if payload.channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
@@ -144,10 +150,10 @@ async def export_answer(payload: AgentExport, user: User = Depends(current_user)
         raise HTTPException(422, "El período seleccionado no es válido.")
     if payload.answer.table_data and any(len(row) != len(payload.answer.table_data.columns) for row in payload.answer.table_data.rows):
         raise HTTPException(422, "Las filas del análisis no coinciden con sus encabezados.")
-    names = [item["name"] for item in tenant.erp_companies if item["id"] in companies]
+    names = [] if native else [item["name"] for item in tenant.erp_companies if item["id"] in companies]
     company = " / ".join(part for part in (tenant.company_name, ", ".join(names), payload.warehouse) if part)
     await db.commit()
-    return await run_in_threadpool(build_agent_excel, payload, company, tenant.base_currency)
+    return await run_in_threadpool(build_agent_excel, payload, company, "USD" if native else tenant.base_currency)
 
 
 @router.get("/usage")
@@ -159,7 +165,11 @@ async def usage(user: User = Depends(current_user), db: AsyncSession = Depends(g
 @router.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     tenant = await require_module("agente", user, db)
-    companies = company_scope(tenant, user, payload.company_id)
+    try:
+        native = await resolve_source(db, tenant, user, payload.company_id, payload.source)
+    except ValueError as error:
+        raise HTTPException(403, str(error)) from None
+    companies = [0] if native else company_scope(tenant, user, payload.company_id)
     report_predicates(UnifiedInvoice, user, companies, payload.warehouse)
     if payload.channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
@@ -168,8 +178,9 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Asy
     key = settings().openai_api_key.get_secret_value()
     if not key:
         raise HTTPException(503, "El Agente Estratega requiere una clave de OpenAI.")
-    context = f"Fecha actual: {business_today()}. Moneda base: {tenant.base_currency}."
-    names = [item["name"] for item in tenant.erp_companies if item["id"] in companies]
+    context = (f"Fecha actual: {business_today()}. Fuente: {'KÓRTEX ERP e históricos (USD)' if native else f'ERP externo conectado ({tenant.base_currency})'}. "
+               f"Moneda base: {'USD' if native else tenant.base_currency}.")
+    names = [] if native else [item["name"] for item in tenant.erp_companies if item["id"] in companies]
     if names:
         context += f" Razones sociales en alcance: {json.dumps(names, ensure_ascii=False)}."
     if payload.start and payload.end:
@@ -185,12 +196,12 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Asy
     async with count_query(db, user):
         try:
             async with asyncio.timeout(600):
-                return await _answer(key, messages, user, payload)
+                return await _answer(key, messages, user, payload, native)
         except TimeoutError:
             raise HTTPException(504, "Se agotó el tiempo de respuesta del agente.") from None
 
 
-async def _answer(key, messages, user, payload):
+async def _answer(key, messages, user, payload, native: bool = False):
     used_data, calls = False, 0
     try:
         async with openai.AsyncOpenAI(api_key=key, timeout=35, max_retries=1) as client:
@@ -211,12 +222,13 @@ async def _answer(key, messages, user, payload):
                         return NO_DATA
                     try:
                         if call.function.name == "get_schema_context":
-                            result = get_schema_context(user)
+                            result = get_schema_context(user, native, payload.end)
                         elif call.function.name == "run_business_sql":
                             args = json.loads(call.function.arguments)
                             rows = await execute_safe_readonly_sql(
                                 args["sql_query"], str(user.tenant_id), user, warehouse=payload.warehouse,
                                 channel=payload.channel, company_id=payload.company_id,
+                                source="operations" if native else "connected",
                             )
                             used_data |= bool(rows)
                             result = {"rows": rows}
