@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import { api } from "@/lib/api";
-import { addonLabels, priceUSD, syncInterval, type CommercialPlan, type Subscription } from "@/lib/pricing";
+import { UsageMeter } from "@/components/agent-usage";
+import { addonLabels, priceUSD, syncSchedule, type CommercialPlan, type Subscription } from "@/lib/pricing";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +28,7 @@ function PlanCard({ plan, active }: { plan: CommercialPlan; active: boolean }) {
       <ul className="grid gap-2.5 text-[13px] text-muted">
         <li className="flex items-center gap-2"><SolarIcon name="garage" size={16} className="text-primary" />{plan.warehouse_limit === 1 ? "1 almacén" : plan.warehouse_limit ? `${plan.warehouse_limit} almacenes` : "Almacenes ilimitados"}</li>
         <li className="flex items-center gap-2"><SolarIcon name="buildings-2" size={16} className="text-primary" />{plan.legal_entity_limit === 1 ? "1 razón social" : `Multi-empresa · Hasta ${plan.legal_entity_limit} razones sociales`}</li>
-        <li className="flex items-center gap-2"><SolarIcon name="clock-circle" size={16} className="text-primary" />{plan.product_type === "erp" ? "Operación en tiempo real" : `Sincronización cada ${syncInterval(plan.sync_minutes)}`}</li>
+        <li className="flex items-center gap-2"><SolarIcon name="clock-circle" size={16} className="text-primary" />{syncSchedule(plan)}</li>
         <li className="flex items-center gap-2"><SolarIcon name="users-group-rounded" size={16} className="text-primary" />{plan.user_limit === null ? "Usuarios ilimitados" : `Hasta ${plan.user_limit} usuarios`}</li>
       </ul>
       <ul className="grid gap-2.5 border-t border-line pt-4 text-[13px]">
@@ -55,6 +56,12 @@ export default function SubscriptionPage() {
       <p className="text-xs font-medium text-slate-300">KÓRTEX {catalog?.product_type === "connected" ? "Conectado" : "ERP"}</p>
       <h2 className="text-2xl leading-8">Plan {active.name}</h2>
       <p className="text-lg font-semibold tabular-nums">{priceUSD(catalog.monthly_total_usd)} al mes con complementos</p>
+      {catalog.ai_usage && <div className="grid gap-2 border-t border-white/20 pt-3 text-white">
+        <UsageMeter usage={catalog.ai_usage} subscription />
+        {catalog.active_plan === "estratega" && <p className="text-xs">
+          {catalog.ai_usage.enabled_users} con acceso × 200 consultas + {catalog.ai_usage.packages} paquetes × 1.000
+        </p>}
+      </div>}
       {!!catalog.addons.length && <ul className="grid gap-1 border-t border-white/20 pt-3 text-sm text-slate-200">
         {catalog.addons.map(item => <li className="flex justify-between gap-3" key={item.id}>
           <span>{addonLabels[item.id]}{item.quantity > 1 ? ` × ${item.quantity}` : ""}</span>

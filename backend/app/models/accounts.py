@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -43,6 +43,7 @@ class Tenant(Identity, Base):
         sa.CheckConstraint("sales_channel_rule IN ('journal_pos', 'sales_team', 'pricelist')", name="sales_channel_rule"),
         sa.CheckConstraint("product_type IN ('erp', 'connected')", name="product_type"),
         sa.CheckConstraint("extra_users >= 0", name="extra_users"),
+        sa.CheckConstraint("ai_packages >= 0 AND (ai_packages = 0 OR plan_tier = 'estratega')", name="ai_packages"),
         sa.CheckConstraint("extra_entities >= 0", name="extra_entities"),
         sa.CheckConstraint("single_channel IN ('retail', 'wholesale')", name="single_channel"),
         sa.CheckConstraint("paid_seats >= 8", name="paid_seats"),
@@ -50,6 +51,7 @@ class Tenant(Identity, Base):
     )
 
     extra_users: Mapped[int] = mapped_column(server_default="0")
+    ai_packages: Mapped[int] = mapped_column(server_default="0")
     extra_entities: Mapped[int] = mapped_column(server_default="0")
     legacy_channels: Mapped[bool] = mapped_column(server_default=sa.false())
     financing_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
@@ -113,6 +115,17 @@ class User(Identity, Base):
     email_digest_frequency: Mapped[str] = mapped_column(sa.String(6), server_default="none")
     email_alerts_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
     can_view_margins: Mapped[bool] = mapped_column(server_default=sa.false())
+
+
+class AgentQuery(Identity, TenantScoped, Base):
+    """Una pregunta, independientemente de las llamadas a herramientas. Sin texto del usuario."""
+    __tablename__ = "agent_queries"
+    __table_args__ = (sa.Index("ix_agent_queries_tenant_day", "tenant_id", "business_day"),)
+
+    user_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("users.id", ondelete="SET NULL"))
+    business_day: Mapped[date]
+    # Nulo al confirmar. Si el proceso se interrumpe, la reserva vence sola.
+    reserved_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
 class PasswordReset(Identity, Base):

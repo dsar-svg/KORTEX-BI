@@ -46,7 +46,7 @@ export const plans: {
       "Todo Pulso, hasta 2 razones sociales y múltiples almacenes", "Ventas financiadas y comisiones",
       "Inventario y Rotación · Inteligencia de Clientes", "Proyección de caja a 30 días con datos del ERP",
       "Capital de trabajo: días entre abonos, cobro ponderado por monto y días de pago a proveedores",
-      "Resumen semanal y alertas operativas", "Hasta 10 usuarios con roles granulares",
+      "Agente IA · 100 consultas al mes por empresa", "Resumen semanal y alertas operativas", "Hasta 10 usuarios con roles granulares",
     ],
   },
   {
@@ -55,7 +55,7 @@ export const plans: {
     features: [
       "Todo Brújula, hasta 5 razones sociales y múltiples almacenes", "Mayor y detal incluidos",
       "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
-      "Agente Estratega con IA", "Resumen diario con IA y alertas por anomalías", "Soporte VIP",
+      "IA · 200 consultas al mes por usuario habilitado, compartidas entre todos", "1.000 consultas adicionales por $20 al mes", "Resumen diario con IA y alertas por anomalías", "Soporte VIP",
     ],
   },
 ];

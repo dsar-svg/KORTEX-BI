@@ -23,6 +23,7 @@ from app.schemas.accounts import ConnectorConfig, DemoTenantUpdate, ERPScopeConf
 from app.services.documents import lock_tenant
 from app.services.demo_service import DEMO_COMPANIES, demo_scope, provision_demo, publish_demo_data, validate_demo_scope
 from app.services.excel_import import parse_workbook, template
+from app.services.sync_scheduler import due_tenants
 from app.services.sync_service import connector_adapter, persist_snapshots, sync_lock_key, sync_time
 from app.services.notification_service import queue_sync_alerts
 
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 def tenant_data(tenant: Tenant):
     return {key: getattr(tenant, key) for key in (
-        "extra_users", "extra_entities", "financing_enabled", "legacy_channels", "single_channel",
+        "extra_users", "extra_entities", "ai_packages", "financing_enabled", "legacy_channels", "single_channel",
         "id", "company_name", "plan_tier", "product_type", "paid_seats", "base_currency", "is_active", "is_demo", *SalesChannelConfig.model_fields,
     )}
 
@@ -93,6 +94,8 @@ async def update_demo(payload: DemoTenantUpdate, db: AsyncSession = Depends(get_
         await db.execute(update(User).where(User.tenant_id == tenant.id).values(
             credential_version=User.credential_version + 1))
     tenant.plan_tier = payload.plan_tier
+    if tenant.plan_tier != "estratega":
+        tenant.ai_packages = 0
     tenant.is_active = payload.is_active
     tenant.has_dual_sales_channels = payload.has_dual_sales_channels
     if regenerate:
@@ -111,7 +114,11 @@ async def refresh_demo(db: AsyncSession = Depends(get_db)):
 
 
 def configure_options(tenant: Tenant, payload: TenantCreate | TenantUpdate):
-    for field in ("extra_users", "extra_entities", "single_channel", "financing_enabled", "has_dual_sales_channels"):
+    if tenant.plan_tier != "estratega":
+        if payload.ai_packages:
+            raise HTTPException(422, "Los paquetes de IA solo están disponibles en Estratega.")
+        tenant.ai_packages = 0
+    for field in ("extra_users", "extra_entities", "ai_packages", "single_channel", "financing_enabled", "has_dual_sales_channels"):
         if isinstance(payload, TenantCreate) or field in payload.model_fields_set:
             setattr(tenant, field, getattr(payload, field))
     if tenant.plan_tier == "estratega":
@@ -343,7 +350,7 @@ async def connector_logs(tenant_id: UUID, db: AsyncSession = Depends(get_db)):
     return [{key: getattr(row, key) for key in ("id", "occurred_at", "action", "succeeded", "message")} for row in rows]
 
 
-async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
+async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool, *, automatic: bool = False):
     if sync and not await db.scalar(select(func.pg_try_advisory_xact_lock(sync_lock_key(tenant_id)))):
         raise HTTPException(409, "Ya hay una sincronización en curso. Intenta de nuevo en unos segundos.")
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
@@ -356,6 +363,9 @@ async def run_connector(tenant_id: UUID, db: AsyncSession, sync: bool):
         raise HTTPException(409, "Esta empresa carga sus datos por Excel. Sube el archivo actualizado.")
     if connection.erp_type != ERPType.ODOO_17:
         raise HTTPException(501, "El conector Profit Plus aún no está disponible.")
+    # A queued job may have missed its slot or another worker may have completed it.
+    if automatic and not await due_tenants(db, sync_time(), tenant_id):
+        return None
     code, message = 200, "Autenticación y acceso a facturas verificados."
     try:
         adapter = connector_adapter(connection, tenant)

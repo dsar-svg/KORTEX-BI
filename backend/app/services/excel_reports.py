@@ -49,9 +49,11 @@ def export_analytics(module, service, data, section="all"):
     company = service.tenant.company_name
     if names:
         company += " / " + ", ".join(names)
+    if service.native:
+        company += " / ERP e históricos"
     if service.warehouse:
         company += " / " + service.warehouse
-    builder = KortexExcelBuilder(title, company, service.start, service.end, CHANNELS[service.channel], service.tenant.base_currency)
+    builder = KortexExcelBuilder(title, company, service.start, service.end, CHANNELS[service.channel], service.currency)
     metrics = data["metrics"]
     kpis = [(METRICS[key][0], metrics[key], METRICS[key][1]) for key in KPI_ORDER[module] if key in metrics][:4]
 
@@ -77,12 +79,22 @@ def export_analytics(module, service, data, section="all"):
         add("Cartera por factura", section, INVOICES)
     elif module in {"pulso", "ventas"}:
         add("Evolución de ingresos", "trend", trend, "line")
+        if service.native and service.margins:
+            data = {**data, "sales_summary": [{"sales": metrics["sales"], "costs": metrics["costs"],
+                                               "profit": metrics["profit"], "rate": metrics["margin_rate"]}]}
+            add("Rentabilidad", "sales_summary", (SALES, COSTS, Column("profit", "Utilidad bruta", "money"),
+                                                 Column("rate", "Margen bruto", "percent")))
         add("Ventas por categoría", "categories", category, "donut" if module == "pulso" else "bar")
         add("Productos", "products", products)
         if module == "pulso":
             add("Cartera +30 días", "overdue_30_invoices", INVOICES)
             add("Stock crítico", "shortages", STOCK)
         else:
+            if service.native:
+                origin_columns = (Column("origin", "Origen"), Column("invoices", "Ventas", "integer", "SUM"), SALES)
+                if service.margins:
+                    origin_columns += (COSTS, Column("profit", "Utilidad bruta", "money", "SUM"))
+                add("Ventas por origen", "origins", origin_columns)
             add("Ranking de clientes", "customers", ranking)
             add("Ventas por vendedor", "salespeople", (Column("salesperson", "Vendedor"), SALES), "bar")
             add("Ventas por almacén", "warehouses", (Column("warehouse", "Almacén"), SALES), "bar")
@@ -92,11 +104,30 @@ def export_analytics(module, service, data, section="all"):
     elif module == "finanzas":
         add("Antigüedad de cartera", "aging", (PERIOD, Column("amount", "Saldo", "money", "SUM")), "bar")
         add("Vencimientos a 30 días", "cashflow", (PERIOD, Column("amount", "Entradas", "money", "SUM"), Column("outflow", "Salidas", "money", "SUM")), "line")
+        if service.native and "payable" in metrics:
+            data = {**data, "balances": [{"label": name, "amount": metrics[k]} for k, name in (
+                ("receivable", "Por cobrar a clientes"), ("financed_receivable", "Cuotas pendientes brutas"),
+                ("payable", "Por pagar a proveedores"), ("overdue_payable", "Por pagar vencido"),
+                ("available_liquidity", "Liquidez disponible"))]}
+            add("Saldos actuales", "balances", (Column("label", "Concepto"), Column("amount", "USD", "money")))
+            add("Compras pendientes", "payables", (Column("supplier", "Proveedor"), Column("number", "Compra"),
+                Column("due_date", "Vencimiento", "date"), Column("balance", "Saldo", "money", "SUM")))
+            for currency in ("USD", "VES"):
+                accounts = [row for row in data["cash_accounts"] if row["currency"] == currency]
+                if accounts:
+                    builder.currency = currency
+                    builder.add_table("Flujo real " + currency, (Column("account", "Cuenta"),
+                        *(Column(key, name, "money", "SUM") for key, name in (
+                            ("opening", "Saldo inicial"), ("income", "Entradas"), ("outflow", "Salidas"),
+                            ("net", "Flujo neto"), ("closing", "Saldo final")))), accounts)
+            builder.currency = service.currency
         add("Cartera por cliente", "overdue_customers", OVERDUE)
         add("Cartera por factura", "overdue_invoices", INVOICES)
     elif module == "inventario":
         kind = "money" if service.margins else "integer"
         add("Antigüedad de inventario", "stock_aging", (PERIOD, Column("amount", "Valor al costo" if service.margins else "Unidades", kind, "SUM")), "donut")
+        if service.native and service.margins:
+            add("Inventario valorizado", "stock_values", (*STOCK, Column("valuation", "Valor al costo", "money", "SUM")))
         add("Baja rotación", "stock_alerts", AGED_STOCK)
         add("Stock crítico", "shortages", STOCK)
         add("Sugerencias de reposición", "reorder", (*STOCK, Column("suggested", "Compra sugerida", "integer", "SUM")))

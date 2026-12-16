@@ -15,13 +15,14 @@ class Plan:
     legal_entity_limit: int
     features: tuple[str, ...]
     modules: frozenset[str]
+    sync_hours: tuple[int, int, int] | None = None  # opening, closing, overnight (Caracas)
     badge: str | None = None
     setup_usd: int = 0
     seat_price_usd: int | None = None
 
 
 PULSO_MODULES = frozenset({"pulso", "ventas", "finanzas", "facturacion", "almacen"})
-BRUJULA_MODULES = PULSO_MODULES | {"inventario", "clientes"}
+BRUJULA_MODULES = PULSO_MODULES | {"inventario", "clientes", "agente"}
 
 PLANS = {
     PlanTier.PULSO: Plan(
@@ -35,6 +36,7 @@ PLANS = {
         sync_minutes=240, user_limit=10, warehouse_limit=None, legal_entity_limit=2,
         features=(
             "Todo lo incluido en Pulso",
+            "Agente IA · 100 consultas al mes por empresa",
             "Inventario y Rotación (capital inmovilizado >60d y sugerencias de reposición)",
             "Proyección de caja a 30 días",
             "Capital de trabajo: días entre abonos, cobro ponderado por monto y días de pago a proveedores",
@@ -48,9 +50,9 @@ PLANS = {
         sync_minutes=30, user_limit=8, warehouse_limit=None, legal_entity_limit=5,
         features=("Todo lo incluido en Brújula",
                   "Planificador de Caja a 30, 60 y 90 días por razón social, con escenarios de atraso",
-                  "Agente Estratega (IA conversacional)",
+                  "Agente IA · 200 consultas mensuales por usuario habilitado, compartidas por la empresa",
                   "Resumen diario con IA y alertas por anomalías", "Soporte VIP"),
-        modules=BRUJULA_MODULES | {"agente"},
+        modules=BRUJULA_MODULES,
     ),
 }
 
@@ -62,6 +64,7 @@ CONNECTED_PRICES = {
 }
 CONNECTED_PLANS = {
     tier: replace(PLANS[tier], monthly_usd=monthly, annual_usd=monthly * 10, setup_usd=setup,
+                  sync_hours=(7, 19, 3) if tier == PlanTier.ESTRATEGA else None,
                   seat_price_usd=None, modules=PLANS[tier].modules - {"almacen", "facturacion"})
     for tier, (monthly, setup) in CONNECTED_PRICES.items()
 }
@@ -79,7 +82,7 @@ def commercial_plan(tier: PlanTier, product_type: str, paid_seats: int = 8) -> P
                    setup_usd=plan.setup_usd + max(0, seats - 10) * 50)
 
 
-ADDON_PRICES = {"extra_users": 8, "extra_entities": 25, "financing": 45, "dual_channels": 30}
+ADDON_PRICES = {"extra_users": 8, "extra_entities": 25, "financing": 45, "dual_channels": 30, "ai_packages": 20}
 
 
 def tenant_plan(tenant) -> Plan:
@@ -91,6 +94,8 @@ def tenant_plan(tenant) -> Plan:
 
 def subscription_options(tenant):
     quantities = {"extra_users": tenant.extra_users, "extra_entities": tenant.extra_entities}
+    if tenant.plan_tier == PlanTier.ESTRATEGA:
+        quantities["ai_packages"] = tenant.ai_packages
     if tenant.plan_tier == PlanTier.PULSO and tenant.permits_financing:
         quantities["financing"] = 1
     if tenant.has_dual_sales_channels and tenant.plan_tier != PlanTier.ESTRATEGA:

@@ -110,7 +110,7 @@ export default function CustomersPage() {
   if (session.tenant?.plan_tier === "pulso") return <LockedCustomers owner={session.role === "owner_admin"} />;
   const scope = new URLSearchParams({ start: filters.start, end: filters.end });
   if (filters.warehouse) scope.set("warehouse", filters.warehouse);
-  if (filters.company) scope.set("company_id", filters.company);
+  if (filters.company) scope.set(filters.company === "operations" ? "source" : "company_id", filters.company);
   if (filters.channel) scope.set("sales_channel", filters.channel === "wholesale" ? "mayor" : "detal");
   const query = scope.toString();
   return <CustomerReport key={query} scope={query} margins={session.can_view_margins} />;

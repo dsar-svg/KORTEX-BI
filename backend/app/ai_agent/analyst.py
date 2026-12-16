@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import date
 from typing import Literal
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.sales_channels import SalesChannel
 from app.models import UnifiedInvoice, User
+from app.services.agent_usage import agent_usage, count_query
 from app.services.excel_exporter import ExcelColumn, KortexExcelBuilder
 from app.services.excel_reports import CHANNELS
 
@@ -148,6 +150,12 @@ async def export_answer(payload: AgentExport, user: User = Depends(current_user)
     return await run_in_threadpool(build_agent_excel, payload, company, tenant.base_currency)
 
 
+@router.get("/usage")
+async def usage(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    tenant = await require_module("agente", user, db)
+    return await agent_usage(db, tenant, user)
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     tenant = await require_module("agente", user, db)
@@ -174,7 +182,15 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Asy
     messages = [{"role": "system", "content": f"{SYSTEM_PROMPT}\n{context}"}]
     messages.extend(item.model_dump() for item in payload.history)
     messages.append({"role": "user", "content": payload.message})
-    await db.commit()
+    async with count_query(db, user):
+        try:
+            async with asyncio.timeout(600):
+                return await _answer(key, messages, user, payload)
+        except TimeoutError:
+            raise HTTPException(504, "Se agotó el tiempo de respuesta del agente.") from None
+
+
+async def _answer(key, messages, user, payload):
     used_data, calls = False, 0
     try:
         async with openai.AsyncOpenAI(api_key=key, timeout=35, max_retries=1) as client:
@@ -199,7 +215,7 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Asy
                         elif call.function.name == "run_business_sql":
                             args = json.loads(call.function.arguments)
                             rows = await execute_safe_readonly_sql(
-                                args["sql_query"], str(tenant.id), user, warehouse=payload.warehouse,
+                                args["sql_query"], str(user.tenant_id), user, warehouse=payload.warehouse,
                                 channel=payload.channel, company_id=payload.company_id,
                             )
                             used_data |= bool(rows)
@@ -210,6 +226,8 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Asy
                         result = {"error": str(exc)}
                     messages.append({"role": "tool", "tool_call_id": call.id,
                                      "content": json.dumps(result, default=str, ensure_ascii=False)})
+    except openai.RateLimitError:
+        raise HTTPException(429, "El proveedor de IA está ocupado. Intenta de nuevo en un minuto.") from None
     except (openai.OpenAIError, ValidationError):
         raise HTTPException(502, "No se pudo completar la respuesta del Agente Estratega.") from None
     return NO_DATA

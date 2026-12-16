@@ -107,6 +107,9 @@ export default function Team() {
           <input className="field" name="erp_salesperson_name" required defaultValue={selected?.erp_salesperson_name ?? ""} maxLength={240} /></label>}
         <fieldset className="flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-line p-3">
           <legend className="px-2 font-semibold">Módulos permitidos</legend>
+          {availableModules.includes("agente") && <p className="w-full text-xs text-muted">
+            El agente comparte el cupo mensual de la empresa. Cada persona puede hacer hasta 100 consultas al día.
+          </p>}
           {availableModules.map((module) => <label key={module} className="flex items-center gap-2">
             <input type="checkbox" name="module" value={module} defaultChecked={selected?.allowed_modules.includes(module)} />{labels[module]}
           </label>)}

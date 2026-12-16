@@ -13,6 +13,8 @@ export interface Session {
   role: Role;
   can_view_margins: boolean;
   modules: Module[];
+  native_reports?: boolean;
+  operation_warehouses?: string[];
   warehouses: string[];
   companies: { id: number; name: string; warehouses: string[] }[];
   must_change_password: boolean;
@@ -23,6 +25,11 @@ export interface Session {
 export interface AnalyticsData {
   currency: string;
   has_snapshot?: boolean;
+  source?: "operations" | "connected";
+  origins?: DataRow[];
+  cash_accounts?: DataRow[];
+  payables?: DataRow[];
+  stock_values?: DataRow[];
   start: string;
   end: string;
   metrics: Record<string, number | null>;

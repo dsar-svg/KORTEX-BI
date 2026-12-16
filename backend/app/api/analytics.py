@@ -13,7 +13,6 @@ from app.services.customer_service import Customers
 from app.services.excel_reports import export_analytics
 from app.services.finance_planning import cash_plan, has_operations, operations_plan
 from app.services.kpi_service import Analytics
-from app.services.sync_service import has_snapshot
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 Module = Literal["pulso", "ventas", "finanzas", "inventario"]
@@ -27,6 +26,7 @@ async def customer_scope(
     company_id: int | None = Query(default=None, gt=0, le=2147483647),
     sales_channel: Literal["all", "mayor", "detal"] | None = None,
     channel: SalesChannel | None = None,
+    source: Literal["auto", "operations"] = "auto",
     user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
 ):
     end = end or business_today()
@@ -43,7 +43,7 @@ async def customer_scope(
     tenant = await require_module("clientes", user, db)
     if channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
-    return Customers(db, user, tenant, start, end, warehouse, channel, company_id)
+    return await Customers.for_report(db, user, tenant, start, end, warehouse, channel, company_id, "clientes", source)
 
 
 @router.get("/clientes")
@@ -53,18 +53,18 @@ async def customers(
     offset: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
     service: Customers = Depends(customer_scope),
 ):
-    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
+    snapshot = await service.available()
     listing = await service.listing(search.strip(), status, sort, offset, limit) if snapshot else {
         "metrics": {}, "customers": [], "total": 0,
     }
-    return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end,
+    return {"currency": service.currency, "source": "operations" if service.native else "connected", "start": service.start, "end": service.end,
             "has_snapshot": snapshot, **listing}
 
 
 @router.get("/clientes/export.xlsx")
 async def export_customers(search: str = Query(default="", max_length=160), status: CustomerStatus = "all",
                            sort: CustomerSort = "volume", service: Customers = Depends(customer_scope)):
-    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
+    snapshot = await service.available()
     data = await service.listing(search.strip(), status, sort, 0, 20001) if snapshot else {"metrics": {}, "customers": [], "total": 0}
     if data["total"] > 20000:
         raise HTTPException(413, "Acota la búsqueda a un máximo de 20.000 clientes por archivo.")
@@ -79,13 +79,14 @@ async def customer_detail(customer_name: str, service: Customers = Depends(custo
     detail = await service.detail(customer_name)
     if detail is None:
         raise HTTPException(404, "Cliente fuera del alcance seleccionado.")
-    return {"currency": service.tenant.base_currency, **detail}
+    return {"currency": service.currency, "source": "operations" if service.native else "connected", **detail}
 
 
 async def analytics_scope(
     module: Module, start: date | None = None, end: date | None = None,
     warehouse: str | None = Query(default=None, max_length=240), channel: SalesChannel | None = None,
     company_id: int | None = Query(default=None, gt=0, le=2147483647),
+    source: Literal["auto", "operations"] = "auto",
     user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
 ):
     end = end or business_today()
@@ -98,14 +99,14 @@ async def analytics_scope(
     tenant = await require_module(module, user, db)
     if channel is not None and not tenant.has_dual_sales_channels:
         raise HTTPException(422, "La empresa no tiene habilitada la segmentación por canal.")
-    return Analytics(db, user, tenant, start, end, warehouse, channel, company_id)
+    return await Analytics.for_report(db, user, tenant, start, end, warehouse, channel, company_id, module, source)
 
 
 async def analytics_data(module: Module, service: Analytics):
     handler = {"pulso": service.pulse, "ventas": service.sales, "finanzas": service.finance, "inventario": service.inventory}
-    snapshot = await has_snapshot(service.db, service.tenant.id, service.company_ids)
+    snapshot = await service.available()
     data = await handler[module]() if snapshot else {"metrics": {}}
-    return {"currency": service.tenant.base_currency, "start": service.start, "end": service.end, "has_snapshot": snapshot, **data}
+    return {"currency": service.currency, "source": "operations" if service.native else "connected", "start": service.start, "end": service.end, "has_snapshot": snapshot, **data}
 
 
 @router.get("/finanzas/planificador")

@@ -9,6 +9,7 @@ export interface CommercialPlan {
   monthly_usd: number;
   annual_usd: number;
   sync_minutes: number;
+  sync_hours?: [number, number, number] | null;
   user_limit: number | null;
   warehouse_limit: number | null;
   legal_entity_limit: number;
@@ -34,11 +35,16 @@ export interface PlanCatalog {
 }
 
 export const addonLabels = {
-  extra_users: "Usuarios adicionales", extra_entities: "Razones sociales adicionales",
+  ai_packages: "IA · 1.000 consultas al mes", extra_users: "Usuarios adicionales", extra_entities: "Razones sociales adicionales",
   dual_channels: "Mayor y detal", financing: "Ventas financiadas",
+};
+export type AgentUsage = {
+  monthly_used: number; monthly_limit: number; daily_used: number; daily_limit: number;
+  enabled_users: number; packages: number; day: string;
 };
 export type Subscription = PlanCatalog & {
   active_plan: Plan;
+  ai_usage: AgentUsage | null;
   monthly_total_usd: number;
   addons: { id: keyof typeof addonLabels; quantity: number; monthly_usd: number }[];
 };
@@ -59,6 +65,11 @@ export function setupPayments(base: number, credit: number, extras: number, annu
   return { difference, total, installments: [installment, installment, cents - 2 * installment].map(n => n / 100) };
 }
 
-export function syncInterval(minutes: number) {
-  return minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
+export function syncSchedule(plan: CommercialPlan) {
+  if (plan.product_type === "erp") return "Operación en tiempo real";
+  const minutes = plan.sync_minutes;
+  const interval = minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
+  if (!plan.sync_hours) return `Sincronización cada ${interval}`;
+  const [start, end, night] = plan.sync_hours;
+  return `Sincronización cada ${interval} de ${start}:00 a ${end}:00 y una vez a las ${night}:00 (Caracas)`;
 }

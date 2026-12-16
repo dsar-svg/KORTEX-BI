@@ -25,7 +25,7 @@ const salesChannelRules = {
 
 type Tenant = {
   id: string; company_name: string; product_type: "erp" | "connected"; paid_seats: number; plan_tier: Plan; base_currency: string; is_active: boolean; is_demo: boolean;
-  extra_users: number; extra_entities: number; financing_enabled: boolean; legacy_channels: boolean;
+  ai_packages: number; extra_users: number; extra_entities: number; financing_enabled: boolean; legacy_channels: boolean;
   single_channel: "retail" | "wholesale"; has_dual_sales_channels: boolean; sales_channel_rule: keyof typeof salesChannelRules;
   wholesale_erp_values: string[]; retail_erp_values: string[];
 };
@@ -88,15 +88,16 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
   const [busy, setBusy] = useState(false);
   const formKey = creating ? "new" : selected?.id ?? "";
   const plan = planSelection?.key === formKey ? planSelection.plan : creating ? "pulso" : selected?.plan_tier ?? "pulso";
-  const [options, setOptions] = useState<{ dual: boolean; financing: boolean; users: number; entities: number }>();
+  const [options, setOptions] = useState<{ dual: boolean; financing: boolean; users: number; entities: number; packages: number }>();
   const current = creating ? undefined : selected;
   const addons = options ?? { dual: current?.has_dual_sales_channels ?? false, financing: current?.financing_enabled ?? false,
-    users: current?.extra_users ?? 0, entities: current?.extra_entities ?? 0 };
+    packages: current?.ai_packages ?? 0, users: current?.extra_users ?? 0, entities: current?.extra_entities ?? 0 };
   const costs = pricing.addon_prices;
   const dualPrice = current?.legacy_channels || plan === "estratega" ? 0 : costs.dual_channels;
   const financingAvailable = product === "erp" && plan === "pulso";
   const extraUsers = plan === "estratega" ? 0 : addons.users;
-  const surcharge = (addons.dual ? dualPrice : 0) + (financingAvailable && addons.financing ? costs.financing : 0)
+  const packages = plan === "estratega" ? addons.packages : 0;
+  const surcharge = packages * costs.ai_packages + (addons.dual ? dualPrice : 0) + (financingAvailable && addons.financing ? costs.financing : 0)
     + extraUsers * costs.extra_users + addons.entities * costs.extra_entities;
   const planName = (tier: Plan) => pricing.plans.find((item) => item.id === tier)?.name;
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -106,7 +107,7 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
     const form = Object.fromEntries(new FormData(event.currentTarget));
     const channels = {
       has_dual_sales_channels: addons.dual, single_channel: form.single_channel,
-      extra_users: extraUsers, extra_entities: addons.entities, financing_enabled: financingAvailable && addons.financing,
+      ai_packages: packages, extra_users: extraUsers, extra_entities: addons.entities, financing_enabled: financingAvailable && addons.financing,
       sales_channel_rule: form.sales_channel_rule,
       wholesale_erp_values: String(form.wholesale_erp_values).split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
       retail_erp_values: String(form.retail_erp_values).split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
@@ -165,6 +166,9 @@ function TenantManager({ tenants, selected, pricing, onChange, onSave, onSaveDem
             {plan !== "estratega" && <label className="field-label">Usuarios extra · {priceUSD(costs.extra_users)} c/u
               <input className="field" type="number" min={0} max={1000000} value={addons.users}
                 onChange={event => setOptions({ ...addons, users: Number(event.target.value) })} /></label>}
+            {plan === "estratega" && <label className="field-label">Paquetes de 1.000 consultas IA · {priceUSD(costs.ai_packages)} al mes c/u
+              <input className="field" type="number" min={0} max={1000000} value={addons.packages}
+                onChange={event => setOptions({ ...addons, packages: Number(event.target.value) })} /></label>}
             <label className="field-label">Razones sociales extra · {priceUSD(costs.extra_entities)} c/u
               <input className="field" type="number" min={0} max={1000000} value={addons.entities}
                 onChange={event => setOptions({ ...addons, entities: Number(event.target.value) })} /></label>

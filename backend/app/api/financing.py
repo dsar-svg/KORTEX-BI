@@ -16,6 +16,7 @@ from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPa
                         FinancedSale, FinancedSaleLine, FinancingProvider, Role,
                         SalesDocument, Tenant, User)
 from app.services.deposits import expected_commissions
+from app.models.history import HistoryEntry
 from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
@@ -196,15 +197,16 @@ def evaluate(sale: FinancedSale, lines, installments, book: RateBook, deposits, 
             paid_usd -= parts.get("igtf", {}).get(sale.id, Decimal(0))
         plan.append(Installment(item.number, item.due_date, item.amount_usd, item.amount_bs, item.paid_date,
                                 item.paid_bs, paid_usd=paid_usd, currency=currency, mixed_bs=mixed_bs,
-                                withheld_bs=item.withheld_bs, deposit_rate=deposit.bcv_rate if deposit else None))
+                                withheld_bs=item.historical_withheld_bs if item.historical_rate else item.withheld_bs,
+                                deposit_rate=deposit.bcv_rate if deposit else item.historical_rate))
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
-                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today())
+                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today(), commission_base=sale.commission_base_usd)
     stored = {item.number: item for item in installments}
     for row in result["installments"]:
         item = stored[row["number"]]
         deposit = deposits.get(item.deposit_id)
-        row.update(deposit_number=deposit.number if deposit else None, withheld_bs=item.withheld_bs)
-        row.update(id=item.id, payment_method=item.payment_method, bank=item.bank, reference=item.reference, currency=item.currency)
+        row.update(deposit_number=deposit.number if deposit else None, withheld_bs=item.historical_withheld_bs if item.historical_rate else item.withheld_bs)
+        row.update(id=item.id, historical=item.historical_rate is not None, payment_method=item.payment_method, bank=item.bank, reference=item.reference, currency=item.currency)
     return result
 
 
@@ -259,8 +261,15 @@ async def sale_detail(sale_id: UUID, context=Depends(access)):
     if not rows:
         raise HTTPException(404, "Venta no encontrada.")
     sale = rows[0]
+    origin = await db.scalar(select(HistoryEntry).where(
+        HistoryEntry.tenant_id == tenant.id, HistoryEntry.financed_id == sale.id))
     result = evaluate(sale, lines[sale.id], installments[sale.id], await RateBook.load(db), deposits, parts)
+    if origin:
+        deposits = {int(q["Numero"]): q["Deposito"] for q in origin.data["quotas"]}
+        for row in result["installments"]:
+            row["historical_deposit"] = deposits.get(row["number"])
     return {**sale_data(sale, names.get(sale.provider_id, "—"), result["summary"]), "installments": result["installments"],
+            "history_batch": origin.batch_id if origin else None,
             "lines": [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
                       for line in lines[sale.id]]}
 
@@ -289,6 +298,8 @@ async def create_sale(payload: SaleIn, context=Depends(access)):
 async def delete_sale(sale_id: UUID, context=Depends(access)):
     _, tenant, db = context
     await lock_tenant(db, tenant.id)  # mismo bloqueo que los cobros de cuotas
+    if await db.scalar(select(HistoryEntry.id).where(HistoryEntry.tenant_id == tenant.id, HistoryEntry.financed_id == sale_id)):
+        raise HTTPException(409, "Revierte el lote desde Migración inicial.")
     active = await db.scalar(select(FinancingDeposit.number).join(
         FinancedInstallment, FinancedInstallment.deposit_id == FinancingDeposit.id).where(
         FinancingDeposit.tenant_id == tenant.id, FinancedInstallment.sale_id == sale_id))
@@ -332,6 +343,8 @@ async def pay_installment(installment_id: UUID, payload: PaymentIn, context=Depe
     sale = await db.get(FinancedSale, item.sale_id) if item else None
     if sale is None or sale.tenant_id != tenant.id:
         raise HTTPException(404, "Cuota no encontrada.")
+    if item.historical_rate is not None:
+        raise HTTPException(409, "El cobro pertenece a la apertura. Revierte el lote para corregirlo.")
     if item.deposit_id:
         deposit = await db.get(FinancingDeposit, item.deposit_id)
         raise HTTPException(409, f"Esta cuota está en LIQ-{deposit.number:05d}. Anula ese depósito para corregirla.")

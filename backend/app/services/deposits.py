@@ -34,7 +34,8 @@ async def expected_commissions(db: AsyncSession, pairs) -> dict[UUID, Decimal]:
     expected = {}
     for item, sale in pairs:
         total, financed = bases[sale.id]
-        expected[item.id] = (total * sale.commission_pct / 100 * item.amount_usd / financed
+        base = sale.commission_base_usd if sale.commission_base_usd is not None else total
+        expected[item.id] = (base * sale.commission_pct / 100 * item.amount_usd / financed
                              if item.number > 0 and financed else Decimal(0))
     return expected
 

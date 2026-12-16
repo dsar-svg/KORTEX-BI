@@ -121,6 +121,14 @@ function Sales({ data, excelPath }: { data: AnalyticsData; excelPath: string }) 
         breakdown={<BusinessChart kind="horizontal" rows={data.categories ?? []} label="category" currency={currency} series={[{ key: "margin", name: "Margen" }]} />} />}
       <Metric label="Ticket Promedio" value={money(m.average_ticket, currency)} detail="Venta neta por factura" icon="bill-list" />
     </div>
+    {!!data.origins?.length && <Panel title="Ventas por origen" detail="Las devoluciones y anulaciones importadas reducen las ventas sin sumar tickets.">
+      <DataTable currency={currency} rows={data.origins} columns={[
+        { key: "origin", label: "Origen" }, { key: "invoices", label: "Ventas", display: "number" },
+        { key: "sales", label: "Importe neto", display: "money" },
+        ...(margins ? [{ key: "costs", label: "Costo", display: "money" } as const,
+          { key: "profit", label: "Utilidad bruta", display: "money" } as const] : []),
+      ]} />
+    </Panel>}
     {tenant?.has_dual_sales_channels === true && comparison && <Panel id="canales" title="Mayor vs. Detal"
       detail="Ventas netas de ambos canales para el período y almacén seleccionados">
       <div className="grid gap-3 sm:grid-cols-2" data-report-values={JSON.stringify({
@@ -168,20 +176,46 @@ function Finance({ data, excelPath }: { data: AnalyticsData; excelPath: string }
     <div className="grid gap-4 sm:grid-cols-3">
       {"available_liquidity" in m && <Metric label="Liquidez Disponible" value={money(m.available_liquidity, currency)}
         detail={m.available_liquidity == null ? "Saldos bancarios sin fuente conectada" : "Saldo contabilizado de bancos y caja"} icon="wallet" tone="teal" />}
-      <Metric label={role === "sales_rep" ? "Cartera Vencida" : "Total por Cobrar"} value={money(m.receivable, currency)} detail={role === "sales_rep" ? "Facturas vencidas pendientes en el ERP" : "Saldo abierto de facturas en el ERP, incluidas las financiadas que sigan pendientes"} icon="card"
+      <Metric label={role === "sales_rep" ? "Cartera Vencida" : data.source === "operations" ? "Por cobrar a clientes" : "Total por Cobrar"} value={money(m.receivable, currency)} detail={role === "sales_rep" ? "Facturas vencidas pendientes en el ERP" : data.source === "operations" ? "Saldo actual de notas y apertura hasta el fin del período. Excluye cuotas financiadas." : "Saldo abierto de facturas en el ERP, incluidas las financiadas que sigan pendientes"} icon="card"
         breakdown={<BusinessChart kind="bar" rows={data.aging ?? []} label="period" currency={currency} series={[amount]} />} />
       {role === "sales_rep" ? <Metric label="Cartera Vencida (+30d)" value={money(m.overdue, currency)} detail="Facturas con más de 30 días vencidas" icon="alarm" tone="red"
         breakdown={<DataTable columns={invoiceColumns} rows={data.overdue_30_invoices ?? []} currency={currency} initialRows={8} />} />
         : <Metric label="Días de cobro (facturas pagadas)" value={number(m.average_collection_days, 1)}
           detail={`${m.average_collection_days == null ? "Sin fechas de pago conciliadas." : "Promedio desde la emisión hasta el pago."}${m.average_overdue_days == null ? "" : ` Mora promedio de la cartera vencida: ${number(m.average_overdue_days)} días.`}`} icon="clock-circle" tone="amber" />}
     </div>
+    {"payable" in m && <div className="grid gap-4 sm:grid-cols-2">
+      <Metric label="Por pagar a proveedores" value={money(m.payable, currency)} icon="wallet"
+        detail={`Saldo actual · ${money(m.overdue_payable, currency)} vencidos`} />
+      <Metric label="Cuotas financiadas pendientes" value={money(m.financed_receivable, currency)} icon="card"
+        detail="Principal pendiente antes de comisiones, incluidas las cuotas vencidas" />
+    </div>}
+    {data.cash_accounts && <Panel title="Flujo real de caja" detail="Movimientos del período por cuenta, en su moneda original">
+      {data.cash_accounts.length === 0 && <p className="text-sm text-muted">Sin cuentas de tesorería para mostrar.</p>}
+      {["USD", "VES"].map(code => {
+        const accounts = data.cash_accounts!.filter(row => row.currency === code);
+        return accounts.length > 0 && <div key={code}>
+          <h3 className="mb-2 font-semibold">{code}</h3>
+          <DataTable rows={accounts} currency={code} columns={[
+            { key: "account", label: "Cuenta" }, { key: "opening", label: "Saldo inicial", display: "money" },
+            { key: "income", label: "Entradas", display: "money" }, { key: "outflow", label: "Salidas", display: "money" },
+            { key: "net", label: "Flujo neto", display: "money" }, { key: "closing", label: "Saldo final", display: "money" },
+          ]} />
+        </div>;
+      })}
+    </Panel>}
+    {!!data.payables?.length && <Panel title="Cuentas por pagar" detail="Compras confirmadas con saldo pendiente a hoy">
+      <DataTable currency={currency} rows={data.payables} initialRows={8} columns={[
+        { key: "supplier", label: "Proveedor" }, { key: "number", label: "Compra" },
+        { key: "due_date", label: "Vencimiento", display: "date" }, { key: "balance", label: "Saldo", display: "money" },
+      ]} />
+    </Panel>}
     <WorkingCapital metrics={m} />
     <div className="grid gap-5 lg:grid-cols-2">
       <Panel title="Antigüedad de Cartera" detail="Saldos según días de vencimiento">
         <BusinessChart kind="bar" rows={data.aging ?? []} label="period" currency={currency} series={[amount]} />
       </Panel>
       {role !== "sales_rep" && <Panel title="Vencimientos en los próximos 30 días"
-        detail={hasOutflows ? "Facturas por cobrar y por pagar, agrupadas por vencimiento" : "Importes de facturas por cobrar según su fecha de vencimiento"}
+        detail={hasOutflows && data.source === "operations" ? "Cobros a clientes, cuotas netas de comisión y pagos a proveedores previstos" : hasOutflows ? "Facturas por cobrar y por pagar, agrupadas por vencimiento" : "Importes de facturas por cobrar según su fecha de vencimiento"}
         action={role === "owner_admin" && tenant?.plan_tier !== "pulso" && <Link href={cashPlannerPath} className="flex items-center gap-1 text-xs font-semibold text-primary">
           Ver proyección de caja <SolarIcon name="arrow-right" size={14} /></Link>}>
         <BusinessChart kind="bar" rows={cashflow} label="period" currency={currency}
@@ -211,6 +245,11 @@ function Inventory({ data }: { data: AnalyticsData }) {
       {margins && <Metric label="Capital Inmovilizado (>60d)" value={money(m.immobilized, currency)} detail="Existencias valoradas al costo" icon="box" tone="dark"
         breakdown={<DataTable columns={[...stockColumns, { key: "value", label: "Capital", display: "money" }]} rows={data.stock_alerts ?? []} currency={currency} initialRows={8} />} />}
     </div>
+    {data.stock_values && <Panel title="Inventario valorizado" detail={`Existencias actuales al costo · ${money(m.inventory_value, currency)}`}>
+      <DataTable currency={currency} rows={data.stock_values} initialRows={10} columns={[
+        ...stockColumns, { key: "valuation", label: "Valor al costo", display: "money" },
+      ]} />
+    </Panel>}
     <div className="grid gap-5 lg:grid-cols-12">
       <Panel id="baja-rotacion" title="Alertas de Existencias de Baja Rotación" detail="Productos con stock y más de 60 días desde su última venta" className="lg:col-span-7">
         <DataTable columns={[...stockColumns, { key: "days_without_sales", label: "Días sin venta", display: "number" },
@@ -232,7 +271,7 @@ export function AnalyticsDashboard({ module }: { module: AnalyticsModule }) {
   const { start, end, warehouse, channel, company } = useFilters();
   const params = new URLSearchParams({ start, end, ...(warehouse ? { warehouse } : {}) });
   if (channel) params.set("channel", channel);
-  if (company) params.set("company_id", company);
+  if (company) params.set(company === "operations" ? "source" : "company_id", company);
   const path = `/analytics/${module}?${params}`;
   return <DashboardRequest key={path} module={module} path={path} />;
 }
@@ -290,7 +329,11 @@ function DashboardRequest({ module, path }: { module: AnalyticsModule; path: str
             `${localDate(filters.start)} – ${localDate(filters.end)}`, filters.warehouse,
             filters.channel ? channelLabels[filters.channel] : "", result.data.currency].filter(Boolean).join(" · ")} />
       </div>
-      <div ref={report} className="grid gap-5"><View data={result.data} excelPath={excelPath} /></div>
+      <div ref={report} className="grid gap-5">
+        {result.data.source === "operations" && <p className="text-xs text-muted">
+          KÓRTEX ERP · Ventas netas de descuentos y devoluciones, sin impuestos. Incluye los históricos importados.
+        </p>}
+        <View data={result.data} excelPath={excelPath} /></div>
     </>}
   </main>;
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { UsageMeter } from "@/components/agent-usage";
+import type { AgentUsage } from "@/lib/pricing";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SolarIcon } from "@/components/ui/solar-icon";
 import ReactMarkdown from "react-markdown";
@@ -64,6 +66,18 @@ function ScopedAgent({ storageKey }: { storageKey: string }) {
   const [active, setActive] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const [usage, setUsage] = useState<AgentUsage | null>(null);
+  useEffect(() => {
+    if (pending) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      api<AgentUsage>("/agent/usage", { signal: controller.signal }).then(setUsage)
+        .catch(() => { if (!controller.signal.aborted) setUsage(null); });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { controller.abort(); window.removeEventListener("focus", refresh); };
+  }, [pending]);
   const [error, setError] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [unsaved, setUnsaved] = useState<Turn[]>([]);
@@ -153,6 +167,7 @@ function ScopedAgent({ storageKey }: { storageKey: string }) {
     <section className="sticky bottom-0 mx-auto grid w-full max-w-[850px] gap-3 bg-canvas pb-3 pt-2">
       <div className="flex flex-wrap gap-2">{ideas.map((idea) => <button type="button" key={idea} disabled={!!pending}
         className="pill bg-white text-primary hover:bg-brand-soft disabled:opacity-50" onClick={() => void ask(idea)}>{idea}</button>)}</div>
+      {usage && <UsageMeter usage={usage} />}
       <form onSubmit={submit} className="card flex items-end gap-3 p-2.5">
         <textarea ref={input} aria-label="Pregunta para el Agente Estratega" placeholder="Pregunta sobre los datos de tu empresa…"
           rows={2} maxLength={2500} value={text} onChange={(event) => setText(event.target.value)}

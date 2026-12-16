@@ -175,6 +175,10 @@ async def owned_account(db: AsyncSession, tenant_id: UUID, account_id: UUID, for
 
 
 async def balance_until(db: AsyncSession, account: CashAccount, day: date) -> Decimal:
+    return (await account_totals(db, account, day))["closing"]
+
+
+async def account_totals(db: AsyncSession, account: CashAccount, day: date) -> dict:
     scope = account.tenant_id
     income = await db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(
         Payment.account_id == account.id, Payment.tenant_id == scope, Payment.is_cancelled.is_(False),
@@ -195,7 +199,8 @@ async def balance_until(db: AsyncSession, account: CashAccount, day: date) -> De
         deposit_income(account).where(FinancingDeposit.deposit_date <= day).with_only_columns(FinancingDeposit.amount_bs),
     ).subquery()
     financed = await db.scalar(select(func.sum(amounts.c.amount))) or ZERO
-    return account.opening_balance + income + financed - paid - spent - refunded
+    return {"income": income + financed, "outflow": paid + spent + refunded,
+            "closing": account.opening_balance + income + financed - paid - spent - refunded}
 
 
 async def account_movements(db: AsyncSession, account: CashAccount, limit: int = 300) -> dict:

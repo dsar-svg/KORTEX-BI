@@ -29,14 +29,14 @@ type Summary = {
   gap_loss_binance?: number; rate_change_bcv?: number; rate_change_binance?: number;
 };
 type Installment = {
-  deposit_number: Num; withheld_bs: Num;
+  historical: boolean; historical_deposit?: string | null; deposit_number: Num; withheld_bs: Num;
   id: string; number: number; due_date: string; amount_usd: number; amount_bs: number; paid_date: string | null; paid_bs: Num; expected_usd: number;
   overdue: boolean;
   payment_method: string | null; bank: string | null; reference: string | null; currency: string | null;
   bcv_rate?: number; usd_bcv?: number; differential?: number; margin_bcv?: number; margin_bcv_pct?: Num;
   binance_rate?: number; usd_binance?: number; margin_binance?: number; margin_binance_pct?: Num;
 };
-type Detail = Summary & { installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
+type Detail = Summary & { history_batch?: string | null; installments: Installment[]; lines: { sku: string | null; product_name: string; quantity: number; unit_price: number; unit_cost: number }[] };
 type Listing = {
   sales: Summary[]; totals: Pick<Summary, "price" | "expected_margin" | "exchange_loss_binance" | "pending_usd" | "commission" | "commission_withheld" | "surplus_bs">;
   by_product: DataRow[]; by_provider: DataRow[]; by_month: DataRow[]; rates: { bcv: Num; binance: Num };
@@ -249,7 +249,8 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
           {` · Comisión esperada ${usd(sale.commission)} · Comisión retenida (estimada) ${usd(sale.commission_withheld)}`}
           {sale.surplus_bs > 0 && ` · Sobrante ${bs(sale.surplus_bs)}`}</p></div>
       <div className="flex gap-2">
-        {sale.installments.some(item => item.deposit_number != null)
+        {sale.history_batch ? <small className="text-muted">Importada desde Migración inicial · Lote {sale.history_batch}</small>
+          : sale.installments.some(item => item.deposit_number != null)
           ? <small className="text-muted">Para eliminar la venta, anula primero sus depósitos.</small>
           : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>}
         <Button variant="outline" onClick={onClose}>Cerrar</Button>
@@ -278,6 +279,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         <td className="text-right whitespace-nowrap">{usd(item.amount_usd)}</td>
         {item.paid_date ? <>
           <td className="whitespace-nowrap">{localDate(item.paid_date)}<small className="block text-muted">{item.currency === "USD" ? "En divisas" : bs(item.paid_bs)}</small>
+            {item.historical_deposit && <small className="block font-semibold">Depósito {item.historical_deposit} · Retención {bs(item.withheld_bs)}</small>}
             {item.deposit_number != null && <small className="block font-semibold">{depositLabel(item.deposit_number)}
               {item.withheld_bs != null && (item.withheld_bs < 0 ? ` · Sobrante ${bs(-item.withheld_bs)}` : ` · Retención estimada ${bs(item.withheld_bs)}`)}</small>}
             {item.payment_method && <small className="block text-muted">{[item.payment_method, item.bank, item.reference && `Ref. ${item.reference}`].filter(Boolean).join(" · ")}</small>}</td>
@@ -286,7 +288,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
           <td className="text-right whitespace-nowrap">{usd(item.margin_bcv)} <small className="text-muted">{pct(item.margin_bcv_pct)}</small></td>
           <td className="text-right">{number(item.binance_rate, 2)}</td><td className="text-right">{usd(item.usd_binance)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
-          <td>{item.deposit_number != null ? <small className="text-muted">Anular desde Cobros</small>
+          <td>{item.historical ? <small className="text-muted">Cobro de apertura</small> : item.deposit_number != null ? <small className="text-muted">Anular desde Cobros</small>
             : <Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button>}</td>
         </> : <><td><Button variant={paying === item.id ? "default" : "outline"} disabled={busy} onClick={() => setPaying(item.id)}>Cobrar</Button></td>
           <td colSpan={8} className="text-sm text-muted">Pendiente</td></>}

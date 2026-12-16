@@ -1,16 +1,28 @@
 # Estado actual de KÓRTEX
 
-Última actualización del 15 de diciembre de 2026. Se avanzó en Finanzas, planes y precios, complementos, cotizador y permisos de Pulso.
+Última actualización del 16 de diciembre de 2026. Análisis de Operación e históricos disponible en local sobre la migración 0035.
 
-## Retomar el 16 de diciembre
+## Punto de partida al 16 de diciembre de 2026
 
-**Empezar por la tarea 8 de planes, límites de IA.** Revisar el acceso de Brújula al agente, el conteo mensual por empresa y el límite diario por usuario. Después implementar los paquetes de consultas, el consumo visible en la suscripción y el manejo del error 429. Ver [reglas comerciales](PRECIOS-Y-PLANES.md#8-avance-de-implementación).
+**Próximo desarrollo.** Conectar el agente IA y los resúmenes automáticos a Operación e históricos. Hoy los reportes interactivos y Excel ya usan esos datos, pero las consultas del agente y los envíos automáticos aún usan las fuentes anteriores. Ver [orden de trabajo y criterios de aceptación](PENDIENTES.md#orden-de-trabajo).
 
-Después siguen las ventas históricas, las financiadas, los reportes propios y Fiscal, en ese orden. Las dos plantillas Excel y el importador están especificados en [Pendientes](PENDIENTES.md) y faltan por construir.
+- **IA y planes.** La migración `0034` incorpora conteo, límites, avisos y paquetes. El agente maneja el error 429 del proveedor. Falta verificar el presupuesto en OpenAI.
+- **Conectado.** Estratega usa turnos de media hora entre las 07:00 y las 19:00 más un turno a las 03:00, hora de Caracas. Pulso y Brújula conservan sus intervalos.
+- **Migración inicial.** La migración `0035` incorpora las plantillas v1, vista previa, conciliación y reversión por lote. Ver [flujo y límites](PENDIENTES.md#migración-de-ventas-históricas-y-financiadas).
+- **Reportes.** Pulso, Ventas, Inventario, Finanzas y Clientes incluyen datos propios y ventas históricas. Ventas por origen distingue el ERP de cada sistema importado. El cambio de reportes no requiere otra migración.
 
-En la otra PC, confirmar que el código incluye las migraciones 0032 y 0033 y `backend/scripts/test_plans.py`. Tras preparar el entorno, ejecutar `python -m alembic current` y `python -m unittest scripts.test_plans` desde `backend`, y `npx tsc --noEmit` desde `frontend`.
+**Verificación local.** Pasaron 30 pruebas, TypeScript y la compilación de producción de Next.js con 51 páginas generadas. Los datos fueron de prueba y OpenAI se simuló. Quedan pendientes la revisión visual de las pantallas nuevas, los archivos reales de Treinta y Cashea y la comprobación del despliegue. La base local quedó en `0035`. Antes de usar esta versión en otro entorno, respaldar su base, ejecutar `python -m alembic upgrade head` y comprobar `python -m alembic current` desde `backend`.
 
-Pasaron cuatro pruebas de planes y roles, TypeScript y las comprobaciones de API en una base aislada. Se revisó el cotizador de Pulso y Estratega en Chromium. Falta probar el alta de administradores de Pulso en navegador. El cotizador es informativo. Antes de cobrar, revisar los contratos Pulso con financiadoras previas y definir el método de cobro.
+Para repetir las 30 pruebas con PostgreSQL local, ejecutar desde `backend` en PowerShell con el entorno virtual activo. Las variables habilitan los casos de integración en esquemas temporales.
+
+```powershell
+$env:TEST_AI_LOCAL = '1'
+$env:TEST_SYNC_LOCAL = '1'
+$env:TEST_HISTORY_LOCAL = '1'
+python -m unittest scripts.test_plans scripts.test_agent_usage scripts.test_sync_scheduler scripts.test_history scripts.test_operation_reports
+```
+
+En `frontend`, ejecutar `npx tsc --noEmit` y `npm run build -- --webpack`. Se revisó el cotizador de Pulso y Estratega en Chromium. Falta probar el alta de administradores de Pulso en navegador. El cotizador es informativo. Antes de cobrar, revisar los contratos Pulso con financiadoras previas y definir el método de cobro.
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -23,7 +35,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 3. Pon `DEMO_ENABLED=true` solo si la base es de demostración.
 4. En `backend`, ejecuta:
    - `python -m pip install -e .`
-   - `python -m alembic upgrade head`: la base debe quedar en la migración `0033`.
+   - `python -m alembic upgrade head`: la base debe quedar en la migración `0035`.
    - `python seed.py`
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
@@ -58,7 +70,19 @@ Verificación rápida:
 
 ## Qué está hecho
 
-### Análisis (conectado a ERP: Odoo 17, o carga por Excel)
+### Análisis con datos de Operación
+
+Pulso, Ventas, Inventario, Finanzas y Clientes leen directamente el ERP propio cuando la empresa opera sin una fuente externa publicada. En empresas ERP que también tienen una fuente externa, el administrador puede elegir **KÓRTEX ERP e históricos** en el selector de razón social. Las fuentes se consultan por separado. Conectado y la demo mantienen sus datos publicados.
+
+- Ventas por origen desglosa las notas de entrega confirmadas y cada sistema importado. Las ventas netas excluyen impuestos, aplican descuentos y restan devoluciones y ajustes en su fecha. El ticket usa la cantidad de ventas, sin sumar ajustes. La utilidad bruta descuenta el costo registrado en cada línea. Los históricos en Bs se convierten a USD con la tasa de su documento.
+- Los saldos de apertura solo alimentan cartera. Las condiciones de financiación y liquidaciones históricas no generan otra venta. Las cuotas pendientes se muestran aparte del saldo por cobrar a clientes. Al revertir un lote deja de aparecer en las siguientes consultas.
+- Inventario muestra el saldo actual valorizado y usa las ventas del período para la rotación. Los históricos se asocian por SKU. Un SKU sin ficha figura en ventas como Histórico y no genera stock.
+- Finanzas separa saldos actuales, vencimientos proyectados y movimientos reales del período. El flujo por cuenta incluye saldos iniciales y finales, entradas y salidas en la moneda de la cuenta. La tesorería y las compras globales se muestran al administrador con márgenes y sin filtros de almacén o canal.
+- Las vistas y Excel comparten el cálculo y los permisos. Esta integración cubre los reportes interactivos. El agente y los resúmenes automáticos conservan sus fuentes anteriores.
+
+Para verificar, ejecutar `python -m unittest scripts.test_operation_reports` desde `backend` con `TEST_HISTORY_LOCAL=1` en PostgreSQL local. Las pruebas usan un esquema temporal e incluyen filtros, ventas con IVA y descuentos, devoluciones, cartera, caja, compras, inventario, clientes, separación de fuentes, reversión y lectura de Excel.
+
+### Análisis conectado a Odoo 17 o carga por Excel
 
 - Dashboard, inventario, clientes, planificador de caja y agente de IA.
 - Sincronización automática por plan.
@@ -209,18 +233,18 @@ Verificación rápida:
 | 0031 | Nombres de cuentas de Tesorería de hasta 80 caracteres, el largo del banco en cada cobro. Los nombres más largos se recortan sin repetirse |
 | 0032 | Producto por empresa y usuarios contratados de Estratega. Las empresas anteriores quedan en ERP, con al menos tantos cupos como usuarios existentes en Estratega. |
 | 0033 | Complementos por empresa, canal único y conservación del doble canal existente sin recargo. |
+| 0034 | Consultas del agente y paquetes de IA de Estratega. |
+| 0035 | Lotes de apertura, ventas históricas, base de comisión y tasas de cobros históricos. |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
 ## Siguiente trabajo
 
-### Lo próximo, en orden (15/12/2026)
+### Lo próximo, en orden (16/12/2026)
 
-1. **Finanzas validado en Chromium** a 375 y 1440 px con datos de prueba. Ver el detalle en la crítica de diseño.
-2. **Planes, complementos y precios nuevos.** Ver la sección del mismo nombre; tiene 17 tareas.
-3. **Migrar ventas históricas y financiadas** con plantillas Excel de KÓRTEX, validación y fecha de corte. Ver [Pendientes](PENDIENTES.md).
-4. **Reportes** con los datos propios.
-5. **Fiscal.**
+1. Integrar el agente y los resúmenes con las fuentes de Análisis.
+2. Validar migraciones, reportes y permisos con archivos reales y en navegador. Revisar el presupuesto de OpenAI y los turnos de sincronización al desplegar.
+3. Continuar con Fiscal. El [registro de pendientes](PENDIENTES.md#orden-de-trabajo) detalla las comprobaciones.
 
 ### Fase 0 · Consolidación de caja y financiación
 
@@ -279,7 +303,7 @@ Los módulos existentes de Operación se dan por cerrados tras la revisión inde
 3. ~~Devoluciones~~ — hecho (migración 0024: devolución parcial o total desde la nota de entrega confirmada, con reposición de inventario, IGTF prorrateado, reembolso en caja o saldo a favor aplicable a otras notas del cliente, y anulación de la NC).
 4. ~~Comisiones por vendedor~~ — hecho (migraciones 0025–0028: tabulador por vigencias, margen exacto, instantáneas, devoluciones y anulaciones, recuperación de intentos de Venta rápida). Cuatro rondas de Codex; la última dejó solo hallazgos de bases con datos antiguos, anotados abajo.
 5. **Migración de ventas históricas y financiadas** con plantillas propias antes de reportes.
-6. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Revisar si Análisis lee los datos de Operación o solo los del ERP conectado.
+6. **Reportes básicos con los datos propios:** ventas y utilidad del período, inventario valorizado, cuentas por cobrar y por pagar, flujo de caja. Implementados en Análisis para KÓRTEX ERP. Pendiente validación con archivos reales.
 7. **Fiscal:** factura fiscal (impresora fiscal o imprenta digital SENIAT), libros de compra y venta, retenciones. Las notas de entrega actuales no tienen validez fiscal.
 
 Fuera de alcance por ahora: contabilidad completa (plan de cuentas y asientos).
@@ -371,7 +395,7 @@ Sin revisar: la caja en teléfono, la navegación solo con teclado y el formular
 
 ### Planes, complementos y precios nuevos (en curso)
 
-La primera entrega local incluye catálogo por producto, selección en la consola, tarifas de suscripción e implementación, límite de usuarios de Estratega y precios base en la landing. Conectado tiene acceso a Análisis. El portal desglosa los complementos activos y el total mensual. Faltan el cobro automático y los límites y paquetes de IA. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
+La primera entrega local incluye catálogo por producto, selección en la consola, tarifas de suscripción e implementación, límite de usuarios de Estratega y precios base en la landing. Conectado tiene acceso a Análisis. El portal desglosa los complementos activos y el total mensual. Queda pendiente el cobro automático. El detalle completo está en [PRECIOS-Y-PLANES.md](PRECIOS-Y-PLANES.md); su sección 8 lista lo que falta construir.
 
 - **KÓRTEX ERP** (Operación y Análisis): $105 y $210 al mes, y Estratega a $55 por usuario con mínimo de 8.
 - **KÓRTEX Conectado** (solo Análisis sobre el ERP del cliente): $69, $139 y $249. Solo para Odoo y fuera de la landing.
@@ -387,7 +411,7 @@ Avance por tarea
 
 1. **Hecho.** Producto ERP o Conectado por empresa, catálogos y controles de acceso.
 2. **Operación por plan.** Pulso mantiene las operaciones básicas. Comisiones y selección de FIFO o LIFO requieren Brújula o Estratega.
-3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. Queda pendiente el paquete de IA.
+3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. En Estratega también permite paquetes de IA.
 4. **Canal único.** La consola permite elegir mayor o detal. Quienes ya usaban ambos canales conservan el doble canal sin recargo.
 5. **Almacenes de Pulso.** Uno con canal único y dos con doble canal. Se valida el alta manual, la importación y la reducción de cupos.
 6. **Ventas financiadas.** Pulso ERP con el complemento permite cuotas y depósitos. El análisis de margen y pérdida cambiaria requiere Brújula o Estratega. La migración conserva la operación de Pulso si tenía financiadoras configuradas. Revisar esos contratos antes de facturar porque la estimación incluye $45 mensuales.
@@ -399,13 +423,13 @@ Avance por tarea
    - Contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro.
    - El paquete de IA suma 1,000 consultas al mes.
 
-   Hoy la IA es ilimitada y la API key es de KÓRTEX.
-9. **Errores 429 de OpenAI:** mostrar «intenta en un minuto». Configurar un límite de gasto mensual en OpenAI.
-10. **Sincronización de Conectado en horario laboral:** Estratega cada 30 minutos de 7 a. m. a 7 p. m., más una vez de madrugada. Revisar dónde se programa, porque `sync_minutes` no se usa en el backend.
-11. **Migración histórica y financiada.** Movida al bloque posterior a precios, antes de reportes. Ver [plantillas y criterios](PENDIENTES.md).
+   Con 0034 se cuenta una pregunta respondida, incluso sin datos, sin guardar el texto. Los errores liberan el cupo. Las reservas abandonadas caducan en 15 minutos. El día y el mes siguen la hora de Caracas. El aviso aparece al 80 %. El dueño tiene acceso y puede habilitar gerentes desde Equipo. El cupo se recalcula al cambiar permisos o paquetes, conservando el consumo del mes.
+9. **Errores 429 de OpenAI:** El agente indica que se reintente en un minuto. Falta configurar el presupuesto mensual en OpenAI.
+10. **Implementado en local.** El backend revisa cada minuto las conexiones de Conectado. Pulso mantiene 24 h y Brújula 4 h entre intentos. Estratega usa turnos diarios de media hora desde las 07:00 hasta las 19:00 inclusive, más uno a las 03:00, hora de Caracas.
+11. **Migración histórica y financiada.** Implementada en local. Pendiente validación con exportaciones reales. Ver [plantillas y criterios](PENDIENTES.md).
 12. **Cotizador de implementación.** Implementado como simulación. La importación histórica se cotizará cuando esté disponible.
 13. **Landing.** Precios e implementación actualizados. Complementos publicados. Faltan funciones «próximamente».
-14. **Página `/suscripcion`:** plan y complementos activos disponibles. Falta el uso mensual de IA.
+14. **Página `/suscripcion`:** plan y complementos activos disponibles. Incluye el uso mensual de IA.
 15. **Funciones «próximamente» de Estratega:** consolidado de varias empresas, presupuesto contra lo real, metas por vendedor y por sucursal, y bitácora de cambios.
 16. **Servidor:**
     - backup externo de Postgres desde Coolify a S3, con una prueba de restauración al mes;

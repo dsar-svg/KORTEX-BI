@@ -101,9 +101,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const lockedCustomers = session.tenant?.plan_tier === "pulso";
   const visibleFilters = !operation && !financeDetail && !accountModules.includes(module) && !(module === "clientes" && lockedCustomers);
   const hasDualChannels = session.tenant?.has_dual_sales_channels === true;
+  const mixedReports = !!session.operation_warehouses && ["ventas", "pulso", "clientes", "inventario", "finanzas"].includes(module);
+  const native = mixedReports && filters.company === "operations";
   const company = session.companies.find(({ id }) => String(id) === filters.company);
-  const warehouses = company?.warehouses ?? session.warehouses;
-  const activeFilters = { ...filters, company: company ? filters.company : "",
+  const warehouses = native ? session.operation_warehouses! : company?.warehouses ?? session.warehouses;
+  const activeFilters = { ...filters, company: native || company ? filters.company : "",
     warehouse: warehouses.includes(filters.warehouse) ? filters.warehouse : "", channel: hasDualChannels ? filters.channel : "" as const };
   const displayRole = { superadmin: "Soporte", owner_admin: "Dirección General", area_manager: "Gerencia de Área", sales_rep: "Ejecutivo Comercial" }[session.role];
   const financeTabs = financeLinks.filter(link =>
@@ -221,10 +223,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
                   <Button type="submit">Aplicar período</Button>
                 </form>
               </details>
-              {session.companies.length > 1 && <label className="pill max-w-[230px]"><SolarIcon name="buildings-2" />
+              {(mixedReports || session.companies.length > 1) && <label className="pill max-w-[230px]"><SolarIcon name="buildings-2" />
                 <select className="max-w-[185px] bg-transparent" aria-label="Filtrar por razón social" value={activeFilters.company}
                   onChange={(event) => setFilters({ ...filters, company: event.target.value, warehouse: "" })}>
-                  <option value="">Todas las razones sociales</option>
+                  <option value="">{mixedReports ? "ERP externo · Todas" : "Todas las razones sociales"}</option>
+                  {mixedReports && <option value="operations">KÓRTEX ERP e históricos</option>}
                   {session.companies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                 </select>
               </label>}
@@ -243,7 +246,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
             <span role="status" className={cn("pill", (simulated || status === "healthy") && "border-transparent bg-teal-soft text-[#005049]", !simulated && status === "error" && "border-transparent bg-crimson-soft text-[#920028]", !simulated && status === "syncing" && "border-transparent bg-brand-soft text-primary")}
               title={!simulated && lastSync ? `Última copia publicada: ${new Date(lastSync).toLocaleString("es-VE")}` : undefined}>
               <span className={cn("size-2 rounded-full bg-slate-400", (simulated || status === "healthy") && "bg-teal", !simulated && status === "error" && "bg-crimson", !simulated && status === "syncing" && "bg-primary motion-safe:animate-pulse")} />
-              {syncLabel}
+              {(native || session.native_reports) && module !== "agente" ? "KÓRTEX ERP" : syncLabel}
             </span>
           </div>
         </div>

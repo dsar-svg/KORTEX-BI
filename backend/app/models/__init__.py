@@ -5,6 +5,7 @@ from app.models.financing import (
     ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancedSale, FinancedSaleLine,
     FinancingDeposit, FinancingDepositLine, FinancingProvider,
 )
+from app.models.history import HistoryBatch, HistoryEntry
 from app.models.finance import FinancePayable, FinancePosition, InvoiceReceipt, InvoiceSettlement, VendorSettlement
 from app.models.operations import (Customer, DocumentKind, DocumentStatus, InventoryLayer, InventoryLayerConsumption,
                                      PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock, StockMove, Warehouse)
@@ -17,6 +18,7 @@ from app.models.notifications import NotificationDelivery, NotificationState
 from app.models.unified import InvoiceStatus, UnifiedInvoice, UnifiedInvoiceLine, UnifiedProduct, WarehouseStock
 
 __all__ = [
+    "HistoryBatch", "HistoryEntry",
     "Base", "ERPConnection", "ERPType", "PlanTier", "Role", "SyncLog", "SyncStatus", "Tenant", "User",
     "CommissionPlan", "CommissionRule",
     "InvoiceStatus", "UnifiedInvoice", "UnifiedInvoiceLine", "UnifiedProduct", "WarehouseStock",

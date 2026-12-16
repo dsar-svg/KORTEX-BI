@@ -52,6 +52,7 @@ class SalesChannelConfig(BaseModel):
 
 
 class ContractOptions(SalesChannelConfig):
+    ai_packages: int = Field(default=0, ge=0, le=1000000)
     extra_users: int = Field(default=0, ge=0, le=1000000)
     extra_entities: int = Field(default=0, ge=0, le=1000000)
     financing_enabled: bool = False

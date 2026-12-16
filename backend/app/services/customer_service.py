@@ -2,14 +2,16 @@ from datetime import timedelta
 
 from sqlalchemy import case, distinct, func, select
 
-from app.models import UnifiedInvoice as Invoice, UnifiedInvoiceLine as Line, UnifiedProduct as Product
 from app.services.kpi_service import Analytics, records
 
 
 class Customers(Analytics):
     def profile(self):
+        Invoice, Line, Product, _ = self.models
         last_date = func.max(Invoice.invoice_date)
-        count_year = func.count().filter(Invoice.invoice_date >= self.end - timedelta(days=365))
+        if self.native:
+            last_date = func.coalesce(last_date.filter(Invoice.external_id == "sale"), last_date)
+        count_year = func.count(self.ticket).filter(Invoice.invoice_date >= self.end - timedelta(days=365))
         age = (self.end - last_date).label("days_since_last_purchase")
         return select(
             Invoice.customer_name,
@@ -18,13 +20,14 @@ class Customers(Analytics):
                  ((age > 60) & (count_year >= 2), "at_risk"), else_="cooling").label("status"),
             case((func.count(distinct(Invoice.sales_channel)) == 1, func.min(Invoice.sales_channel))).label("sales_channel"),
             case((func.count(distinct(Invoice.salesperson_name)) == 1, func.min(Invoice.salesperson_name))).label("salesperson_name"),
-        ).where(*self.sales_scope, Invoice.invoice_date <= self.end).group_by(Invoice.customer_name).subquery()
+        ).where(*(self.scope if self.native else self.sales_scope), Invoice.invoice_date <= self.end).group_by(Invoice.customer_name).subquery()
 
     def customer_rows(self, name: str | None = None):
+        Invoice, Line, Product, _ = self.models
         profile = self.profile()
         sales = select(
             Invoice.customer_name, func.sum(Line.subtotal).label("total_purchased"),
-            func.count(distinct(Invoice.id)).label("invoice_count"), func.sum(Line.line_margin).label("total_margin"),
+            func.count(distinct(self.ticket)).label("invoice_count"), func.sum(Line.line_margin).label("total_margin"),
         ).select_from(Invoice).outerjoin(Line, self.line_join).where(*self.sales_period).group_by(Invoice.customer_name).subquery()
         balance = select(Invoice.customer_name, func.sum(Invoice.amount_due).label("open_balance")).where(
             *self.scope, Invoice.invoice_date <= self.end, Invoice.amount_due > 0,
@@ -68,6 +71,7 @@ class Customers(Analytics):
         return {"metrics": summary, "customers": rows, "total": total_rows}
 
     async def detail(self, name):
+        Invoice, Line, Product, _ = self.models
         customer = (await records(self.db, select(self.customer_rows(name))))
         if not customer:
             return None

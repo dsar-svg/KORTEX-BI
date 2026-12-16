@@ -1,5 +1,7 @@
 """Migración inicial: productos con existencia, clientes y saldos por cobrar desde el sistema anterior (Treinta u otro)."""
-from datetime import timedelta
+from datetime import date, timedelta
+from hashlib import sha256
+from uuid import UUID
 from decimal import Decimal
 from typing import Literal
 
@@ -12,7 +14,10 @@ from app.core.plans import tenant_plan
 from app.core.db import get_db
 from app.models import (Customer, DocumentKind, DocumentStatus, FinancingProvider, PaymentMethod, Product, SalesDocument, SalesDocumentLine, Stock,
                         User, Warehouse)
-from app.services import migration
+from starlette.concurrency import run_in_threadpool
+
+from app.models import HistoryBatch, HistoryEntry, Role
+from app.services import history_excel, history_import, migration
 from app.services.documents import DocumentError, lock_tenant, move_stock, next_number
 from app.services.excel_import import key
 from app.services.exchange_rates import RateBook
@@ -194,6 +199,8 @@ async def import_balances(db, tenant, user, content):
     done = set((await db.execute(select(SalesDocument.customer_id, SalesDocument.opening_ref).where(
         SalesDocument.tenant_id == tenant.id, SalesDocument.opening_ref.is_not(None),
         SalesDocument.status != DocumentStatus.CANCELLED))).all())
+    reserved_refs = {key(ref) for ref in await db.scalars(select(HistoryEntry.document).where(
+        HistoryEntry.tenant_id == tenant.id))}
     created = skipped = new_customers = 0
     total = Decimal(0)
     for row in rows:
@@ -210,6 +217,8 @@ async def import_balances(db, tenant, user, content):
         if (customer.id, reference) in done:  # volver a subir el mismo archivo no duplica saldos
             skipped += 1
             continue
+        if key(reference) in reserved_refs:
+            raise ValueError(f"{reference} ya figura en la migración histórica. Revisa la apertura.")
         issued = row.doc_date or today
         rate = book.get("bcv", issued)
         if rate is None and row.currency == "VES":
@@ -238,14 +247,91 @@ async def import_balances(db, tenant, user, content):
 @router.get("/resumen")
 async def summary(context=Depends(access)):
     """Lo que ya hay cargado, para que la pantalla diga qué falta migrar."""
-    _, tenant, db = context
+    user, tenant, db = context
     count = lambda model, *where: db.scalar(select(func.count()).select_from(model).where(model.tenant_id == tenant.id, *where))  # noqa: E731
     real_sales = (SalesDocument.kind == DocumentKind.INVOICE, SalesDocument.status == DocumentStatus.CONFIRMED,
                   or_(SalesDocument.notes.is_(None), SalesDocument.notes.not_like("Saldo inicial · %")))
-    return {"products": await count(Product, Product.sku != OPENING_SKU),
+    return {"history_enabled": user.role == Role.OWNER_ADMIN and not tenant.is_demo,
+            "financing_enabled": tenant.permits_financing, "products": await count(Product, Product.sku != OPENING_SKU),
             "customers": await count(Customer, Customer.name != "Consumidor final"),
             "warehouses": await count(Warehouse), "retail_warehouses": await count(Warehouse, Warehouse.channel == "retail"),
             "providers": await count(FinancingProvider), "sales": await count(SalesDocument, *real_sales),
             "rate_today": (await RateBook.load(db)).get("bcv", business_today()) is not None,
             "opening_balances": await count(SalesDocument, SalesDocument.notes.like("Saldo inicial · %"),
                                             SalesDocument.status == DocumentStatus.CONFIRMED)}
+
+
+HistoryKind = Literal["historicas", "financiadas"]
+
+
+def check_history(user, tenant, kind=None):
+    if user.role != Role.OWNER_ADMIN or tenant.is_demo or not tenant.is_active or tenant.product_type != "erp":
+        raise HTTPException(403, "La migración histórica requiere un administrador de la empresa ERP.")
+    if kind == "financiadas" and not tenant.permits_financing:
+        raise HTTPException(403, "Activa ventas financiadas en tu plan.")
+
+
+@router.get("/historial/plantilla/{kind}")
+async def history_template(kind: HistoryKind, context=Depends(access)):
+    user, tenant, _ = context
+    check_history(user, tenant, kind)
+    return Response(await run_in_threadpool(history_excel.template, kind), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="kortex-{kind}-v1.xlsx"'})
+
+
+@router.post("/historial/{kind}")
+async def history_upload(kind: HistoryKind, request: Request, source: str, cutoff: date,
+                         confirm: str | None = None, context=Depends(access)):
+    user, tenant, db = context
+    check_history(user, tenant, kind)
+    source = " ".join(source.casefold().split())
+    if not source or len(source) > 80 or "\x00" in source or not 1901 <= cutoff.year or cutoff > business_today():
+        raise HTTPException(422, "Indica el sistema de origen y una fecha de corte válida hasta hoy.")
+    content = await request.body()
+    if len(content) > 20 * 1024**2:
+        raise HTTPException(413, "El archivo supera 20 MB.")
+    try:
+        sheets, errors = await run_in_threadpool(history_excel.read, kind, content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if errors:
+        return {"errors": errors}
+    if confirm is not None:
+        await lock_tenant(db, tenant.id)
+        await db.refresh(tenant, with_for_update=True)
+        await db.refresh(user)
+        check_history(user, tenant, kind)
+    fresh, summary, errors = await history_import.reconcile(db, tenant, source, cutoff, kind, sheets)
+    digest = sha256(content).hexdigest()
+    token = history_import.fingerprint(tenant, kind, source, cutoff, digest, fresh)
+    preview = [{"sale": sid, "document": row["Documento"], "customer": row["Cliente"],
+                "total": row["TotalUSD"], "pending": row["SaldoUSD"]} for sid, row, _, _ in fresh[:10]]
+    if confirm is None or errors or not fresh:
+        return {"errors": errors, "summary": summary, "token": token, "preview": preview}
+    if confirm != token:
+        raise HTTPException(409, "Cambió el archivo o la apertura. Repite la vista previa.")
+    batch_id = await history_import.save(db, tenant, user, source, cutoff, kind, digest, fresh, summary)
+    await db.commit()
+    return {"batch_id": batch_id, "summary": summary, "errors": []}
+
+
+@router.get("/historial/lotes")
+async def history_batches(context=Depends(access)):
+    user, tenant, db = context
+    check_history(user, tenant)
+    batches = await db.scalars(select(HistoryBatch).where(HistoryBatch.tenant_id == tenant.id)
+                               .order_by(HistoryBatch.created_at.desc()))
+    return [{k: getattr(b, k) for k in ("id", "source", "kind", "cutoff", "created_at", "reversed_at", "summary")}
+            for b in batches]
+
+
+@router.post("/historial/lotes/{batch_id}/revertir", status_code=204)
+async def reverse_history(batch_id: UUID, context=Depends(access)):
+    user, tenant, db = context
+    check_history(user, tenant)
+    await lock_tenant(db, tenant.id)
+    try:
+        await history_import.reverse(db, tenant, user, batch_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    await db.commit()

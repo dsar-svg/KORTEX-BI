@@ -81,10 +81,11 @@ def ratio(part: Decimal, whole: Decimal) -> Decimal | None:
 
 
 def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: Decimal, sale_date: date,
-           installments: list[Installment], bcv: Rate, binance: Rate, today: date | None = None) -> dict:
+           installments: list[Installment], bcv: Rate, binance: Rate, today: date | None = None,
+           commission_base: Decimal | None = None) -> dict:
     today = today or date.today()
     total_usd = sum((item.amount_usd for item in installments), ZERO)
-    commission = price * commission_pct / 100
+    commission = (price if commission_base is None else commission_base) * commission_pct / 100
     financed = sum((item.amount_usd for item in installments if item.number), ZERO)
     withheld_usd = surplus_bs = ZERO
     rows, totals = [], {"bcv": ZERO, "binance": ZERO, "cost": ZERO, "shortfall": ZERO, "loss": ZERO}

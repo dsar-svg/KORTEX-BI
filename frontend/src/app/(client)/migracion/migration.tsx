@@ -7,10 +7,11 @@ import { Card } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { downloadExcel } from "@/lib/excel-download";
 import { money, number } from "@/lib/utils";
+import { HistoryImport } from "./history";
 import { GettingStarted } from "./getting-started";
 
 type Kind = "productos" | "clientes" | "saldos";
-type Summary = { products: number; customers: number; warehouses: number; opening_balances: number };
+type Summary = { history_enabled: boolean; financing_enabled: boolean; products: number; customers: number; warehouses: number; opening_balances: number };
 type Result = { rows: number; created: number; updated?: number; skipped?: number; stock_changes?: number; new_customers?: number; total_usd?: number };
 
 const steps: { kind: Kind; title: string; detail: string; columns: string; link: { href: string; label: string } }[] = [
@@ -64,7 +65,7 @@ export function MigrationPage() {
       <h2>Migración inicial</h2>
       <p className="text-sm text-muted">Trae lo que tienes en tu sistema actual (Treinta, otro programa o un Excel propio) en tres pasos, en este orden.
         En Treinta, descarga el reporte de inventario y la lista de clientes y deudas en Excel; también sirve copiar los datos a la plantilla de KÓRTEX.
-        Las columnas se reconocen por su nombre, sin importar el orden, y el encabezado puede estar en cualquiera de las primeras 10 filas.</p>
+        En los pasos 1 a 3 las columnas se reconocen por su nombre, sin importar el orden, y el encabezado puede estar en cualquiera de las primeras 10 filas.</p>
       <p className="text-xs text-muted">Formato .xlsx. Si tu sistema exporta .csv, ábrelo en Excel y guárdalo como .xlsx.</p>
     </Card>
     {steps.map((step) => {
@@ -86,5 +87,6 @@ export function MigrationPage() {
         {notice && <p role={notice.error ? "alert" : "status"} className={notice.error ? "notice-error" : "notice-ok"}>{notice.text}</p>}
       </Card>;
     })}
+    {summary?.history_enabled && <HistoryImport financing={summary.financing_enabled} />}
   </main>;
 }

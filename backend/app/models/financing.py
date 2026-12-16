@@ -46,6 +46,7 @@ class FinancedSale(Identity, TenantScoped, Base):
     commission_pct: Mapped[Decimal] = mapped_column(sa.Numeric(6, 3))
     base_rate: Mapped[Decimal] = mapped_column(RATE)
     level: Mapped[str | None] = mapped_column(sa.String(60))  # nivel del cliente en la app al comprar
+    commission_base_usd: Mapped[Decimal | None] = mapped_column(MONEY)
     provider_ref: Mapped[str | None] = mapped_column(sa.String(80))  # número de orden en la financiadora
     created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), server_default=sa.func.now())
 
@@ -128,6 +129,8 @@ class FinancedInstallment(Identity, Base):
     due_date: Mapped[date]
     amount_usd: Mapped[Decimal] = mapped_column(MONEY)  # la cuota se fija en USD; se paga en Bs a la tasa BCV del día
     amount_bs: Mapped[Decimal] = mapped_column(MONEY)
+    historical_rate: Mapped[Decimal | None] = mapped_column(RATE)
+    historical_withheld_bs: Mapped[Decimal | None] = mapped_column(MONEY)
     paid_date: Mapped[date | None]
     paid_bs: Mapped[Decimal | None] = mapped_column(MONEY)
     payment_method: Mapped[str | None] = mapped_column(sa.String(40))

@@ -2,22 +2,23 @@
 
 ## Orden de trabajo
 
-1. Continuar planes y precios por los límites de IA, paquetes de consultas y consumo en la suscripción.
-2. Migrar ventas históricas con la plantilla de KÓRTEX.
-3. Migrar ventas financiadas con su propia plantilla vinculada a las ventas.
-4. Reportes con datos propios, incluidos los históricos importados.
-5. Fiscal.
+1. **Agente IA.** Adaptar las consultas de `backend/app/ai_agent/tools.py` a la fuente elegida en Análisis. Mantener los permisos por empresa, almacén, vendedor y margen. Comparar las respuestas de ventas, utilidad y cartera con los reportes para el mismo período y filtros.
+2. **Resúmenes automáticos.** Revisar `backend/app/services/notification_service.py` y `backend/app/api/n8n_hooks.py`. Validar una empresa sin conector, otra con históricos y otra con fuente externa. Comprobar los importes y permisos de cada destinatario sin enviar mensajes reales durante las pruebas.
+3. **Validación de apertura.** Probar las plantillas v1 con una exportación de Treinta y liquidaciones de Cashea. Comparar ventas por origen, devoluciones, utilidad, saldos y flujo de caja con un cierre real. Repetir la carga y comprobar que se mantiene el mismo resultado.
+4. **Navegador y despliegue.** Verificar alta de administradores Pulso, consumo de IA, carga y reversión, filtros, selector de fuente y Excel. Comprobar la revisión `0035` en el entorno de destino, los turnos de Conectado y el presupuesto mensual de OpenAI.
+5. **Fiscal.** Retomar después de completar la integración y las validaciones anteriores.
 
 ## Migración de ventas históricas y financiadas
 
-Ampliar Migración inicial después de planes y antes de reportes. Ofrecer dos plantillas Excel descargables, versionadas, con instrucciones, ejemplos separados, columnas obligatorias marcadas y listas de valores válidos. Vincular los archivos por empresa, sistema de origen e identificador estable de venta.
+Disponible en local desde la migración `0035`. El administrador de KÓRTEX ERP descarga los archivos en **Migración inicial → 4. Ventas históricas y financiadas**. Los datos deben copiarse a las plantillas v1, sin cambiar los encabezados. Las hojas de ejemplo quedan fuera de la importación. Cada archivo admite 20 MB y hasta 50.000 filas por hoja.
 
-1. **Ventas históricas.** Hasta 12 meses para análisis. Una fila por línea con identificador de línea, documento, fecha y hora, cliente, SKU, almacén, canal, vendedor, cantidad, precio, costo histórico, descuento, impuestos, moneda, tasa y estado. Incluir devoluciones y anulaciones vinculadas al documento original.
-2. **Ventas financiadas.** Incluir también operaciones anteriores que sigan abiertas. Hojas de condiciones, cuotas y liquidaciones. Vincular financiadora, orden, venta, nivel, inicial, comisión y su base, vencimientos, importes en USD, cobros reales con fecha, moneda y tasa, referencias y depósitos con su retención. Admitir un depósito para varias cuotas sin repetir el ingreso.
+1. Define una fecha de corte inclusiva para la empresa. En el paso 3 carga los fiados pendientes con el mismo documento, nombre y saldo USD que en el histórico. Excluye las deudas con financiadoras. La reversión del histórico conserva los saldos del paso 3.
+2. Sube **Ventas** con los últimos doce meses. Repite los datos de cabecera en cada línea. Usa un identificador estable de venta y otro por línea. Para devoluciones y anulaciones indica su propio documento, cantidades positivas e ID original. El histórico guarda la evidencia por línea para reportes, sin alterar inventario, caja ni deuda.
+3. Con financiación habilitada, crea las financiadoras en el sistema. Usa el mismo origen y corte en ambos archivos, incluso si el segundo proviene de otra plataforma. En **Condiciones** usa el mismo ID de venta, total, costo, tasa y saldo USD. Se aceptan operaciones anteriores al período si siguen abiertas. Una cuota cobrada debe estar totalmente cubierta. Para una venta parcialmente cobrada deja sin datos de pago las cuotas pendientes.
+4. En **Cuotas**, la inicial es la cuota 0. Registra el importe bruto cobrado y la retención asignada a cada cuota. En **Liquidaciones** registra cada depósito una sola vez e incluye todas sus cuotas en el mismo lote. El neto debe coincidir con el bruto menos las retenciones. Los cobros históricos no generan movimientos de tesorería. El calendario pendiente alimenta cobros y proyección con la comisión calculada sobre su base.
+5. Revisa la vista previa y los errores por hoja y fila. Solo la confirmación guarda el lote. Una segunda carga omite registros idénticos. Para corregir datos confirmados revierte los lotes dependientes primero. Los cobros operativos, las aplicaciones a saldos y los depósitos vinculados pueden impedir la reversión.
 
-Antes de confirmar, mostrar vista previa, duplicados, errores por hoja y fila y totales por moneda. Conciliar el saldo de cada venta con cuotas, depósitos y saldos de apertura. Permitir corregir y reintentar sin duplicar. Registrar el lote y permitir reversión segura si no hay movimientos dependientes.
-
-Respetar la fecha de corte. Las ventas históricas ya incluidas en la apertura no vuelven a descontar existencias ni a mover caja o generar deuda. Solo los saldos pendientes pasan a cobro y proyección. Validar con archivos reales de Treinta y Cashea, una venta parcialmente pagada y una segunda carga idéntica.
+La suite `python -m unittest scripts.test_history` desde `backend` incluye validaciones de Excel. Activa `TEST_HISTORY_LOCAL=1` para probar además PostgreSQL local en un esquema temporal. Falta la prueba con archivos reales de Treinta y Cashea. Los reportes propios leen `history_entries` de tipo `historicas` y excluyen las condiciones de financiación del total de ventas.
 
 ## Conector Galac (bloqueado: requiere una PC con permisos de administrador)
 

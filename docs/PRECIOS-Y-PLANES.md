@@ -157,7 +157,7 @@ Sin el complemento Mayor y detal, cada empresa elige en el setup un solo canal, 
 |---|---|---|---|
 | Mensual | $69 | $139 | $249 |
 | Anual | $690 | $1,390 | $2,490 |
-| Sincronización | Cada 24 h | Cada 4 h | Cada 30 min en horario laboral (7am a 7pm) y una vez de madrugada |
+| Sincronización | Cada 24 h | Cada 4 h | Cada 30 min de 07:00 a 19:00 y una vez a las 03:00 (Caracas) |
 
 Incluye los mismos reportes, alertas, IA, límites y soporte del plan equivalente de KÓRTEX ERP, pero sin la parte de Operación. La mensualidad es más baja porque el cliente sigue pagando su propio ERP.
 
@@ -337,7 +337,7 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
 
 1. **Tipo de producto por empresa: ERP o Conectado.** Implementado con un catálogo por producto en `plans.py`.
 2. **Operación por plan.** Pulso mantiene las operaciones básicas. Comisiones y selección de FIFO o LIFO requieren Brújula o Estratega.
-3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. Queda pendiente el paquete de IA.
+3. **Complementos por empresa.** La consola configura usuarios y razones sociales adicionales, financiación de Pulso ERP y doble canal. En Estratega también permite paquetes de IA.
 4. **Canal único.** La consola permite elegir mayor o detal. Quienes ya usaban ambos canales conservan el doble canal sin recargo.
 5. **Almacenes de Pulso.** Uno con canal único y dos con doble canal. Se valida el alta manual, la importación y la reducción de cupos.
 6. **Ventas financiadas.** Pulso ERP con el complemento permite cuotas y depósitos. El análisis de margen y pérdida cambiaria requiere Brújula o Estratega. La migración conserva la operación de Pulso si tenía financiadoras configuradas. Revisar esos contratos antes de facturar porque la estimación incluye $45 mensuales.
@@ -349,15 +349,17 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
    - Brújula: 100 consultas al mes para la empresa.
    - Estratega: el administrador elige qué usuarios tienen acceso al agente. La empresa recibe 200 consultas al mes por cada usuario con acceso, sumadas para todos.
    - En los dos planes, un máximo de 100 consultas por usuario al día.
-   - Hay que contar las consultas, avisar cuando falte poco y bloquear con un mensaje claro al llegar al tope. El paquete de 1,000 consultas suma al tope del mes.
+   - El agente muestra el consumo, avisa al 80 % y bloquea nuevas consultas al llegar al tope. Cada paquete de Estratega suma 1.000 consultas al mes.
 
-   Hoy la IA es ilimitada y sin conteo, y el acceso al agente depende solo del módulo `agente` del plan.
+   Con 0034 se cuenta una pregunta respondida, incluso sin datos, sin guardar el texto. Los errores liberan el cupo. Las reservas abandonadas caducan en 15 minutos. El día y el mes siguen la hora de Caracas. El aviso aparece al 80 %. El dueño tiene acceso y puede habilitar gerentes desde Equipo. El cupo se recalcula al cambiar permisos o paquetes, conservando el consumo del mes.
 9. **Estratega ERP por usuario** (cotización y límite implementados): $55 por usuario al mes, con un mínimo de 8. El límite de usuarios de Estratega pasa a ser los usuarios pagados, y no "ilimitados". El cotizador de setup suma $50 por cada usuario por encima de 10.
-10. **Manejo de errores 429 de OpenAI.** Mostrar "intenta en un minuto" en vez de un error genérico. Configurar un límite de gasto mensual en la cuenta de OpenAI.
+10. **Manejo de errores 429 de OpenAI.** El agente indica que se reintente en un minuto. Falta configurar el presupuesto mensual en OpenAI.
 
 ### C. KÓRTEX Conectado
 
-11. **Sincronización en horario laboral para Estratega.** Cada 30 minutos de 7am a 7pm y una vez de madrugada. Verificar dónde se programa hoy la sincronización (¿n8n o el backend?): `sync_minutes` no se usa en el backend.
+11. **Implementado en local.** El backend revisa cada minuto las conexiones de Conectado. Pulso mantiene 24 h y Brújula 4 h entre intentos. Estratega usa turnos diarios de media hora desde las 07:00 hasta las 19:00 inclusive, más uno a las 03:00, hora de Caracas.
+
+   El turno de cierre admite arranques hasta antes de las 19:05 y el nocturno hasta antes de las 03:30. El último intento registrado, incluso fallido, cubre el turno. No se acumulan turnos perdidos. Se requiere una primera sincronización manual exitosa y razones sociales seleccionadas. Soporte puede sincronizar manualmente a cualquier hora. Solo Odoo 17 admite sincronización automática.
 
 ### D. Funciones de Estratega anunciadas como "próximamente"
 
@@ -374,7 +376,7 @@ Lo que ya está anotado en `docs/ESTADO-ACTUAL.md` no se repite aquí: Reportes 
 ### F. Landing y portal
 
 18. **Landing.** Tarifas ERP, complementos e implementación publicados en la versión local. Falta identificar las funciones próximas.
-19. **Página de suscripción del cliente** (`/suscripcion`): muestra el plan y los complementos activos. Falta el consumo mensual de IA.
+19. **Página de suscripción del cliente** (`/suscripcion`): muestra el plan y los complementos activos. Incluye el consumo mensual de IA.
 
 ### G. Operación del servidor
 

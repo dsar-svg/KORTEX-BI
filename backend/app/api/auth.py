@@ -11,6 +11,7 @@ from app.core.security import DUMMY_PASSWORD_HASH, issue_token, passwords
 from app.models import Role, Tenant, UnifiedInvoice, User, WarehouseStock
 from app.schemas.accounts import ChangePassword, Login
 from app.services.sync_service import tenant_sync_status
+from app.services.operation_reports import native_source, warehouse_names
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -77,7 +78,13 @@ async def me(user: User = Depends(authenticated_user), db: AsyncSession = Depend
             *report_predicates(WarehouseStock, user, ids))
         warehouse_query = union(invoices, inventory) if user.role == Role.OWNER_ADMIN or "inventario" in response["modules"] else invoices.distinct()
         warehouses = (await db.execute(warehouse_query)).all()
-        response["warehouses"] = sorted({name for _, name in warehouses})
+        if await native_source(db, tenant):
+            response["native_reports"] = True
+            response["warehouses"] = await warehouse_names(db, tenant, user)
+        else:
+            response["warehouses"] = sorted({name for _, name in warehouses})
+            if tenant.product_type == "erp" and not tenant.is_demo and user.role == Role.OWNER_ADMIN:
+                response["operation_warehouses"] = await warehouse_names(db, tenant, user)
         response["companies"] = [{"id": item["id"], "name": item["name"],
                                   "warehouses": sorted(name for cid, name in warehouses if cid == item["id"])}
                                  for item in tenant.erp_companies if item["id"] in ids]
