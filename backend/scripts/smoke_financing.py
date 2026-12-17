@@ -197,10 +197,32 @@ def frozen_margin():
               and summary["margin_binance"] == 10, summary)
 
 
-def login_member(client, role, modules):
+TEAM_BACKUPS: dict[str, dict] = {}
+
+
+def member_password(slug):
+    if os.environ.get("KORTEX_SMOKE_MEMBER_PASSWORD"):
+        return os.environ["KORTEX_SMOKE_MEMBER_PASSWORD"]
+    import hashlib
+    import tempfile
+    key = hashlib.sha256(API.encode()).hexdigest()[:10]
+    secret_file = Path(tempfile.gettempdir()) / f"kortex-smoke-{key}-{slug}.txt"
+    if secret_file.exists():
+        return secret_file.read_text().strip()
+    secret = uuid.uuid4().hex + "A1!"
+    secret_file.write_text(secret)
+    return secret
+
+
+def login_member(client, role, modules, slug=None):
+    from urllib.parse import urlparse
+    host = urlparse(API).hostname or ""
+    if host not in ("localhost", "127.0.0.1") and os.environ.get("KORTEX_SMOKE_ALLOW_TEAM") != "1":
+        check(f"entorno local para crear {role}", False, f"API={API} (define KORTEX_SMOKE_ALLOW_TEAM=1 solo en pruebas)")
+        return None
     companies = c.get("/auth/me").json().get("companies", [])
-    slug = "cobranzas" if role == "area_manager" else "vendedor"
-    credentials = {"email": f"finanzas-{slug}@demo.kortex.invalid", "password": f"Finanzas-{slug}-1234!"}
+    slug = slug or ("cobranzas" if role == "area_manager" else "vendedor")
+    credentials = {"email": f"finanzas-{slug}@demo.kortex.invalid", "password": member_password(slug)}
     member = {**credentials, "full_name": f"Prueba {role}", "role": role, "allowed_modules": modules,
               "can_view_margins": False, "company_warehouses": {str(row["id"]): [] for row in companies} or None}
     if role == "sales_rep":
@@ -213,6 +235,12 @@ def login_member(client, role, modules):
         check(f"crear o reutilizar {role}", existing is not None, f"{created.status_code} {created.text[:200]}")
         if existing is None:
             return None
+        if not client.post("/auth/login", json=credentials).is_success:
+            check(f"credenciales propias de {role} antes de modificar", False)
+            return None
+        if existing["id"] not in TEAM_BACKUPS:
+            TEAM_BACKUPS[existing["id"]] = {key: existing.get(key) for key in (
+                "full_name", "role", "allowed_modules", "allowed_warehouses", "can_view_margins", "company_warehouses", "erp_salesperson_name")}
         updated = c.patch(f"/team/{existing['id']}", json={key: value for key, value in member.items() if key not in ("email", "password")})
         check(f"actualizar permisos de {role}", updated.status_code == 200, updated.text[:200])
         user = existing
@@ -220,7 +248,92 @@ def login_member(client, role, modules):
     return user
 
 
-def statement_exports(collections):
+def restore_members():
+    members = {row["id"]: row for row in c.get("/team").json()}
+    for member_id, config in TEAM_BACKUPS.items():
+        if member_id in members and all(members[member_id].get(k) == v for k, v in config.items()):
+            continue
+        ok(c.patch(f"/team/{member_id}", json=config), "restaurar permisos originales del usuario de prueba")
+
+
+def set_legacy_installment(installment_id, **fields):
+    """Simula el almacenamiento anterior a 0029 o los cobros congelados de una migración."""
+    import asyncio
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from sqlalchemy import update
+        from app.core.db import Session, engine
+        from app.models import FinancedInstallment
+    finally:
+        sys.path.pop(0)
+
+    async def run():
+        async with Session() as db:
+            await db.execute(update(FinancedInstallment).where(FinancedInstallment.id == installment_id).values(**fields))
+            await db.commit()
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def link_historical_entry(sale_id):
+    """Crea la entrada historicas vinculada con una línea de 3.000 × (1/30) USD y su lote de financiación."""
+    import asyncio
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from sqlalchemy import select
+        from app.core.db import Session, engine
+        from app.models import FinancedSale, HistoryBatch, HistoryEntry, Tenant, User
+    finally:
+        sys.path.pop(0)
+
+    async def run():
+        async with Session() as db:
+            sale = await db.get(FinancedSale, sale_id)
+            tenant = await db.get(Tenant, sale.tenant_id)
+            admin = await db.scalar(select(User.id).where(User.tenant_id == tenant.id).limit(1))
+            batch_id = uuid.uuid4()
+            db.add(HistoryBatch(id=batch_id, tenant_id=tenant.id, kind="financiadas", source="Smoke", cutoff=date.today(),
+                                digest="smoke", author=admin, summary={}))
+            db.add(HistoryEntry(tenant_id=tenant.id, batch_id=batch_id, source="Smoke", kind="historicas", external_id=f"HIST-{RUN}",
+                                document=sale.reference or "LEG-1", sale_date=sale.sale_date,
+                                data={"Fecha": TODAY, "Documento": "LEG-1", "Cliente": sale.customer_name, "Financiada": "SI", "Estado": "VENTA",
+                                      "Moneda": "VES", "Tasa": "30", "TotalUSD": "100.00", "CostoUSD": "70.00", "SaldoUSD": "80.00",
+                                      "lines": [{"Venta": f"HIST-{RUN}", "Linea": "1", "SKU": "H-3000", "Cantidad": "3000", "Precio": "1",
+                                                 "Costo": "0.7", "Descuento": "0", "Impuesto": "0", "Moneda": "VES", "Tasa": "30"}]}))
+            db.add(HistoryEntry(tenant_id=tenant.id, batch_id=batch_id, source="Smoke", kind="financiadas", external_id=f"HIST-{RUN}",
+                                document=sale.reference or "LEG-1", sale_date=sale.sale_date, financed_id=sale.id,
+                                data={"quotas": []}))
+            await db.commit()
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def unlink_historical_entry(sale_id):
+    import asyncio
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from sqlalchemy import delete, select
+        from app.core.db import Session, engine
+        from app.models import HistoryBatch, HistoryEntry
+    finally:
+        sys.path.pop(0)
+
+    async def run():
+        async with Session() as db:
+            entry = await db.scalar(select(HistoryEntry).where(HistoryEntry.financed_id == sale_id, HistoryEntry.source == "Smoke"))
+            if entry:
+                batch_id = entry.batch_id
+                await db.execute(delete(HistoryEntry).where(HistoryEntry.batch_id == batch_id))
+                await db.execute(delete(HistoryBatch).where(HistoryBatch.id == batch_id))
+                await db.commit()
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def statement_exports(collections, no_margins):
     print("Estado de cuenta de la venta financiada")
     mixed_sale = ok(c.post("/facturacion/venta-rapida", json={
         "warehouse_id": store, "customer_id": customer["id"], "lines": [{"product_id": product["id"], "quantity": 2}],
@@ -284,10 +397,18 @@ def statement_exports(collections):
         check("el XLSX incluye las secciones, el IGTF separado y los totales como números",
               "PRODUCTOS VENDIDOS" in values and "CALENDARIO DE CUOTAS" in values and "IGTF (3%)" in values
               and 200 in values and 4 in values, values[:20])
-    part2 = c.post("/financiamiento/exportar", json=printable(filename="estado-financiado-parte-2-de-2", totals=[]))
-    check("la parte 2 se exporta sin totales repetidos", part2.status_code == 200 and 'parte-2-de-2.xlsx' in part2.headers.get("Content-Disposition", ""))
-    check("exportar exige permiso de márgenes", collections.post("/financiamiento/exportar", json=printable()).status_code == 403)
-    check("detalle de venta exige permiso de márgenes", collections.get(path).status_code == 403)
+    part2_rows = [["CALENDARIO DE CUOTAS", "", "", "", "", ""], ["Cuota 4", "Pendiente", TODAY, "$46,66", "—", "Pendiente"]]
+    part2 = c.post("/financiamiento/exportar", json=printable(rows=part2_rows, filename="estado-financiado-parte-2-de-2", totals=[]))
+    check("la parte 2 se exporta con otras filas y sin totales repetidos",
+          part2.status_code == 200 and 'parte-2-de-2.xlsx' in part2.headers.get("Content-Disposition", "")
+          and "Cuota 4" in [cell.value for row in load_workbook(BytesIO(part2.content)).active.iter_rows() for cell in row])
+    check("exportar exige permiso de márgenes aunque tenga módulo Finanzas",
+          no_margins.post("/financiamiento/exportar", json=printable()).status_code == 403)
+    check("detalle de venta exige permiso de márgenes aunque tenga módulo Finanzas", no_margins.get(path).status_code == 403)
+    check("exportar rechaza bloques cuya celda combinada supera 500 caracteres",
+          c.post("/financiamiento/exportar", json=printable(blocks=[{"label": "Largo", "lines": ["A" * 200] * 3}])).status_code == 422)
+    check("exportar rechaza notas de más de 500 caracteres",
+          c.post("/financiamiento/exportar", json=printable(notes="N" * 501)).status_code == 422)
     check("exportar rechaza filas con ancho distinto a columnas",
           c.post("/financiamiento/exportar", json=printable(rows=[["Solo una celda"]])).status_code == 422)
     check("exportar rechaza caracteres de control",
@@ -302,6 +423,63 @@ def statement_exports(collections):
     ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][1]['id']}", json={"paid_date": None}), "deshacer la cuota directa mixta")
     ok(c.patch(f"/financiamiento/cuotas/{detail['installments'][0]['id']}", json={"paid_date": None}), "deshacer la inicial mixta")
     ok(c.post(f"/facturacion/documentos/{doc_id}/anular"), "anular la venta rápida mixta")
+
+    reversed_sale = ok(c.post("/facturacion/venta-rapida", json={
+        "warehouse_id": store, "customer_id": customer["id"], "lines": [{"product_id": product["id"], "quantity": 2}],
+        "provider_id": provider["id"], "rate": rate,
+        "payments": [{"currency": "VES", "method": "Pago móvil", "amount": round(30 * rate, 2), "bank": f"Banco F{RUN}", "reference": "PM-1"},
+                     {"currency": "USD", "method": "Zelle", "amount": 30, "bank": f"USD {RUN}", "reference": "Z-2"}],
+        "financing": {"level": "Nivel 1 · Semilla", "down_payment": 60, "installments": 3},
+    }), "venta rápida con inicial mixta en orden VES→USD")
+    rev_detail = ok(c.get(f"/financiamiento/ventas/{reversed_sale['financed_sale_id']}"), "detalle de inicial mixta VES→USD")
+    rev_parts = rev_detail["installments"][0]["payments"]
+    check("cuando el Bs va primero no duplica la inicial en Bs y cada parte conserva su importe",
+          rev_parts[0]["currency"] == "VES" and rev_parts[0]["amount"] == round(30 * rate, 2)
+          and rev_parts[1]["currency"] == "USD" and rev_parts[1]["amount"] == 30
+          and rev_detail["gross_bs_total"] == round(30 * rate, 2), (rev_parts, rev_detail["gross_bs_total"]))
+    ok(c.patch(f"/financiamiento/cuotas/{rev_detail['installments'][0]['id']}", json={"paid_date": None}), "deshacer la inicial mixta VES→USD")
+    ok(c.post(f"/facturacion/documentos/{reversed_sale['id']}/anular"), "anular la venta mixta VES→USD")
+
+    # Cuota pre-0029 (Zelle guardado como VES con equivalente en Bs) y migrada en USD vs. VES con sobrante.
+    legacy = ok(c.post("/financiamiento/ventas", json={
+        "provider_id": provider["id"], "customer_name": f"Legado {RUN}", "sale_date": TODAY, "down_payment": 20, "installments": 3,
+        "lines": [{"product_name": "Equipo", "quantity": 1, "unit_price": 100, "unit_cost": 70}]}), "venta para cuotas antiguas e históricas")
+    legacy_path = f"/financiamiento/ventas/{legacy['id']}"
+    legacy_detail = c.get(legacy_path).json()
+    old_zelle = legacy_detail["installments"][0]
+    ok(c.patch(f"/financiamiento/cuotas/{old_zelle['id']}", json={"paid_date": TODAY, "payment_method": "Zelle", "bank": f"USD {RUN}"}),
+       "cobrar inicial en Zelle")
+    paid_bs = c.get(legacy_path).json()["installments"][0]["paid_bs"]
+    set_legacy_installment(old_zelle["id"], currency="VES", paid_amount=paid_bs)
+    reconstructed = c.get(legacy_path).json()
+    part = reconstructed["installments"][0]["payments"][0]
+    check("Zelle anterior a 0029 se reconstruye en USD y no cuenta como efectivo en Bs",
+          part["currency"] == "USD" and part["amount"] == 20 and part["reconstructed"] is True
+          and reconstructed["gross_bs_total"] == 0, part)
+    q1, q2 = legacy_detail["installments"][1], legacy_detail["installments"][2]
+    for qid, moneda in [(q1["id"], "USD"), (q2["id"], "VES")]:
+        ok(c.patch(f"/financiamiento/cuotas/{qid}", json={"paid_date": TODAY, "payment_method": "Zelle" if moneda == "USD" else "Pago móvil",
+                                                         "bank": f"USD {RUN}" if moneda == "USD" else f"Banco F{RUN}"}),
+           f"cobrar cuota histórica en {moneda}")
+    q2_bs = c.get(legacy_path).json()["installments"][2]["paid_bs"]
+    set_legacy_installment(q1["id"], historical_rate=rate, currency="USD", paid_amount=23.33, paid_bs=round(23.33 * rate, 2))
+    set_legacy_installment(q2["id"], historical_rate=rate, currency="VES", paid_amount=q2_bs, historical_withheld_bs=-50)
+    hist = ok(c.get(legacy_path), "detalle con cuotas históricas en USD y VES")
+    check("el histórico en USD no suma Bs ficticios y el sobrante en VES aumenta el neto",
+          hist["gross_bs_total"] == q2_bs and hist["net_bs_received"] == round(q2_bs + 50, 2)
+          and hist["surplus_bs"] == 50, (hist["gross_bs_total"], q2_bs, hist["net_bs_received"], hist["surplus_bs"]))
+    link_historical_entry(legacy["id"])
+    recovered = ok(c.get(legacy_path), "detalle vinculado a la venta histórica")
+    check("recupera el desglose real de 3.000 × (1/30) USD sin caer en saldo de apertura",
+          recovered["products"] == [{"sku": "H-3000", "product_name": "H-3000", "quantity": 3000, "unit_price": 1 / 30,
+                                     "amount_usd": 100, "unit_cost": 0.0233}], recovered["products"])
+    unlink_historical_entry(legacy["id"])
+    set_legacy_installment(q1["id"], historical_rate=None, historical_withheld_bs=None)
+    set_legacy_installment(q2["id"], historical_rate=None, historical_withheld_bs=None)
+    for item in (q1, q2):
+        ok(c.patch(f"/financiamiento/cuotas/{item['id']}", json={"paid_date": None}), "deshacer cuota legada")
+    ok(c.patch(f"/financiamiento/cuotas/{old_zelle['id']}", json={"paid_date": None}), "deshacer Zelle legado")
+    ok(c.delete(legacy_path), "eliminar venta de prueba legada")
 
 
 def reduced(response, label):
@@ -321,11 +499,7 @@ def reduced(response, label):
     return data
 
 
-def deposits(collections, seller):
-    collector = login_member(collections, "area_manager", ["facturacion"])
-    vendor = login_member(seller, "sales_rep", ["finanzas"])
-    if not collector or not vendor:
-        return
+def deposits(collections, seller, collector, vendor):
     name = f"Banco depósitos {RUN}".ljust(80, "X")
     refused(c.post("/tesoreria/cuentas", json={"name": name + "X", "kind": "bank", "currency": "VES"}),
             "nombre de cuenta de 81 caracteres rechazado: no cabría en el banco de un cobro")
@@ -417,10 +591,11 @@ def deposits(collections, seller):
     check("tampoco se cobra individualmente una cuota en depósito", repay.status_code == 409, repay.text)
     check("no se borra una venta con depósito activo", c.delete(path).status_code == 409)
     reason = {"reason": f"Corrección {RUN}"}
-    for endpoint, payload in [("/depositos", None), ("/depositos/opciones", None), (pending, None), (url, None),
-                              ("/depositos/vista-previa", preview), ("/depositos", body), (url + "/anular", reason)]:
-        response = seller.get(endpoint) if payload is None else seller.post(endpoint, json=payload)
-        check(f"vendedor bloqueado en {response.request.method} {endpoint}", response.status_code == 403, response.status_code)
+    if vendor is not None:
+        for endpoint, payload in [("/depositos", None), ("/depositos/opciones", None), (pending, None), (url, None),
+                                  ("/depositos/vista-previa", preview), ("/depositos", body), (url + "/anular", reason)]:
+            response = seller.get(endpoint) if payload is None else seller.post(endpoint, json=payload)
+            check(f"vendedor bloqueado en {response.request.method} {endpoint}", response.status_code == 403, response.status_code)
     visible = reduced(collections.get(url), "detalle activo")
     check("cobranzas ve las dos cuotas", sorted(row["number"] for row in visible.get("installments", [])) == [1, 2])
     check("anular exige motivo", c.post(url + "/anular", json={"reason": "  "}).status_code == 422)
@@ -492,10 +667,16 @@ def deposits(collections, seller):
 
 print("Depósitos")
 frozen_margin()
-with httpx.Client(base_url=API, timeout=120) as collections, httpx.Client(base_url=API, timeout=120) as seller:
-    login_member(collections, "area_manager", ["facturacion"])
-    statement_exports(collections)
-    deposits(collections, seller)
+try:
+    with (httpx.Client(base_url=API, timeout=120) as collections, httpx.Client(base_url=API, timeout=120) as seller,
+          httpx.Client(base_url=API, timeout=120) as no_margins):
+        collector = login_member(collections, "area_manager", ["facturacion"])
+        login_member(no_margins, "area_manager", ["finanzas"], slug="sin-margenes")
+        vendor = login_member(seller, "sales_rep", ["finanzas"])
+        statement_exports(collections, no_margins)
+        deposits(collections, seller, collector, vendor)
+finally:
+    restore_members()
 
 print("\nTodo bien." if not failures else f"\n{len(failures)} fallas: {failures}")
 sys.exit(1 if failures else 0)

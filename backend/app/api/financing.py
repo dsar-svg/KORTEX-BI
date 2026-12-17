@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access import business_today, current_user, require_module, require_superadmin
 from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancingDeposit,
-                        FinancedSale, FinancedSaleLine, FinancingProvider, Role,
+                        FinancedSale, FinancedSaleLine, FinancingProvider, Product, Role,
                         SalesDocument, Tenant, User)
 from app.services.document_excel import CONTROL_CHARS, MAX_CELL_CHARS, MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, build as build_excel
 from app.services.deposits import expected_commissions
@@ -279,42 +279,57 @@ async def sale_detail(sale_id: UUID, context=Depends(analysis_access)):
         historical_deposits = {int(q["Numero"]): q["Deposito"] for q in origin.data["quotas"]}
 
     igtf_usd = parts.get("igtf", {}).get(sale.id, Decimal(0))
+    stored_by_id = {item.id: item for item in installments[sale.id]}
     installment_rows = []
     gross_bs_total, net_bs_received = Decimal(0), Decimal(0)
     for row in result["installments"]:
-        item = next(i for i in installments[sale.id] if i.id == row["id"])
+        item = stored_by_id[row["id"]]
         if historical_deposits:
             row["historical_deposit"] = historical_deposits.get(row["number"])
         payments = []
-        direct_ves = Decimal(0)
         if item.paid_date is not None:
-            currency = "USD" if item.payment_method in USD_METHODS else (item.currency or "VES")
-            amount = item.paid_amount
-            if amount is None:
-                amount = row.get("usd_bcv") if currency == "USD" else (item.paid_bs or Decimal(0))
-            payments.append({"currency": currency, "amount": amount, "amount_usd": amount if currency == "USD" else amount / (row.get("bcv_rate") or 1),
-                             "method": item.payment_method, "bank": item.bank, "reference": item.reference,
-                             "reconstructed": item.paid_amount is None})
+            stored_currency = item.currency or "VES"
+            currency = "USD" if item.payment_method in USD_METHODS else stored_currency
+            bcv_rate = row.get("bcv_rate")
             if item.deposit_id is not None:
                 # Cuota liquidada en depósito: el bruto asignado se cuenta una sola vez, nunca como pago directo.
-                gross = item.paid_bs or amount
+                gross = item.paid_bs or Decimal(0)
                 withheld = item.withheld_bs or Decimal(0)
                 gross_bs_total += gross
                 net_bs_received += gross - withheld
-            elif item.historical_rate is not None and item.paid_bs is not None:
-                gross = item.paid_bs
-                withheld = item.historical_withheld_bs or Decimal(0)
-                gross_bs_total += gross
-                net_bs_received += gross - withheld
+                payments.append({"currency": "VES", "amount": gross, "amount_usd": row.get("usd_bcv"),
+                                 "method": item.payment_method, "bank": item.bank, "reference": item.reference,
+                                 "reconstructed": item.paid_bs is None})
+            elif item.historical_rate is not None:
+                # En la migración, paid_bs de un cobro en USD es solo su equivalente: no hubo efectivo en Bs.
+                amount = item.paid_amount if currency == "USD" else (item.paid_bs or Decimal(0))
+                payments.append({"currency": currency, "amount": amount,
+                                 "amount_usd": amount if currency == "USD" else (amount / bcv_rate if bcv_rate else None),
+                                 "method": item.payment_method, "bank": item.bank, "reference": item.reference,
+                                 "reconstructed": item.paid_amount is None})
+                if currency == "VES":
+                    withheld = item.historical_withheld_bs or Decimal(0)
+                    gross_bs_total += amount
+                    net_bs_received += amount - withheld
             else:
-                direct_ves = sum((p["amount"] for p in payments if p["currency"] == "VES"), Decimal(0))
-                gross_bs_total += direct_ves
-                net_bs_received += direct_ves
+                # En cobros mixtos paid_amount es solo la primera parte (paid_bs es toda la inicial en Bs).
+                # Antes de 0029 un cobro en divisas guardaba currency='VES' y paid_amount en Bs: se reconstruye desde usd_bcv.
+                legacy_equivalent = stored_currency != currency
+                if currency == "USD":
+                    amount = row.get("usd_bcv") if legacy_equivalent else item.paid_amount
+                    amount_usd = row.get("usd_bcv")
+                else:
+                    amount = item.paid_amount if not legacy_equivalent and item.paid_amount is not None else (item.paid_bs or Decimal(0))
+                    amount_usd = amount / bcv_rate if bcv_rate else None
+                    gross_bs_total += amount
+                    net_bs_received += amount
+                payments.append({"currency": currency, "amount": amount, "amount_usd": amount_usd,
+                                 "method": item.payment_method, "bank": item.bank, "reference": item.reference,
+                                 "reconstructed": legacy_equivalent or item.paid_amount is None})
             for part in parts.get(item.id, []):
                 payments.append({"currency": part.currency, "amount": part.amount, "amount_usd": part.amount_usd,
                                  "method": part.payment_method, "bank": part.bank, "reference": part.reference, "reconstructed": False})
                 if part.currency == "VES":
-                    direct_ves += part.amount
                     gross_bs_total += part.amount
                     net_bs_received += part.amount
         row["payments"] = payments
@@ -323,9 +338,28 @@ async def sale_detail(sale_id: UUID, context=Depends(analysis_access)):
     sale_lines = lines[sale.id]
     products = [{key: getattr(line, key) for key in ("sku", "product_name", "quantity", "unit_price", "unit_cost")}
                 for line in sale_lines]
-    if origin and len(products) == 1 and (products[0]["product_name"] or "").startswith("Apertura"):
-        products[0]["product_name"] = f"Saldo de apertura financiado · {sale.reference or sale.customer_name}"
-        products[0]["is_opening_balance"] = True
+    if origin:
+        historical = await db.scalar(select(HistoryEntry).where(
+            HistoryEntry.tenant_id == tenant.id, HistoryEntry.source == origin.source,
+            HistoryEntry.kind == "historicas", HistoryEntry.external_id == origin.external_id))
+        recovered = []
+        if historical and historical.data.get("lines"):
+            skus = {entry["SKU"] for entry in historical.data["lines"] if entry.get("SKU")}
+            catalog = {p.sku: p.name for p in await db.scalars(
+                select(Product).where(Product.tenant_id == tenant.id, Product.sku.in_(skus)))} if skus else {}
+            for entry in historical.data["lines"]:
+                qty = Decimal(str(entry["Cantidad"]))
+                rate = Decimal(str(entry["Tasa"])) if entry["Moneda"] == "VES" else Decimal(1)
+                net_price = (Decimal(str(entry["Precio"])) * qty - Decimal(str(entry["Descuento"]))
+                             + Decimal(str(entry["Impuesto"]))) / qty / rate
+                recovered.append({"sku": entry.get("SKU"), "product_name": catalog.get(entry.get("SKU")) or entry.get("SKU") or "Producto",
+                                  "quantity": qty, "unit_price": net_price, "amount_usd": money(net_price * qty),
+                                  "unit_cost": (Decimal(str(entry["Costo"])) / rate).quantize(Decimal("0.0001"))})
+        if recovered and abs(sum(p["quantity"] * p["unit_price"] for p in recovered) - result["summary"]["price"]) <= Decimal("0.05"):
+            products = recovered
+        elif len(products) == 1 and (products[0]["product_name"] or "").startswith("Apertura"):
+            products[0]["product_name"] = f"Saldo de apertura financiado · {sale.reference or sale.customer_name}"
+            products[0]["is_opening_balance"] = True
 
     summary = result["summary"]
     return {**sale_data(sale, names.get(sale.provider_id, "—"), summary), "installments": installment_rows,
@@ -344,7 +378,7 @@ class StatementColumn(BaseModel):
 
 class StatementBlock(BaseModel):
     label: str = Field(max_length=80)
-    lines: list[str] = Field(max_length=12)
+    lines: list[Annotated[str, StringConstraints(max_length=200)]] = Field(max_length=6)
 
 
 class StatementTotal(BaseModel):
@@ -363,7 +397,7 @@ class StatementPrintable(BaseModel):
     columns: list[StatementColumn] = Field(min_length=1, max_length=12)
     rows: list[list[str]] = Field(max_length=MAX_EXPORT_ROWS)
     totals: list[StatementTotal] = Field(default=[], max_length=12)
-    notes: str | None = Field(default=None, max_length=2000)
+    notes: str | None = Field(default=None, max_length=MAX_CELL_CHARS)
     footer: str | None = Field(default=None, max_length=200)
     filename: str | None = Field(default=None, max_length=80)
 
@@ -389,6 +423,8 @@ async def export_statement(request: Request, context=Depends(analysis_access)):
     if any(len(row) != len(body.columns) for row in body.rows):
         raise HTTPException(422, "Cada fila debe tener la misma cantidad de celdas que columnas.")
     if any(len(cell) > MAX_CELL_CHARS for row in body.rows for cell in row):
+        raise HTTPException(422, f"Cada celda puede tener hasta {MAX_CELL_CHARS} caracteres.")
+    if any(len(" · ".join(block.lines)) > MAX_CELL_CHARS for block in body.blocks):
         raise HTTPException(422, f"Cada celda puede tener hasta {MAX_CELL_CHARS} caracteres.")
     texts = [body.title, body.number or "", body.badge or "", body.date or "", body.company, body.notes or "", body.footer or "",
              *(block.label for block in body.blocks), *(line for block in body.blocks for line in block.lines),

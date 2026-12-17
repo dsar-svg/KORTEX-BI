@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { financedSalesPath } from "@/lib/api";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Metric } from "@/components/kpi-cards/metric";
 import { useSession } from "@/components/layout/session";
 import { Button } from "@/components/ui/button";
@@ -61,6 +61,8 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selected;
   const [creating, setCreating] = useState(false);
   const basic = session.tenant?.plan_tier === "pulso";
   const allowed = session.role !== "sales_rep" && session.can_view_margins;
@@ -98,6 +100,8 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
     <p className="mt-2 text-sm text-muted">Este módulo muestra costos y márgenes. Pide a la dirección el permiso para ver márgenes.</p></Card></main>;
   return <main className="workspace grid gap-5">
     {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={reload}>Reintentar</Button></div>}
+    {selected && tab === "ventas" && !basic && <SaleDetail key={selected} id={selected} version={version} onChanged={reload}
+      onClose={(deletedId) => { if (!deletedId || selectedRef.current === deletedId) openSale(null); }} />}
     {tab === "tasas" ? <Rates />
       : basic && tab === "financiadoras" ? (providers ? <Providers providers={providers} onSaved={reload} /> : !error && <KortexSpinner label="Cargando financiadoras…" />)
       : basic ? <PendingInstallments rates={{ bcv: null, binance: null }} />
@@ -125,7 +129,6 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
         {creating ? <SaleForm providers={providers} onCancel={() => setCreating(false)} onSaved={(id) => { openSale(id); reload(); }}
           onNeedProvider={() => router.push(`${financedSalesPath}/financiadoras`)} />
           : <Button className="justify-self-start" onClick={() => { openSale(null); setCreating(true); }}><span aria-hidden="true">＋</span> Registrar venta financiada</Button>}
-        {selected && <SaleDetail key={selected} id={selected} version={version} onChanged={reload} onClose={() => openSale(null)} />}
         <Card className="grid gap-3">
           <h2>Ventas de los últimos 90 días</h2>
           {listing.sales.length ? <div className="overflow-x-auto"><table className="data-table">
@@ -234,32 +237,46 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
   </Card>;
 }
 
-function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: number; onChanged: () => void; onClose: () => void }) {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: number; onChanged: () => void; onClose: (deletedId?: string) => void }) {
   const session = useSession();
-  const [loaded, setLoaded] = useState<{ id: string; version: number; sale?: Detail; error?: string }>({ id, version });
+  const [loaded, setLoaded] = useState<{ id: string; version: number; retry: number; sale?: Detail; error?: string }>({ id, version, retry: 0 });
+  const [retry, setRetry] = useState(0);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState<string | null>(null);  // cuota que se está cobrando: el formulario va arriba de la tabla
   const [showStatement, setShowStatement] = useState(false);
-  const current = loaded.id === id && loaded.version === version;
+  const current = loaded.id === id && loaded.version === version && loaded.retry === retry;
   const sale = current ? loaded.sale : undefined;
   const error = actionError || (current ? loaded.error ?? "" : "");
   useEffect(() => {
+    if (!UUID_RE.test(id)) {
+      setLoaded({ id, version, retry, error: "El identificador de la venta en la URL no es válido." });
+      return;
+    }
     const controller = new AbortController();
     setPaying(null);
-    setLoaded({ id, version });
-    api<Detail>(`/financiamiento/ventas/${id}`, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setLoaded({ id, version, sale: data }); })
-      .catch((reason: Error) => { if (!controller.signal.aborted) setLoaded({ id, version, error: reason.message }); });
+    setLoaded({ id, version, retry });
+    api<Detail>(`/financiamiento/ventas/${encodeURIComponent(id)}`, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data.id?.toLowerCase() !== id.toLowerCase()) setLoaded({ id, version, retry, error: "La respuesta no corresponde a la venta solicitada." });
+        else setLoaded({ id, version, retry, sale: data });
+      })
+      .catch((reason: Error) => { if (!controller.signal.aborted) setLoaded({ id, version, retry, error: reason.message }); });
     return () => controller.abort();
-  }, [id, version]);
+  }, [id, version, retry]);
   async function act(run: () => Promise<unknown>) {
     setBusy(true); setActionError("");
     try { await run(); onChanged(); } catch (reason) { setActionError((reason as Error).message); } finally { setBusy(false); }
   }
   if (!sale) return error
     ? <Card className="grid justify-items-start gap-3"><p role="alert" className="notice-error w-full">{error}</p>
-        <Button variant="outline" onClick={onClose}>Volver al listado</Button></Card>
+        <div className="flex flex-wrap gap-2">
+          {UUID_RE.test(id) && <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>Reintentar</Button>}
+          <Button variant="outline" onClick={() => onClose()}>Volver al listado</Button>
+        </div></Card>
     : <KortexSpinner label={version ? "Actualizando venta…" : "Cargando venta…"} />;
   const stats: [string, string, string?][] = [
     ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.price ? sale.expected_margin / sale.price : null)}`],
@@ -272,23 +289,23 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
   ];
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
-        <p className="text-sm text-muted">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
+      <div className="min-w-0 break-words"><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
+        <p className="text-sm text-muted break-all">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
           {` · Comisión esperada ${usd(sale.commission)} · Comisión retenida (estimada) ${usd(sale.commission_withheld)}`}
           {sale.surplus_bs > 0 && ` · Sobrante ${bs(sale.surplus_bs)}`}</p></div>
       <div className="flex flex-wrap items-center gap-2">
         {sale.history_batch ? <small className="text-muted">Importada desde Migración inicial · Lote {sale.history_batch}</small>
           : sale.installments.some(item => item.deposit_number != null)
           ? <small className="text-muted">Para eliminar la venta, anula primero sus depósitos.</small>
-          : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${id}`, { method: "DELETE" }); onClose(); }); }}>Eliminar</Button>}
+          : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Eliminar esta venta y sus cuotas? No se puede deshacer.")) act(async () => { await api(`/financiamiento/ventas/${encodeURIComponent(id)}`, { method: "DELETE" }); onClose(id); }); }}>Eliminar</Button>}
         <Button variant="outline" aria-expanded={showStatement} onClick={() => setShowStatement((value) => !value)}>Estado de cuenta</Button>
-        <Button variant="outline" onClick={onClose}>Cerrar</Button>
+        <Button variant="outline" onClick={() => onClose()}>Cerrar</Button>
       </div>
     </div>
     <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(([label, value, hint]) => <div key={label} className="rounded-xl bg-canvas p-3">
       <dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd>{hint && <dd className="text-xs text-muted">{hint}</dd>}
     </div>)}</dl>
-    {showStatement && <FinancedStatementCard sale={sale} company={session.tenant?.company_name ?? ""} onClose={() => setShowStatement(false)} />}
+    {showStatement && <FinancedStatementCard sale={sale} company={session.tenant?.company_name ?? ""} disabled={busy} onClose={() => setShowStatement(false)} />}
     {error && <p role="alert" className="notice-error">{error}</p>}
     {(() => {
       const item = sale.installments.find((row) => row.id === paying && !row.paid_date);

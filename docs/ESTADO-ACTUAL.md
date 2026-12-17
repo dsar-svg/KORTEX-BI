@@ -1,10 +1,10 @@
 # Estado actual de KÓRTEX
 
-Última actualización del 16 de diciembre de 2026. Análisis de Operación e históricos disponible en local sobre la migración 0035. El **estado de cuenta de la venta financiada** ya está construido y verificado en backend/build; queda pendiente cerrar su revisión visual en navegador, la inspección final de Codex y el commit/push.
+Última actualización del 17 de diciembre de 2026. Análisis de Operación e históricos disponible en local sobre la migración 0035. El **estado de cuenta de la venta financiada** ya está construido, verificado en navegador (1280 px y 375 px) y revisado en dos rondas de Codex; pendiente el commit/push de las correcciones finales.
 
-## Punto de partida al 16 de diciembre de 2026
+## Punto de partida al 17 de diciembre de 2026
 
-**En curso:** Estado de cuenta de la venta financiada (código subido para continuar en otra PC; faltan revisión visual en navegador e inspección final de Codex). Ver la sección [«En curso: estado de cuenta financiado»](#en-curso-estado-de-cuenta-de-la-venta-financiado) más abajo para retomar exactamente donde quedamos.
+**Cerrado en local:** Estado de cuenta de la venta financiada. Ver la sección [«Estado de cuenta de la venta financiado»](#estado-de-cuenta-de-la-venta-financiado) más abajo para ver el detalle de la verificación.
 
 **Próximo desarrollo.** El agente IA y los resúmenes/alertas automáticas ya consultan Operación + históricos cuando la empresa trabaja con KÓRTEX ERP (misma selección de fuente y permisos que los reportes interactivos). Falta validar con datos reales en navegador y desplegar. Ver [orden de trabajo y criterios de aceptación](PENDIENTES.md#orden-de-trabajo).
 
@@ -196,38 +196,32 @@ Para verificar, ejecutar `python -m unittest scripts.test_operation_reports` des
   - Un cobro en divisas (Efectivo USD o Zelle, o la inicial en USD en caja) no tiene pérdida contra Binance: no hubo Bs que cambiar.
   - Costo y comisión se reparten por cuota según su parte del precio: la última fila de la tabla y el resumen dan el mismo margen.
   - Si un cobro no tiene tasa Binance (de ese día o hasta 4 días antes), la pérdida mostrada es la de los demás cobros y el margen acumulado Binance se detiene en esa cuota.
-- **Estado de cuenta de la venta financiada (construido en local, pendiente de commit):** botón «Estado de cuenta» dentro del detalle de cada venta, con Imprimir, PDF y Excel (`POST /financiamiento/exportar`). Reutiliza `evaluate()`/`margin()` sin migraciones. Muestra principal cobrado a BCV, saldo pendiente en USD y su equivalente a la tasa BCV vigente, efectivo recibido en Bs (neto) y bruto en Bs sin duplicar cobros mixtos ni depósitos, comisión esperada vs. retenida estimada, diferencia de conciliación (`shortfall_usd`), pérdida acumulada vs. Binance (con advertencia si falta tasa), productos (o línea explícita de saldo de apertura en ventas migradas) y calendario de cuotas con todas las partes del pago e IGTF separado. Si supera 500 filas, exporta el Excel en partes numeradas. La URL `/finanzas/ventas-financiadas?venta=<id>` abre la venta directamente (también desde Facturación) y admite Atrás/Adelante.
+- **Estado de cuenta de la venta financiada:** botón «Estado de cuenta» dentro del detalle de cada venta, con Imprimir, PDF y Excel (`POST /financiamiento/exportar`). Reutiliza `evaluate()`/`margin()` sin migraciones. Muestra principal cobrado a BCV, saldo pendiente en USD y su equivalente a la tasa BCV vigente, efectivo recibido en Bs (neto) y bruto en Bs sin duplicar cobros mixtos ni depósitos, comisión esperada vs. retenida estimada, diferencia de conciliación (`shortfall_usd`), pérdida acumulada vs. Binance (con advertencia si falta tasa), productos (desglose histórico real si cuadra con el principal o línea explícita de saldo de apertura) y calendario de cuotas con todas las partes del pago e IGTF separado. Si supera 496 filas, solo Excel se divide en partes numeradas; Imprimir y PDF conservan el documento completo. La URL `/finanzas/ventas-financiadas?venta=<id>` abre la venta directamente (también desde Facturación) y admite Atrás/Adelante.
 
-### En curso: estado de cuenta de la venta financiado
+### Estado de cuenta de la venta financiado
 
-Trabajo realizado bajo `claudex-loop` (plan aprobado por Codex en la ronda 4, `builder=kimi`). El avance se subió a `main` a partir de `78160b9` para continuar en la otra PC; **aún no pasa la revisión visual final ni la inspección de Codex del diff**.
+Trabajo realizado bajo `claudex-loop` (plan aprobado por Codex en la ronda 4, `builder=kimi`, más dos rondas de inspección de Codex con todos los hallazgos corregidos). Base `78160b9` y primer avance `2b26802`.
 
-**Archivos modificados o nuevos:**
+**Archivos principales:**
 
 - `backend/app/services/document_excel.py`: constantes `MAX_EXPORT_BYTES` (1 MB), `MAX_EXPORT_ROWS` (500) y `MAX_CELL_CHARS` (500).
-- `backend/app/api/financing.py`: dependencia `analysis_access` (bloquea Pulso en listado, detalle y exportación), campos extra en `GET /financiamiento/ventas/{id}` (`bcv_today`, `as_of`, `rate_source`, `commission_pct`, `collected_usd_bcv`, `shortfall_usd`, `binance_complete`, `igtf_usd`, `gross_bs_total`, `net_bs_received`, `products` con saldo de apertura para migradas, `payments` por cuota normalizados para cuotas pre-0029) y `POST /financiamiento/exportar`.
+- `backend/app/api/financing.py`: dependencia `analysis_access` (bloquea Pulso en listado, detalle y exportación), campos extra en `GET /financiamiento/ventas/{id}` (`bcv_today`, `as_of`, `rate_source`, `commission_pct`, `collected_usd_bcv`, `shortfall_usd`, `binance_complete`, `igtf_usd`, `gross_bs_total`, `net_bs_received`, `products` con recuperación de líneas históricas, `payments` por cuota normalizados para cuotas pre-0029 e iniciales mixtas en cualquier orden) y `POST /financiamiento/exportar`.
 - `frontend/src/app/api/[...path]/route.ts`: límite de stream de 1 MB aplicado también a `financiamiento/exportar`.
-- `frontend/src/app/(client)/finanzas/ventas-financiadas/statement.ts` (nuevo): tipos `FinancedDetail`/`PaymentPart`, `statementChunks()` y `buildFinancedStatement()` (tabla única de 6 columnas con filas de sección).
-- `frontend/src/app/(client)/finanzas/ventas-financiadas/statement-card.tsx` (nuevo): `FinancedStatementCard` con `DocumentActions` y descarga Excel por partes.
-- `frontend/src/app/(client)/finanzas/ventas-financiadas/financed.tsx`: botón «Estado de cuenta», `key={selected}` + guarda `sale.id === id` y bloqueo de exportación mientras recarga tras cobrar/deshacer, URL `?venta=` con `popstate` y botón «Volver al listado» en error.
+- `frontend/src/app/(client)/finanzas/ventas-financiadas/statement.ts` y `statement-card.tsx`: `prepareFinancedStatement()` memorizado con documento completo para Imprimir/PDF y partes para Excel, más `FinancedStatementCard` con los mismos datos en pantalla.
+- `frontend/src/app/(client)/finanzas/ventas-financiadas/financed.tsx`: botón «Estado de cuenta», carga del detalle independiente del listado de 90 días, validación de UUID + `data.id === id`, URL `?venta=` con `popstate`, y «Reintentar» / «Volver al listado» en error.
+- `frontend/src/lib/printable.ts`: corte de identificadores largos en bloques/celdas y cabecera PDF con ajuste de razón social.
 - `frontend/src/app/(client)/facturacion/billing.tsx`: enlace «Ver venta financiada» apunta a `?venta=${doc.financed_sale_id}`.
-- `backend/scripts/smoke_financing.py`: pruebas de exportación (XLSX legible, secciones, partes, 403/422/413), inicial mixta USD+VES con IGTF, depósito con retención y reúso de usuarios fijos `finanzas-cobranzas@demo.kortex.invalid` / `finanzas-vendedor@demo.kortex.invalid` (evita agotar el cupo de 10 usuarios de Brújula; en la PC anterior se borraron de la BD local 8 usuarios huérfanos `*@prueba.invalid` de pruebas viejas).
+- `backend/scripts/smoke_financing.py`: pruebas de exportación, iniciales mixtas USD→VES y VES→USD con IGTF, depósito con retención, cuotas pre-0029, históricos en USD/VES con sobrante y desglose de 3.000 × (1/30) USD. Reutiliza usuarios `finanzas-*@demo.kortex.invalid` con contraseña aleatoria guardada fuera del repo (en la PC anterior se borraron de la BD local 8 usuarios huérfanos `*@prueba.invalid` de pruebas viejas).
 
-**Ya verificado en local:**
+**Verificación completada en local (17/12/2026):**
 
-- `npx tsc --noEmit -p .` → OK.
-- `npm run build -- --webpack` → OK.
+- `npx tsc --noEmit -p .` y `npm run build -- --webpack` → OK.
 - 40 pruebas unitarias (`test_plans`, `test_agent_usage`, `test_sync_scheduler`, `test_history`, `test_operation_reports`, `test_agent_operations`) → OK.
+- 12 comprobaciones del constructor real `statement.ts` (venta pequeña en 1 documento, >500 filas sin pérdida ni duplicados, sin tasa Binance, sobrante) → OK.
 - `PYTHONIOENCODING=utf-8 ./.venv/Scripts/python.exe scripts/smoke_financing.py` → «Todo bien.» (en Windows hace falta `PYTHONIOENCODING=utf-8` por la flecha `→` en cp1252).
+- Navegador Chromium a 1280 px y 375 px (15 comprobaciones): enlace `?venta=`, impresión vía iframe, descarga real de PDF y Excel con ambas secciones en un solo archivo, cambio A→B, Atrás/Adelante, ID inexistente, fallo de red con «Reintentar», rechazo de ID con `../` y ausencia de desborde horizontal en móvil.
 
-**Lo que falta para cerrar esta tarea (en orden):**
-
-1. Reiniciar la API local (`uvicorn app.main:app --port 8000`; el proceso en segundo plano se detuvo al cumplir 10 min) con el frontend en `:3000`.
-2. Terminar la revisión en navegador integrado a 1280 px y 375 px: se había abierto `http://localhost:3000/finanzas/ventas-financiadas?venta=d14a1d08-ff96-4a55-aaf2-764225cad9dd` (IDs cambian si se usa otra BD; elegir cualquier venta de la lista). Falta abrir «Estado de cuenta», descargar PDF y Excel, cambiar entre dos ventas (A→B), probar Atrás/Adelante y simular una recarga fallida.
-3. Correr la inspección final de Codex:
-   `py "C:/Users/AUTOMATIZACION/.claude/plugins/cache/claudex-loop/claudex-loop/2.1.0/skills/claudex-loop/scripts/runner.py" inspect --host claude --repo "<ruta-del-repo>" --plan "C:/Users/AUTOMATIZACION/AppData/Local/Temp/claudex-loop/kortex-estado-financiado/PLAN.md" --base "78160b96d29924f6eee397f5888d608a132902e3" --artifacts "C:/Users/AUTOMATIZACION/AppData/Local/Temp/claudex-loop/kortex-estado-financiado/runs"`
-   (Nota: la carpeta `Temp/claudex-loop` no viaja con Git; si se trabaja en otra PC, copiar `PLAN.md` y `PLAN-REVIEW-LOG.md` o regenerar el plan antes de inspeccionar). Registrar el veredicto en `PLAN-REVIEW-LOG.md` y corregir hallazgos si los hay.
-4. Actualizar esta sección marcando la tarea como cerrada tras la inspección.
+**Pendiente:** commit y push de las correcciones de las dos rondas de inspección de Codex (con autorización del usuario).
 
 **Productos y almacén** (`/almacen`)
 - Productos, existencias por almacén y movimientos.

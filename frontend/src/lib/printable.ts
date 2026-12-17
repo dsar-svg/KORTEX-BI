@@ -24,9 +24,9 @@ function html(doc: Printable) {
   .doc { text-align: right; } .doc .kind { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #475569; }
   .doc .num { font-size: 20px; font-weight: 700; } .badge { display: inline-block; margin-top: 4px; padding: 1px 8px; border: 1px solid #0f4c81; border-radius: 10px; font-size: 10px; color: #0f4c81; }
   .blocks { display: grid; grid-template-columns: repeat(${Math.min(doc.blocks.length, 3) || 1}, 1fr); gap: 10px; margin-bottom: 14px; }
-  .block { background: #f1f5f9; border-radius: 6px; padding: 8px 10px; } .block b { display: block; font-size: 9px; text-transform: uppercase; letter-spacing: .06em; color: #475569; margin-bottom: 2px; }
+  .block { background: #f1f5f9; border-radius: 6px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; } .block b { display: block; font-size: 9px; text-transform: uppercase; letter-spacing: .06em; color: #475569; margin-bottom: 2px; }
   table { width: 100%; border-collapse: collapse; } th { background: #0f4c81; color: #fff; font-weight: 600; text-align: left; padding: 6px 8px; font-size: 10px; }
-  td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; } tr:nth-child(even) td { background: #f8fafc; } .r { text-align: right; }
+  td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; overflow-wrap: anywhere; } tr:nth-child(even) td { background: #f8fafc; } .r { text-align: right; }
   .totals { margin: 12px 0 0 auto; width: 260px; } .totals div { display: flex; justify-content: space-between; padding: 3px 0; }
   .totals .strong { border-top: 1px solid #0f172a; font-weight: 700; font-size: 13px; padding-top: 5px; }
   .notes { margin-top: 16px; padding: 8px 10px; border-left: 3px solid #0f4c81; background: #f8fafc; }
@@ -67,12 +67,14 @@ export async function pdfDocument(doc: Printable, filename: string) {
   const blue: [number, number, number] = [15, 76, 129];
   const ensure = (needed: number) => { if (y + needed > height - margin) { pdf.addPage(); y = margin; } };
   // Encabezado
-  pdf.setFont("helvetica", "bold").setFontSize(15).setTextColor(...blue).text(doc.company, margin, y + 12);
+  pdf.setFont("helvetica", "bold").setFontSize(15);
+  const companyLines = pdf.splitTextToSize(doc.company, inner - 230) as string[];
+  pdf.setTextColor(...blue).text(companyLines, margin, y + 12);
   pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(71, 85, 105).text(doc.title.toUpperCase(), width - margin, y + 4, { align: "right" });
   if (doc.number) pdf.setFont("helvetica", "bold").setFontSize(17).setTextColor(15, 23, 42).text(doc.number, width - margin, y + 22, { align: "right" });
-  if (doc.date) pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(71, 85, 105).text(doc.date, margin, y + 26);
+  if (doc.date) pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(71, 85, 105).text(doc.date, margin, y + 12 + companyLines.length * 18 + 2);
   if (doc.badge) pdf.setFontSize(9).setTextColor(...blue).text(doc.badge, width - margin, y + 36, { align: "right" });
-  y += 44;
+  y += Math.max(44, 18 + companyLines.length * 18 + 12);
   pdf.setDrawColor(...blue).setLineWidth(1.5).line(margin, y, width - margin, y);
   y += 14;
   // Bloques de datos
