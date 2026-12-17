@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (CashAccount, Customer, DocumentKind, DocumentStatus, Payment, PaymentAllocation, PaymentMethod, Return,
                         ReturnAllocation, SalesDocument, SalesDocumentLine)
-from app.services.documents import DocumentError, label, lock_tenant, totals
+from app.services.documents import DocumentError, doc_totals, label, lock_tenant, totals
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -80,7 +80,7 @@ async def invoices(db: AsyncSession, tenant_id: UUID, today: date, customer_id: 
             received_credit[target] = value
     rows = []
     for document, customer in documents:
-        total = totals(lines[document.id], document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]
+        total = doc_totals(document, lines[document.id])["total"]
         # el saldo a favor deja de estar pendiente cuando se reembolsa en caja (+ refunded) o se aplica a otra nota (+ used_elsewhere)
         balance = (total - paid.get(document.id, ZERO) - returned.get(document.id, ZERO) + refunded.get(document.id, ZERO)
                    + used_elsewhere.get(document.id, ZERO) - received_credit.get(document.id, ZERO))

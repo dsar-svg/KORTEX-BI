@@ -36,18 +36,26 @@ def money(value: Decimal) -> Decimal:
     return value.quantize(CENT, ROUND_HALF_UP)
 
 
-def totals(lines, igtf_applies: bool, rate: Decimal, igtf_base: Decimal | None = None) -> dict:
-    """Subtotal neto de descuentos, IVA por línea e IGTF sobre la base guardada o, si es nula, sobre subtotal más IVA."""
+def totals(lines, igtf_applies: bool, rate: Decimal, igtf_base: Decimal | None = None,
+           cash_rounding: Decimal = ZERO, cash_rounding_bs: Decimal = ZERO) -> dict:
+    """Subtotal neto de descuentos, IVA por línea, IGTF y ajuste de redondeo de efectivo sin alterar bases imponibles."""
     gross = sum((line.quantity * line.unit_price for line in lines), ZERO)
     net = [line.quantity * line.unit_price * (1 - line.discount_pct / 100) for line in lines]
     subtotal = money(sum(net, ZERO))
     tax = money(sum((amount * line.tax_rate / 100 for amount, line in zip(net, lines)), ZERO))
     base = subtotal + tax if igtf_base is None else igtf_base
     igtf = money(base * IGTF_PCT / 100) if igtf_applies else ZERO
-    total = subtotal + tax + igtf
+    untaxed_total = subtotal + tax + igtf
+    total = untaxed_total + cash_rounding
     cost = sum((line.quantity * line.unit_cost for line in lines), ZERO)
     return {"gross": money(gross), "discount": money(gross) - subtotal, "subtotal": subtotal, "tax": tax, "igtf": igtf,
-            "total": total, "total_bs": money(total * rate), "cost": money(cost), "margin": subtotal - money(cost)}
+            "cash_rounding": cash_rounding, "cash_rounding_bs": cash_rounding_bs,
+            "total": total, "total_bs": money(untaxed_total * rate) + cash_rounding_bs, "cost": money(cost), "margin": subtotal - money(cost)}
+
+
+def doc_totals(document: SalesDocument, lines, igtf_applies: bool | None = None) -> dict:
+    return totals(lines, document.igtf_applies if igtf_applies is None else igtf_applies, document.exchange_rate,
+                  document.igtf_base, document.cash_rounding or ZERO, document.cash_rounding_bs or ZERO)
 
 
 def label(document: SalesDocument) -> str:
@@ -238,7 +246,7 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
             from app.services.receivables import invoices
 
             owed = sum((row["balance"] for row in await invoices(db, document.tenant_id, document.doc_date, customer.id)), ZERO)
-            amount = totals(lines, document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]
+            amount = doc_totals(document, lines)["total"]
             if owed + amount > customer.credit_limit:
                 raise DocumentError(f"{customer.name} supera su límite de crédito de ${customer.credit_limit:,.2f}: debe ${owed:,.2f} "
                                     f"y esta nota suma ${amount:,.2f}. Cobra antes o sube el límite en su ficha.")
@@ -281,7 +289,7 @@ async def confirm(db: AsyncSession, document: SalesDocument, check_credit: bool 
         from app.services.receivables import CASH_METHOD, register_payment
 
         await db.flush()
-        total = totals(lines, document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]
+        total = doc_totals(document, lines)["total"]
         divisas = document.igtf_applies  # con IGTF el cliente pagó en divisas; si no, en Bs
         await register_payment(db, document.tenant_id, document.customer_id, document.doc_date, document.doc_date,
                                "USD" if divisas else "VES", total if divisas else money(total * document.exchange_rate),

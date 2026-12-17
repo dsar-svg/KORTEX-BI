@@ -113,6 +113,11 @@ Para verificar, ejecutar `python -m unittest scripts.test_operation_reports` des
   - La venta financiada y su calendario se crean solos con esas condiciones.
   - No pasa por cuentas por cobrar.
 
+**Descuento global y redondeo de efectivo en caja** (17/12/2026, plan sin revisión previa por límite de cupo de Codex; inspección diferida)
+- En Venta rápida (`/facturacion/caja`) hay un campo opcional «Descuento global %» que aplica el mismo porcentaje a cada línea (`QuickLine.discount_pct`), de modo que el IVA del 16 % y los exentos conservan su base proporcional sin crear líneas ficticias. El cálculo del navegador usa enteros (`BigInt`) igual que `documents.totals()`.
+- En pagos únicos en efectivo Bs (sin financiadora) aparece el botón «Redondear a Bs …», que redondea el monto a bolívares enteros para facilitar el vuelto cuando falta sencillo; la diferencia queda dentro de la tolerancia de $0,01 que `quick_payments` ya admite para redondeo de conversión.
+- La comparación de reintentos por `attempt_id` incluye el `discount_pct`: reintentar el mismo carrito devuelve la misma nota y cambiar el descuento devuelve 409. Sin migraciones de base de datos.
+
 **Mayor y detal**
 - Cada producto tiene precio al detal y precio al mayor.
 - Cada cliente tiene una lista de precios.

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (DocumentKind, DocumentStatus, InventoryLayer, PaymentAllocation, PaymentMethod, Product, Return,
                         ReturnAllocation, ReturnAttempt, ReturnLine, SalesDocument, SalesDocumentLine)
-from app.services.documents import (DocumentError, add_layer, label, lines_of, lock_tenant, money, move_stock, refresh_layer_cost,
+from app.services.documents import (DocumentError, add_layer, doc_totals, label, lines_of, lock_tenant, money, move_stock, refresh_layer_cost,
                                     tenant_valuation, totals)
 from app.services.receivables import usd_of
 from app.services.treasury import resolve_account
@@ -52,7 +52,10 @@ def cumulative_amounts(new_quantities: dict[UUID, Decimal], original_lines: list
     original_base = original_totals["subtotal"] + original_totals["tax"]
     cum_igtf = money(original_totals["igtf"] * (rounded_net + rounded_tax) / original_base) if original_base > 0 else ZERO
     igtf = cum_igtf - prior_totals["igtf"]
-    return {"subtotal": subtotal, "tax": tax, "igtf": igtf, "total": subtotal + tax + igtf}
+    # Al devolver el 100 % de las líneas, el cliente recupera también el ajuste de redondeo que pagó en caja.
+    rounding = original_totals.get("cash_rounding", ZERO) if original_lines and all(
+        prior_quantities.get(line.id, ZERO) + new_quantities.get(line.id, ZERO) >= line.quantity for line in original_lines) else ZERO
+    return {"subtotal": subtotal, "tax": tax, "igtf": igtf, "total": subtotal + tax + igtf + rounding}
 
 
 async def check_attempt(db: AsyncSession, tenant_id: UUID, attempt_id: str, payload: dict) -> bool:
@@ -140,7 +143,7 @@ async def ensure_credit_backed(db: AsyncSession, invoice_id: UUID, exclude_retur
     """No se puede retirar el respaldo (un cobro, una devolución anterior o un crédito recibido) de un
     saldo a favor que otra devolución ya reembolsó o aplicó a otra nota."""
     invoice = await db.get(SalesDocument, invoice_id)
-    original = totals(await lines_of(db, invoice_id), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
+    original = doc_totals(invoice, await lines_of(db, invoice_id))
     returns_query = select(Return).where(Return.invoice_id == invoice_id, Return.status == DocumentStatus.CONFIRMED)
     if exclude_return_id is not None:
         returns_query = returns_query.where(Return.id != exclude_return_id)
@@ -223,7 +226,7 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
         return_line.commission_profit = snapshot["profit"]
         return_line.commission_amount = snapshot["commission"]
         lines.append(return_line)
-    original = totals(list(original_lines.values()), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
+    original = doc_totals(invoice, list(original_lines.values()))
     prior_returns = list(await db.scalars(select(Return).where(
         Return.invoice_id == invoice.id, Return.status == DocumentStatus.CONFIRMED)))
     prior_totals = {"subtotal": sum((item.subtotal for item in prior_returns), ZERO),
@@ -288,7 +291,7 @@ async def allocated_credit(db: AsyncSession, item: Return) -> Decimal:
     """Crédito disponible: limitado al respaldo vigente de la nota origen (si se anuló un cobro que
     lo respaldaba, deja de estar disponible aunque el monto guardado no haya cambiado)."""
     invoice = await db.get(SalesDocument, item.invoice_id)
-    original = totals(await lines_of(db, item.invoice_id), invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
+    original = doc_totals(invoice, await lines_of(db, item.invoice_id))
     used = await db.scalar(select(func.coalesce(func.sum(ReturnAllocation.amount_usd), 0))
                            .where(ReturnAllocation.return_id == item.id)) or ZERO
     prior = await db.scalar(select(func.coalesce(func.sum(Return.total), 0)).where(

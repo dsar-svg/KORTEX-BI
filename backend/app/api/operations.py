@@ -18,8 +18,8 @@ from app.models import (CommissionPlan, Customer, DocumentKind, DocumentStatus, 
                         FinancingProvider, Payment, PaymentMethod, Product, SalesDocument,
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
 from app.services.commissions import clean_seller, seller_key
-from app.services.documents import (CENT, IGTF_PCT, DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, label, lines_of,
-                                    lock_tenant, money, move_stock, next_number, tenant_valuation, totals)
+from app.services.documents import (CENT, IGTF_PCT, DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, doc_totals, label,
+                                    lines_of, lock_tenant, money, move_stock, next_number, tenant_valuation, totals)
 from app.api.migration import import_products
 from app.services import migration
 from app.services.exchange_rates import RateBook
@@ -412,7 +412,7 @@ async def customer_card(customer_id: UUID, context=Depends(sales_access)):
                                      .order_by(SalesDocument.doc_date.desc(), SalesDocument.number.desc()).limit(100)):
         documents.append({"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
                           "doc_date": document.doc_date, "due_date": document.due_date, "payment_method": document.payment_method,
-                          "total": totals(await lines_of(db, document.id), document.igtf_applies, document.exchange_rate, document.igtf_base)["total"]})
+                          "total": doc_totals(document, await lines_of(db, document.id))["total"]})
     return {**customer_data(item, rows), "open_invoices": rows, "documents": documents}
 
 
@@ -449,7 +449,7 @@ async def rate_for(day: date | None = None, context=Depends(sales_access)):
 
 
 def document_summary(document: SalesDocument, customer: str, lines, margins: bool):
-    result = totals(lines, document.igtf_applies, document.exchange_rate, document.igtf_base)
+    result = doc_totals(document, lines)
     if not margins:
         result.pop("cost"), result.pop("margin")
     return {"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
@@ -733,6 +733,8 @@ class QuickLine(BaseModel):
     # Cabe en Numeric(20, 4). Los decimales se limitan solo en ventas nuevas: un reintento anterior con 5 decimales
     # debe poder encontrar su venta ya registrada (la comparación redondea a 4).
     unit_price: Decimal | None = Field(default=None, ge=0, lt=Decimal("1e16"))
+    # Descuento de la línea (la caja distribuye aquí un descuento global proporcional).
+    discount_pct: Decimal = Field(default=Decimal(0), ge=0, le=100)
 
 
 class QuickPaymentIn(BaseModel):
@@ -764,6 +766,8 @@ class QuickSaleIn(BaseModel):
     rate: Decimal | None = Field(default=None, gt=0)  # tasa BCV con que la caja mostró los Bs; si cambió, no se cobra a ciegas
     # Total en USD (con IVA, sin IGTF) que vio el cajero y que copió a la financiadora; si cambió, no se registra.
     total: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
+    # Paso de redondeo de efectivo en la moneda del cobro (ej. 0.05 USD o 1 Bs); el servidor calcula el ajuste.
+    cash_rounding: Decimal | None = Field(default=None, gt=0, le=1000)
 
     def financed_terms(self) -> dict | None:
         """Conserva el intento original incluso si luego se deshace el cobro de la inicial."""
@@ -775,7 +779,28 @@ class QuickSaleIn(BaseModel):
         return {**terms, "tender": {"currency": self.currency, "method": self.method, "bank": self.bank, "reference": self.reference}}
 
 
-def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal):
+ROUNDING_STEPS = {Decimal(value) for value in ("0.05", "0.1", "0.25", "0.5", "1", "5", "10", "50", "100")}
+
+
+def cash_rounding_delta(payload: QuickSaleIn, base_total: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
+    """Ajuste firmado (USD, Bs) del redondeo de efectivo sobre el total final; solo en un cobro único en efectivo."""
+    step = payload.cash_rounding
+    if step is None:
+        return Decimal(0), Decimal(0)
+    if payload.provider_id or not payload.payments or len(payload.payments) != 1 or step not in ROUNDING_STEPS:
+        raise DocumentError("El redondeo de efectivo solo aplica a un pago único en efectivo sin financiadora.")
+    method = payload.payments[0].method
+    if method not in {"Efectivo USD", "Efectivo Bs"}:
+        raise DocumentError("El redondeo solo aplica a pagos en efectivo.")
+    if method == "Efectivo USD":
+        rounded = (base_total / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
+        return money(rounded - base_total), money(rounded * rate) - money(base_total * rate)
+    base_bs = money(base_total * rate)
+    rounded_bs = (base_bs / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
+    return money(rounded_bs / rate) - base_total, rounded_bs - base_bs
+
+
+def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, rounding_usd: Decimal = Decimal(0)):
     """Cuadra la nota o la inicial sin financiar el impuesto. Conserva los importes originales."""
     payments = payload.payments
     if payments is None:
@@ -791,7 +816,7 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal):
         if payload.provider_id and due == 0 and not payload.igtf:
             return [], None
         raise DocumentError("Elige la forma de pago de la inicial." if payload.provider_id else "Elige la forma de pago.")
-    if due <= 0:
+    if due + rounding_usd <= 0:
         raise DocumentError("No hay importe por cobrar.")
     # Convertir los Bs acumulados evita sumar hasta seis errores de redondeo independientes.
     bs = converted = usd = Decimal(0)
@@ -808,7 +833,7 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal):
     base = due - converted if payload.igtf else None
     if base is not None and (not usd or base <= 0):
         raise DocumentError("Para cobrar IGTF debe haber un pago en divisas.")
-    total = due + (money(base * IGTF_PCT / 100) if base is not None else 0)
+    total = due + (money(base * IGTF_PCT / 100) if base is not None else 0) + rounding_usd
     difference = total - (usd + converted)
     # El céntimo de tolerancia es redondeo de Bs: va a un pago en Bs. Un pago en USD aplica exactamente lo que se cobró.
     bs_lines = [index for index, payment in enumerate(payments) if payment.currency != "USD"]
@@ -819,6 +844,19 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal):
     if min(applied) <= 0:
         raise DocumentError("Cada pago debe aplicar al menos un céntimo de dólar.")
     return list(zip(payments, applied)), base
+
+
+def same_rounding(done: SalesDocument, payload: QuickSaleIn, saved_lines) -> bool:
+    if payload.cash_rounding is None:
+        return done.cash_rounding == 0 and done.cash_rounding_bs == 0 and done.cash_rounding_step is None
+    if payload.provider_id or not payload.payments or len(payload.payments) != 1:
+        return False
+    try:
+        base = doc_totals(done, saved_lines, igtf_applies=payload.igtf)["total"] - done.cash_rounding
+        expected_usd, expected_bs = cash_rounding_delta(payload, base, done.exchange_rate)
+    except DocumentError:
+        return False
+    return (done.cash_rounding, done.cash_rounding_bs, done.cash_rounding_step) == (expected_usd, expected_bs, payload.cash_rounding)
 
 
 def payment_key(payment):
@@ -853,7 +891,7 @@ async def same_payments(db: AsyncSession, done: SalesDocument, payload: QuickSal
 
 
 def quick_result(document: SalesDocument, lines, receipts: list[Payment]) -> dict:
-    result = totals(lines, document.igtf_applies, document.exchange_rate, document.igtf_base)
+    result = doc_totals(document, lines)
     return {"id": document.id, "number": label(document), "total": result["total"], "total_bs": result["total_bs"],
             "payment_id": receipts[0].id if receipts else None, "payment_ids": [p.id for p in receipts],
             "financed_sale_id": document.financed_sale_id}
@@ -869,15 +907,17 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         if done is not None:
             saved_lines = await lines_of(db, done.id)
             scale = Decimal("0.0001")  # MONEY es Numeric(20, 4): se compara con la misma precisión con que se guarda
-            remaining = Counter((line.product_id, line.quantity.normalize(), line.unit_price.quantize(scale, ROUND_HALF_UP))
-                                for line in saved_lines)
+            pct_scale = Decimal("0.001")  # PCT es Numeric(7, 3)
+            remaining = Counter((line.product_id, line.quantity.normalize(), line.unit_price.quantize(scale, ROUND_HALF_UP),
+                                 line.discount_pct.quantize(pct_scale, ROUND_HALF_UP)) for line in saved_lines)
 
             def take(line, with_price: bool) -> bool:
                 if (line.unit_price is None) == with_price:
                     return True  # esta línea no corresponde a este paso
                 price = None if line.unit_price is None else line.unit_price.quantize(scale, ROUND_HALF_UP)
+                discount = line.discount_pct.quantize(pct_scale, ROUND_HALF_UP)
                 options = [key for key in remaining if key[0] == line.product_id and key[1] == line.quantity.normalize()
-                           and (price is None or key[2] == price)]
+                           and (price is None or key[2] == price) and key[3] == discount]
                 if not options:
                     return False
                 remaining[options[0]] -= 1
@@ -900,6 +940,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                         Customer.tenant_id == tenant.id, Customer.name == WALK_IN))) == done.customer_id
                     and (payload.rate is None or abs(payload.rate - done.exchange_rate) <= Decimal("0.0000005"))
                     and (payload.total is None or payload.total == totals(saved_lines, False, done.exchange_rate)["total"])
+                    and same_rounding(done, payload, saved_lines)
                     and await same_payments(db, done, payload, receipts))
             if not same:
                 raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")
@@ -907,6 +948,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             return quick_result(done, saved_lines, receipts)
     if any(line.unit_price is not None and line.unit_price.normalize().as_tuple().exponent < -4 for line in payload.lines):
         raise HTTPException(422, "El precio admite hasta 4 decimales.")
+    if any(line.discount_pct.normalize().as_tuple().exponent < -3 for line in payload.lines):
+        raise HTTPException(422, "El descuento admite hasta 3 decimales.")
     if payload.payments is None and payload.method and (payload.method in USD_METHODS) != (payload.currency == "USD"):
         raise HTTPException(422, "La moneda no corresponde a la forma de pago.")
     if payload.customer_id:
@@ -923,8 +966,6 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         if not tenant.permits_financing:
             raise HTTPException(403, "Activa el complemento Ventas financiadas.")
         await owned(db, FinancingProvider, payload.provider_id, tenant, "Financiadora")
-    elif not payload.payments and not payload.method:
-        raise HTTPException(422, "Elige la forma de pago.")
     products = {item.id: item for item in await db.scalars(select(Product).where(
         Product.tenant_id == tenant.id, Product.id.in_([line.product_id for line in payload.lines])))}
     if len(products) != len({line.product_id for line in payload.lines}):
@@ -949,7 +990,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     await db.flush()
     db.add_all(SalesDocumentLine(
         document_id=document.id, position=index, product_id=line.product_id, description=products[line.product_id].name,
-        quantity=line.quantity, discount_pct=Decimal(0), tax_rate=products[line.product_id].tax_rate,
+        quantity=line.quantity, discount_pct=line.discount_pct, tax_rate=products[line.product_id].tax_rate,
         unit_cost=products[line.product_id].unit_cost,
         unit_price=line.unit_price if line.unit_price is not None else
         (products[line.product_id].wholesale_price if wholesale and products[line.product_id].wholesale_price is not None
@@ -969,13 +1010,25 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
         lines = await lines_of(db, document.id)
         down = None
         if financed:
+            if payload.cash_rounding is not None:
+                raise DocumentError("Las ventas financiadas no llevan redondeo de efectivo.")
             down = await db.scalar(select(FinancedInstallment).where(
                 FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.number == 0))
             due = down.amount_usd if down else Decimal(0)
+            document.cash_rounding, document.cash_rounding_bs, document.cash_rounding_step = Decimal(0), Decimal(0), None
         else:
             due = totals(lines, False, document.exchange_rate)["total"]
+            final_before_rounding = totals(lines, payload.igtf, document.exchange_rate)["total"]
+            document.cash_rounding, document.cash_rounding_bs = cash_rounding_delta(payload, final_before_rounding, document.exchange_rate)
+            document.cash_rounding_step = payload.cash_rounding
         # El calendario ya está calculado sin IGTF. El impuesto solo se cobra en tienda.
-        payments, document.igtf_base = quick_payments(payload, due, document.exchange_rate)
+        if not financed and due + document.cash_rounding == 0 and not payload.igtf:
+            if payload.payments:
+                raise DocumentError("Una venta con total cero no registra cobros.")
+            payments = []
+            document.igtf_base = None
+        else:
+            payments, document.igtf_base = quick_payments(payload, due, document.exchange_rate, document.cash_rounding)
         document.igtf_applies = payload.igtf
         await db.flush()
         receipts = []

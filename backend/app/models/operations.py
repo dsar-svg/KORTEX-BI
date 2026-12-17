@@ -122,6 +122,10 @@ class SalesDocument(Identity, TenantScoped, Base):
     financing_terms: Mapped[dict | None] = mapped_column(JSONB)
     igtf_applies: Mapped[bool] = mapped_column(server_default=sa.false())
     igtf_base: Mapped[Decimal | None] = mapped_column(MONEY)  # USD gravados; nulo usa el total
+    # Ajuste firmado por redondeo de efectivo (en USD y en Bs): no altera la base del IVA ni del IGTF.
+    cash_rounding: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+    cash_rounding_bs: Mapped[Decimal] = mapped_column(MONEY, server_default="0")
+    cash_rounding_step: Mapped[Decimal | None] = mapped_column(sa.Numeric(10, 2))
     is_fiscal: Mapped[bool] = mapped_column(server_default=sa.false())
     financed_sale_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("financed_sales.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(sa.String(1000))

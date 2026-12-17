@@ -6,7 +6,8 @@
 2. ~~**Resúmenes automáticos.**~~ Implementado: `notification_service.py` y `n8n_hooks.py` usan `Analytics.for_report` y `Customers.for_report`; las empresas sin conector reciben una evaluación diaria de alertas. Verificado en pruebas sin envíos reales.
 3. **Validación de apertura.** Probar las plantillas v1 con una exportación de Treinta y liquidaciones de Cashea. Comparar ventas por origen, devoluciones, utilidad, saldos y flujo de caja con un cierre real. Repetir la carga y comprobar que se mantiene el mismo resultado. (El ciclo sintético de plantillas v1, duplicados, reporte por origen y reversión ya pasó en navegador el 17/12/2026).
 4. **Navegador y despliegue.** ~~Verificar alta de administradores Pulso, consumo de IA, carga y reversión, filtros, selector de fuente y Excel.~~ Hecho en local el 17/12/2026 (incluye dos correcciones al agente IA). Queda comprobar la revisión `0035` en el entorno de destino, los turnos de Conectado y el presupuesto mensual en el dashboard de OpenAI (la clave local no tiene scope `api.usage.read`).
-5. **Fiscal.** Retomar después de completar la integración y las validaciones anteriores.
+5. **Caja (inspirado en OSPOS y Aureus ERP).** En curso: descuento global y redondeo de efectivo (USD/Bs) en Venta rápida, con persistencia en `sales_documents` (migración `0036`). La segunda inspección de Codex (`runs\claudex-n6dsr2yp`) dejó 12 correcciones pendientes (detalle en `Temp/claudex-loop/kortex-caja-descuento-redondeo/PLAN-REVIEW-LOG.md`), pendientes de aplicar antes de darla por cerrada. Quedan como siguientes entregas opcionales: turnos de caja con movimientos de efectivo (in/out) y tolerancia de diferencia, y reposición de inventario con stock mínimo/máximo y compras en tránsito.
+6. **Fiscal.** Retomar después de completar la integración y las validaciones anteriores.
 
 ## Migración de ventas históricas y financiadas
 

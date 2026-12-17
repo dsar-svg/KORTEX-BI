@@ -22,7 +22,7 @@ const savedTerms = (value?: SavedTerms | null): Terms => value ? { level: value.
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
 type Payment = "cash" | "credit" | "financed";
-type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; total: number; total_bs: number; cost?: number; margin?: number };
+type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; cash_rounding?: number; cash_rounding_bs?: number; total: number; total_bs: number; cost?: number; margin?: number };
 type Row = Totals & { id: string; kind: Kind; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
 export type Customer = {
   id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null; price_list: "retail" | "wholesale";
@@ -247,6 +247,7 @@ function printable(doc: Detail, company: string): Printable {
     totals: [{ label: "Subtotal", value: money(doc.gross) }, ...(doc.discount ? [{ label: "Descuento", value: money(-doc.discount) }] : []),
       { label: "Base imponible", value: money(doc.subtotal) }, { label: "IVA", value: money(doc.tax) },
       ...(doc.igtf ? [{ label: "IGTF 3 %", value: money(doc.igtf) }] : []),
+      ...(doc.cash_rounding || doc.cash_rounding_bs ? [{ label: "Ajuste por redondeo de efectivo", value: `${money(doc.cash_rounding ?? 0)} (Bs ${number(doc.cash_rounding_bs ?? 0, 2)})` }] : []),
       { label: "Total USD", value: money(doc.total), strong: true }, { label: "Total Bs", value: bs(doc.total_bs), strong: true }],
     notes: doc.notes ?? undefined,
     footer: "Documento sin validez fiscal · Generado con KÓRTEX",
@@ -255,7 +256,8 @@ function printable(doc: Detail, company: string): Printable {
 
 function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; margins?: boolean }) {
   const rows: [string, number][] = [["Subtotal", totals.gross], ...(totals.discount ? [["Descuento", -totals.discount] as [string, number]] : []),
-    ["Base imponible", totals.subtotal], ["IVA", totals.tax], ...(totals.igtf ? [["IGTF 3 %", totals.igtf] as [string, number]] : [])];
+    ["Base imponible", totals.subtotal], ["IVA", totals.tax], ...(totals.igtf ? [["IGTF 3 %", totals.igtf] as [string, number]] : []),
+    ...(totals.cash_rounding || totals.cash_rounding_bs ? [["Ajuste por redondeo", totals.cash_rounding ?? 0] as [string, number]] : [])];
   return <div className="flex flex-wrap items-end justify-between gap-4">
     {margins && totals.margin != null ? <p className="text-sm text-muted print:hidden">Costo {money(totals.cost)} · Margen {money(totals.margin)}
       {totals.subtotal ? ` (${number(100 * totals.margin / totals.subtotal, 1)}%)` : ""}</p> : <span />}

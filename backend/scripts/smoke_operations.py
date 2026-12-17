@@ -394,6 +394,77 @@ retired = ok(c.post("/almacen/productos", json={"sku": f"Z-{RUN}", "name": f"Ret
 blocked = c.post(url, json={**cart, "lines": [{"product_id": retired["id"], "quantity": 1}], "payments": [dollars(2.32)]})
 check("la caja no vende un producto desactivado", blocked.status_code == 422 and "desactivado" in blocked.text, blocked.text[:200])
 
+print("Venta rápida: descuento global y redondeo en Bs")
+ok(c.post("/almacen/ajustes", json={"product_id": pid, "warehouse_id": detal, "kind": "entry", "quantity": 10, "unit_cost": 12}), "existencia para descuento")
+disc_attempt = f"disc-{RUN}"
+disc_lines = [{"product_id": pid, "quantity": 2, "unit_price": 20, "discount_pct": 10},
+              {"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 10}]
+disc_first = c.post(url, json={"warehouse_id": detal, "lines": disc_lines, "payments": [dollars(86.76)], "attempt_id": disc_attempt})
+check("descuento global 10 % con IVA 16 % y exento cuadra al céntimo ($86,76)",
+      disc_first.status_code == 200 and disc_first.json().get("total") == 86.76, disc_first.text[:200])
+disc_again = c.post(url, json={"warehouse_id": detal, "lines": disc_lines, "payments": [dollars(86.76)], "attempt_id": disc_attempt})
+check("reintento con el mismo descuento devuelve la misma nota",
+      disc_again.status_code == 200 and disc_again.json().get("id") == disc_first.json().get("id"), disc_again.text[:200])
+check("mismo intento con otro descuento devuelve 409",
+      c.post(url, json={"warehouse_id": detal, "lines": [{**line, "discount_pct": 5} for line in disc_lines],
+                        "payments": [dollars(91.84)], "attempt_id": disc_attempt}).status_code == 409)
+check("descuento mayor que 100 % rechazado",
+      c.post(url, json={"warehouse_id": detal, "lines": [{**disc_lines[0], "discount_pct": 120}], "payments": [dollars(1)]}).status_code == 422)
+disc_doc = doc(disc_first.json()["id"])
+check("la nota guarda el descuento de $9 y el IVA neto de $5,76",
+      disc_doc["discount"] == 9 and disc_doc["subtotal"] == 81 and disc_doc["tax"] == 5.76, disc_doc)
+check("la venta con descuento queda saldada en CxC",
+      all(row["id"] != disc_doc["id"] for row in c.get("/cxc/resumen").json()["invoices"]))
+
+check("descuento con más de 3 decimales rechazado",
+      c.post(url, json={"warehouse_id": detal, "lines": [{**disc_lines[0], "discount_pct": "10.0004"}], "payments": [dollars(1)]}).status_code == 422)
+
+free = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 100}],
+                            "payments": []}), "venta bonificada al 100 % sin cobro")
+free_doc = doc(free["id"])
+check("la venta al 100 % mueve inventario y queda saldada en $0",
+      free_doc["total"] == 0 and all(row["id"] != free["id"] for row in c.get("/cxc/resumen").json()["invoices"]), free_doc)
+
+cash_usd = next((a for a in accounts() if a["is_active"] and a["currency"] == "USD" and a["kind"] == "cash"), None)
+if cash_usd is None:
+    cash_usd = ok(c.post("/tesoreria/cuentas", json={"name": f"Caja USD redondeo {RUN}", "kind": "cash", "currency": "USD"}), "caja USD para redondeo")
+round_attempt = f"round-{RUN}"
+before_usd = next(a["balance"] for a in accounts() if a["id"] == cash_usd["id"])
+rounded_usd = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                   "cash_rounding": "0.05", "payments": [dollars("10.00")], "attempt_id": round_attempt}),
+                 "redondeo en efectivo USD a $0,05")
+check("el ajuste de redondeo queda guardado en la nota y Tesorería recibe lo redondeado",
+      rounded_usd["total"] == 10.00 and doc(rounded_usd["id"])["cash_rounding"] == -0.02
+      and abs(next(a["balance"] for a in accounts() if a["id"] == cash_usd["id"]) - before_usd - 10.00) < 0.001,
+      (rounded_usd, doc(rounded_usd["id"])["cash_rounding"]))
+check("cambiar solo el paso de redondeo en el reintento devuelve 409",
+      c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                        "cash_rounding": "0.1", "payments": [dollars("10.00")], "attempt_id": round_attempt}).status_code == 409)
+check("paso de redondeo no autorizado rechazado",
+      c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                        "cash_rounding": "0.03", "payments": [dollars("10.02")]}).status_code == 422)
+check("monto manipulado bajo el paso de redondeo rechazado",
+      c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                        "cash_rounding": "0.01", "payments": [dollars("10.00")]}).status_code == 422)
+returnable = ok(c.get(f"/facturacion/devoluciones/{rounded_usd['id']}"), "líneas devolvibles de la venta redondeada")
+refunded = ok(c.post("/facturacion/devoluciones",
+                     json={"invoice_id": rounded_usd["id"], "doc_date": TODAY,
+                           "lines": [{"source_line_id": returnable["lines"][0]["id"], "quantity": 1}],
+                           "refund_method": "cash", "refund_currency": "USD", "refund_amount": 10.00, "refund_rate": rate}), "devolución total de venta redondeada")
+check("la devolución total revierte también el redondeo", refunded.get("total") == 10.00, refunded)
+
+round_bs = (Decimal("10.02") * Decimal(str(rate))).quantize(Decimal("1"), ROUND_HALF_UP)
+ve_cash = [a for a in accounts() if a["is_active"] and a["currency"] == "VES" and a["kind"] == "cash"]
+for extra in ve_cash[1:]:
+    ok(c.put(f"/tesoreria/cuentas/{extra['id']}", json={"is_active": False}), "archivar caja Bs adicional")
+cash_ves = ve_cash[0] if ve_cash else ok(c.post("/tesoreria/cuentas", json={"name": f"Caja Bs redondeo {RUN}", "kind": "cash", "currency": "VES"}), "caja Bs para redondeo")
+rounded_ves = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                   "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(round_bs)}]}),
+                 "redondeo en efectivo Bs a bolívares enteros")
+check("el total en Bs de la nota coincide con los Bs redondeados cobrados",
+      rounded_ves["total_bs"] == float(round_bs) and doc(rounded_ves["id"])["cash_rounding_bs"] != 0
+      and all(row["id"] != rounded_ves["id"] for row in c.get("/cxc/resumen").json()["invoices"]), rounded_ves)
+
 print("Migración inicial")
 result = ok(c.post("/migracion/productos", content=xlsx([("Nombre del producto", "Precio de venta", "Costo", "Cantidad", "Almacén"),
                                                           (f"Migrado {RUN}", "1,50", "1,10", 7, MAYOR)]),
