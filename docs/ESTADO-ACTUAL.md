@@ -113,10 +113,21 @@ Para verificar, ejecutar `python -m unittest scripts.test_operation_reports` des
   - La venta financiada y su calendario se crean solos con esas condiciones.
   - No pasa por cuentas por cobrar.
 
-**Descuento global y redondeo de efectivo en caja** (17/12/2026, plan sin revisión previa por límite de cupo de Codex; inspección diferida)
-- En Venta rápida (`/facturacion/caja`) hay un campo opcional «Descuento global %» que aplica el mismo porcentaje a cada línea (`QuickLine.discount_pct`), de modo que el IVA del 16 % y los exentos conservan su base proporcional sin crear líneas ficticias. El cálculo del navegador usa enteros (`BigInt`) igual que `documents.totals()`.
-- En pagos únicos en efectivo Bs (sin financiadora) aparece el botón «Redondear a Bs …», que redondea el monto a bolívares enteros para facilitar el vuelto cuando falta sencillo; la diferencia queda dentro de la tolerancia de $0,01 que `quick_payments` ya admite para redondeo de conversión.
-- La comparación de reintentos por `attempt_id` incluye el `discount_pct`: reintentar el mismo carrito devuelve la misma nota y cambiar el descuento devuelve 409. Sin migraciones de base de datos.
+**Descuento global y redondeo de efectivo en caja** (17/12/2026, en curso — commit `74bbedc` marcado como WIP)
+- En Venta rápida (`/facturacion/caja`) hay un campo opcional «Descuento global %» que aplica el porcentaje por línea (`QuickLine.discount_pct`, hasta 3 decimales). En pagos en efectivo hay un selector de paso de redondeo (`$0,05/$0,10/$0,50` o `Bs 1/5/10`) con estado independiente que conserva el efectivo recibido y calcula el vuelto.
+- El ajuste de redondeo se persiste en `sales_documents` (`cash_rounding`, `cash_rounding_bs`, `cash_rounding_step`, **migración `0036`**). `doc_totals()` en `backend/app/services/documents.py` centraliza el total con redondeo para resumen, CxC, devoluciones y recibo. La comparación de reintentos incluye `discount_pct` y el paso de redondeo.
+- **Para continuar en otra PC:**
+  1. `git pull origin main` y, en `backend`, `python -m alembic upgrade head` (la base debe quedar en `0036`; sin esta migración `SalesDocument` falla).
+  2. Aplicar las 12 correcciones pendientes de la segunda inspección de Codex (`claudex-loop`, archivos `operations.py`, `quick-sale.tsx`, `returns.py`):
+     - **Redondeo Bs exacto:** el pago automático en Bs debe usar el importe redondeado en bolívares directamente, no reconstruirlo desde el ajuste en USD (con `$10,00` a tasa `900,06` y paso `Bs 1`, el pago debe ser `Bs 9.001`, no `Bs 9.000,60`).
+     - **Validación por moneda:** el servidor debe comparar el importe declarado contra el importe redondeado exacto en su moneda (no solo contra su equivalente en USD), y limitar los pasos a `$0,05/$0,50` para USD y `Bs 1/5` para Bs.
+     - **Devoluciones:** distribuir el ajuste de redondeo proporcionalmente en devoluciones parciales para que ninguna devolución exceda lo cobrado, y usar `doc_totals()` también en la consulta `GET /facturacion/devoluciones/{id}` (`api/returns.py:64`).
+     - **Descuento global:** calcular el resumen, las líneas mostradas y el payload desde el mismo reparto de `discount_pct` (hoy `distributeDiscount` modifica una línea pero `exactTotals` sigue usando el % global).
+     - **Pagos mixtos e IGTF:** permitir redondeo sobre el componente en efectivo en pagos mixtos y revisar el cálculo de la base del IGTF cuando se combina con Bs.
+     - **Venta bonificada:** exigir 100 % de descuento explícito en todas las líneas para aceptar total cero sin cobro; al 100 % quitar el `cash_rounding` y normalizar la comparación de reintentos sin pagos (`same_payments` en `operations.py`).
+     - **Pruebas y limpieza:** usar pasos válidos en los casos de manipulación, comprobar el ingreso real en Tesorería en Bs y restaurar cualquier cuenta que el smoke desactive.
+     - **Documentación:** actualizar la tabla de migraciones a `0036`.
+  3. Verificar tras corregir: `TEST_AI_LOCAL=1 TEST_SYNC_LOCAL=1 TEST_HISTORY_LOCAL=1 python -m unittest scripts.test_plans scripts.test_agent_usage scripts.test_sync_scheduler scripts.test_history scripts.test_operation_reports scripts.test_agent_operations`, `python scripts/smoke_operations.py`, `npx tsc --noEmit -p .`, `npm run build -- --webpack` y revisión en navegador a 1280/375 px. Luego correr `runner.py inspect --host claude` sobre `74bbedc` y pedir autorización para push.
 
 **Mayor y detal**
 - Cada producto tiene precio al detal y precio al mayor.
@@ -282,6 +293,7 @@ Ejecutada bajo `claudex-loop` (plan aprobado en 3 rondas) sobre PostgreSQL local
 | 0033 | Complementos por empresa, canal único y conservación del doble canal existente sin recargo. |
 | 0034 | Consultas del agente y paquetes de IA de Estratega. |
 | 0035 | Lotes de apertura, ventas históricas, base de comisión y tasas de cobros históricos. |
+| 0036 | Ajuste firmado de redondeo de efectivo (`cash_rounding`, `cash_rounding_bs`, `cash_rounding_step`) en notas de entrega. |
 
 En el servidor no hay que hacer nada a mano: en Coolify, el servicio `api` ejecuta `alembic upgrade head` antes de arrancar en cada despliegue.
 
