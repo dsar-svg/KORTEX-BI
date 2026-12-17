@@ -13,7 +13,7 @@ from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.schema import DropSchema
 
-from app.ai_agent import tools
+from app.ai_agent import analyst, tools
 from app.api import n8n_hooks
 from app.models import NotificationDelivery, NotificationState, PlanTier, Product, Role
 from app.services import notification_service
@@ -217,3 +217,21 @@ class AgentOperations(unittest.IsolatedAsyncioTestCase):
             await self.agent_sql("SELECT COUNT(*) FROM unified_invoices", source="operations")
         with self.assertRaises(ValueError):
             await self.agent_sql("SELECT * FROM sales_documents")
+
+    async def test_chat_response_accepts_answer_alias(self):
+        parsed = analyst.ChatResponse.model_validate_json(
+            '{"answer": "**Total $399.58**", "explanation": "Detalle", "recommendations": "Revisar"}')
+        self.assertEqual(parsed.markdown, "**Total $399.58**\n\nDetalle\n\nRevisar")
+        for bad in ('{"otra": 1}', '{"answer": "   "}', '{"markdown": ""}',
+                    '{"markdown": "ok", "table_data": {"title": "T", "columns": ["A", "B"], "rows": [["1"]]}}'):
+            with self.assertRaises(ValueError):
+                analyst.ChatResponse.model_validate_json(bad)
+
+    async def test_allows_single_trailing_semicolon(self):
+        await self.seed()
+        rows = await self.agent_sql("SELECT COUNT(*) AS n FROM unified_invoices;   ", source="operations")
+        self.assertEqual(len(rows), 1)
+        base = "SELECT COUNT(*) FROM unified_invoices"
+        for bad in (f"{base}; SELECT 1", f"{base};;", f"{base}; -- comentario"):
+            with self.assertRaises(ValueError):
+                await self.agent_sql(bad, source="operations")

@@ -1,11 +1,12 @@
 import asyncio
 import json
+import logging
 from datetime import date
 from typing import Literal
 
 import openai
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -19,6 +20,7 @@ from app.services.agent_usage import agent_usage, count_query
 from app.services.excel_exporter import ExcelColumn, KortexExcelBuilder
 from app.services.excel_reports import CHANNELS
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent", tags=["agente"])
 
 SYSTEM_PROMPT = """
@@ -66,6 +68,12 @@ class TableData(BaseModel):
     columns: list[str] = Field(min_length=1, max_length=20)
     rows: list[list[Cell]] = Field(max_length=50)
 
+    @model_validator(mode="after")
+    def matching_width(self):
+        if any(len(row) != len(self.columns) for row in self.rows):
+            raise ValueError("Las filas del análisis no coinciden con sus encabezados.")
+        return self
+
 
 class ChartData(BaseModel):
     title: str = Field(max_length=160)
@@ -76,9 +84,24 @@ class ChartData(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    markdown: str = Field(max_length=16000)
+    markdown: str = Field(min_length=1, max_length=16000)
     table_data: TableData | None = None
     chart_data: ChartData | None = None
+
+    @field_validator("markdown")
+    @classmethod
+    def meaningful_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("La respuesta del agente está vacía.")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_answer_alias(cls, value):
+        if isinstance(value, dict) and "markdown" not in value and isinstance(value.get("answer"), str):
+            parts = [value["answer"], value.get("explanation"), value.get("recommendations")]
+            return {**value, "markdown": "\n\n".join(part for part in parts if isinstance(part, str) and part.strip())}
+        return value
 
 
 class ChatMessage(BaseModel):
@@ -214,7 +237,15 @@ async def _answer(key, messages, user, payload, native: bool = False):
                 if not message.tool_calls:
                     if not used_data:
                         return NO_DATA
-                    return ChatResponse.model_validate_json(message.content or "")
+                    try:
+                        return ChatResponse.model_validate_json(message.content or "")
+                    except ValidationError as exc:
+                        logger.warning("Respuesta del agente no cumple el esquema: %s", exc)
+                        messages.append({"role": "user", "content": (
+                            "Tu respuesta JSON no cumple el contrato (requiere 'markdown' no vacío y filas con el mismo "
+                            "número de columnas que table_data.columns). Devuelve solo el JSON corregido."
+                        )})
+                        continue
                 messages.append(message.model_dump(include={"role", "content", "tool_calls"}, exclude_none=True))
                 for call in message.tool_calls:
                     calls += 1
@@ -240,6 +271,7 @@ async def _answer(key, messages, user, payload, native: bool = False):
                                      "content": json.dumps(result, default=str, ensure_ascii=False)})
     except openai.RateLimitError:
         raise HTTPException(429, "El proveedor de IA está ocupado. Intenta de nuevo en un minuto.") from None
-    except (openai.OpenAIError, ValidationError):
+    except (openai.OpenAIError, ValidationError) as exc:
+        logger.warning("Fallo del proveedor de IA: %s", exc)
         raise HTTPException(502, "No se pudo completar la respuesta del Agente Estratega.") from None
     return NO_DATA

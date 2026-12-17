@@ -85,10 +85,12 @@ def get_schema_context(user: User, native: bool = False, end=None):
 
 
 def validated_select(query: str) -> str:
-    if len(query) > 12000 or FORBIDDEN.search(query):
+    # El modelo suele cerrar el SELECT con un único «;»; se admite solo al final, nunca entre sentencias.
+    cleaned = query.strip().removesuffix(";").rstrip()
+    if len(cleaned) > 12000 or FORBIDDEN.search(cleaned):
         raise ValueError("Usa una sola consulta SELECT sobre el esquema permitido.")
     try:
-        statements = parse(query, read="postgres", error_level=ErrorLevel.RAISE)
+        statements = parse(cleaned, read="postgres", error_level=ErrorLevel.RAISE)
         if len(statements) != 1 or not isinstance(statements[0], (exp.Select, exp.Union)):
             raise ValueError("Se requiere un SELECT.")
         tree = statements[0]

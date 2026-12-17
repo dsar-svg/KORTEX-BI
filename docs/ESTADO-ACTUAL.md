@@ -1,10 +1,12 @@
 # Estado actual de KÓRTEX
 
-Última actualización del 17 de diciembre de 2026. Análisis de Operación e históricos disponible en local sobre la migración 0035. El **estado de cuenta de la venta financiada** ya está construido, verificado en navegador (1280 px y 375 px) y revisado en dos rondas de Codex; pendiente el commit/push de las correcciones finales.
+Última actualización del 17 de diciembre de 2026. Análisis de Operación e históricos disponible en local sobre la migración 0035. El **estado de cuenta de la venta financiada** (`d70919b`) y la **validación local del punto 1** (alta Pulso, selector de fuente, migración/reversión y agente IA real) están verificados en navegador.
 
 ## Punto de partida al 17 de diciembre de 2026
 
-**Cerrado en local:** Estado de cuenta de la venta financiada. Ver la sección [«Estado de cuenta de la venta financiado»](#estado-de-cuenta-de-la-venta-financiado) más abajo para ver el detalle de la verificación.
+**Cerrado en local:** Estado de cuenta de la venta financiada y validación funcional local de Pulso, selector de fuente, migración v1 con reversión y agente IA real. Ver [«Validación local del 17/12/2026»](#validación-local-del-17122026) para el detalle.
+
+**Siguiente paso externo:** probar la migración con una exportación real de Treinta/Cashea, configurar el tope de presupuesto en el dashboard de OpenAI (la clave local no tiene scope `api.usage.read`) y comprobar el despliegue en Coolify.
 
 **Próximo desarrollo.** El agente IA y los resúmenes/alertas automáticas ya consultan Operación + históricos cuando la empresa trabaja con KÓRTEX ERP (misma selección de fuente y permisos que los reportes interactivos). Falta validar con datos reales en navegador y desplegar. Ver [orden de trabajo y criterios de aceptación](PENDIENTES.md#orden-de-trabajo).
 
@@ -13,18 +15,18 @@
 - **Migración inicial.** La migración `0035` incorpora las plantillas v1, vista previa, conciliación y reversión por lote. Ver [flujo y límites](PENDIENTES.md#migración-de-ventas-históricas-y-financiadas).
 - **Reportes.** Pulso, Ventas, Inventario, Finanzas y Clientes incluyen datos propios y ventas históricas. Ventas por origen distingue el ERP de cada sistema importado. El cambio de reportes no requiere otra migración.
 
-**Verificación local.** Pasaron 30 pruebas, TypeScript y la compilación de producción de Next.js con 51 páginas generadas. Los datos fueron de prueba y OpenAI se simuló. Quedan pendientes la revisión visual de las pantallas nuevas, los archivos reales de Treinta y Cashea y la comprobación del despliegue. La base local quedó en `0035`. Antes de usar esta versión en otro entorno, respaldar su base, ejecutar `python -m alembic upgrade head` y comprobar `python -m alembic current` desde `backend`.
+**Verificación local.** Pasaron 42 pruebas (36 únicas y 6 reimportadas), TypeScript y la compilación de producción de Next.js con 51 páginas generadas. La suite automatizada simula OpenAI y el 17/12/2026 también se comprobó una consulta real con `gpt-4.1-mini` en TechCore. El alta Pulso, el selector de fuente y la migración/reversión ya pasaron en navegador. Quedan pendientes los archivos reales de Treinta y Cashea y la comprobación del despliegue. La base local quedó en `0035`. Antes de usar esta versión en otro entorno, respaldar su base, ejecutar `python -m alembic upgrade head` y comprobar `python -m alembic current` desde `backend`.
 
-Para repetir las 30 pruebas con PostgreSQL local, ejecutar desde `backend` en PowerShell con el entorno virtual activo. Las variables habilitan los casos de integración en esquemas temporales.
+Para repetir las 42 pruebas con PostgreSQL local, ejecutar desde `backend` en PowerShell con el entorno virtual activo. Las variables habilitan los casos de integración en esquemas temporales.
 
 ```powershell
 $env:TEST_AI_LOCAL = '1'
 $env:TEST_SYNC_LOCAL = '1'
 $env:TEST_HISTORY_LOCAL = '1'
-python -m unittest scripts.test_plans scripts.test_agent_usage scripts.test_sync_scheduler scripts.test_history scripts.test_operation_reports
+python -m unittest scripts.test_plans scripts.test_agent_usage scripts.test_sync_scheduler scripts.test_history scripts.test_operation_reports scripts.test_agent_operations
 ```
 
-En `frontend`, ejecutar `npx tsc --noEmit` y `npm run build -- --webpack`. Se revisó el cotizador de Pulso y Estratega en Chromium. Falta probar el alta de administradores de Pulso en navegador. El cotizador es informativo. Antes de cobrar, revisar los contratos Pulso con financiadoras previas y definir el método de cobro.
+En `frontend`, ejecutar `npx tsc --noEmit` y `npm run build -- --webpack`. El cotizador de Pulso y Estratega es informativo. Antes de cobrar, revisar los contratos Pulso con financiadoras previas y definir el método de cobro.
 
 Este archivo sirve para retomar el trabajo en otra PC. Para el plan general, ver [PLAN-SISTEMA-PROPIO.md](PLAN-SISTEMA-PROPIO.md). Lo bloqueado está en [PENDIENTES.md](PENDIENTES.md).
 
@@ -42,7 +44,7 @@ Sigue "Inicio local" del [README](../README.md). En resumen:
 5. Arranca la API con `python -m uvicorn app.main:app --port 8000`.
 6. En `frontend`, ejecuta `npm ci` y luego `npm run dev`.
 7. Abre http://localhost:3000/login. La cuenta demo local es `direccion@demo.kortex.invalid` con contraseña `Demo1234!`.
-8. Para el agente de IA, agrega `OPENAI_API_KEY` en `backend/.env`. Todavía no está configurada.
+8. Para el agente de IA, agrega `OPENAI_API_KEY` en `backend/.env` (en la PC actual ya está configurada con `gpt-4.1-mini`; esa clave no incluye permiso de lectura de costos de administración).
 
 Los datos de prueba que se cargaron a mano en la PC anterior no viajan con el repo: notas NE-00001 a NE-00012, recibos y traslados. En la PC nueva hay que crear datos nuevos desde la aplicación.
 
@@ -222,6 +224,18 @@ Trabajo realizado bajo `claudex-loop` (plan aprobado por Codex en la ronda 4, `b
 - Navegador Chromium a 1280 px y 375 px (15 comprobaciones): enlace `?venta=`, impresión vía iframe, descarga real de PDF y Excel con ambas secciones en un solo archivo, cambio A→B, Atrás/Adelante, ID inexistente, fallo de red con «Reintentar», rechazo de ID con `../` y ausencia de desborde horizontal en móvil.
 
 **Pendiente:** commit y push de las correcciones de las dos rondas de inspección de Codex (con autorización del usuario).
+
+### Validación local del 17/12/2026
+
+Ejecutada bajo `claudex-loop` (plan aprobado en 3 rondas) sobre PostgreSQL local, API en `:8000`, portal cliente en `:3000` (`KORTEX_SURFACE=client`) y consola admin en `:3001` (`KORTEX_SURFACE=admin`) con Chromium headless.
+
+- **Pulso (11/11 comprobaciones):** alta de empresas Pulso con y sin complemento de financiación desde `/superadmin/tenants`; límites efectivos de 3 usuarios y 1 almacén en `/billing/subscription`; proveedores y cuotas operativos, pero listado, detalle y exportación del análisis financiero bloqueados con el 403 específico de Brújula; valuación FIFO/LIFO rechazada (403) en API y deshabilitada en pantalla; rechazo de gerentes/vendedores en Pulso; creación real de un segundo administrador desde `/equipo` e inicio de sesión con acceso completo.
+- **Selector de fuente y migración v1 en TechCore (14/14 comprobaciones):** en una empresa ERP no-demo, descarga de plantillas v1, carga de ventas en USD (con descuento e impuesto) y VES (con tasa BCV) más una venta financiada con cuotas y liquidación conciliada; vista previa sin errores, confirmación de ambos lotes, re-carga idempotente (`0 nuevos`), reporte «Ventas por origen» con el neto exacto esperado ($399,58 USD sin doble conteo de la financiación), cambio del selector del encabezado a «KÓRTEX ERP e históricos», reversión de `financiadas` y luego `historicas` desde la interfaz, desaparición de los datos importados, fuente externa intacta y corte editable de nuevo. Se conservó la financiadora «ValidacionLocal» como fixture reutilizable.
+- **Agente IA real con OpenAI (`gpt-4.1-mini`):** consulta desde `/agente` con fuente Operación antes de revertir; respuesta real con el importe exacto ($399,58 USD) y tabla por origen, incrementando 1 el consumo mensual. Durante la validación se encontraron y corrigieron dos defectos en el agente:
+  1. `validated_select` (`backend/app/ai_agent/tools.py`) rechazaba el `;` final que el modelo suele añadir al `SELECT`, agotando los reintentos y devolviendo «No hay datos suficientes». Ahora admite un único `;` al final sin permitir múltiples sentencias.
+  2. `ChatResponse` (`backend/app/ai_agent/analyst.py`) devolvía 502 si el modelo usaba la clave `answer` en vez de `markdown`; ahora normaliza ese alias (con `explanation` y `recommendations`).
+- **Costos en OpenAI:** `GET /v1/organization/costs?start_time=...` devuelve 403 (`Missing scopes: api.usage.read`); el tope mensual debe revisarse en el dashboard web de OpenAI.
+- **Regresión:** `npx tsc --noEmit -p .`, `npm run build -- --webpack` y 42 pruebas unitarias (`36` únicas en los 6 módulos + reimportadas) en verde.
 
 **Productos y almacén** (`/almacen`)
 - Productos, existencias por almacén y movimientos.

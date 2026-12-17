@@ -2,10 +2,10 @@
 
 ## Orden de trabajo
 
-1. ~~**Agente IA.**~~ Implementado: `tools.py` reutiliza las relaciones de `operation_reports` cuando la fuente es Operación + históricos, con enmascaramiento de costos/márgenes y alcance por almacén/canal. Las respuestas se comparan con los reportes en `scripts/test_agent_operations.py`. Pendiente probar en navegador con clave real de OpenAI.
+1. ~~**Agente IA.**~~ Implementado y verificado en navegador con clave real el 17/12/2026: `tools.py` reutiliza las relaciones de `operation_reports` cuando la fuente es Operación + históricos, con enmascaramiento de costos/márgenes y alcance por almacén/canal. Se corrigieron el rechazo del `;` final en el SQL y la normalización de respuestas con clave `answer` en lugar de `markdown`.
 2. ~~**Resúmenes automáticos.**~~ Implementado: `notification_service.py` y `n8n_hooks.py` usan `Analytics.for_report` y `Customers.for_report`; las empresas sin conector reciben una evaluación diaria de alertas. Verificado en pruebas sin envíos reales.
-3. **Validación de apertura.** Probar las plantillas v1 con una exportación de Treinta y liquidaciones de Cashea. Comparar ventas por origen, devoluciones, utilidad, saldos y flujo de caja con un cierre real. Repetir la carga y comprobar que se mantiene el mismo resultado.
-4. **Navegador y despliegue.** Verificar alta de administradores Pulso, consumo de IA, carga y reversión, filtros, selector de fuente y Excel. (El estado de cuenta de la venta financiada ya pasó navegador y dos inspecciones de Codex; solo falta subir el commit final de correcciones). Comprobar la revisión `0035` en el entorno de destino, los turnos de Conectado y el presupuesto mensual de OpenAI.
+3. **Validación de apertura.** Probar las plantillas v1 con una exportación de Treinta y liquidaciones de Cashea. Comparar ventas por origen, devoluciones, utilidad, saldos y flujo de caja con un cierre real. Repetir la carga y comprobar que se mantiene el mismo resultado. (El ciclo sintético de plantillas v1, duplicados, reporte por origen y reversión ya pasó en navegador el 17/12/2026).
+4. **Navegador y despliegue.** ~~Verificar alta de administradores Pulso, consumo de IA, carga y reversión, filtros, selector de fuente y Excel.~~ Hecho en local el 17/12/2026 (incluye dos correcciones al agente IA). Queda comprobar la revisión `0035` en el entorno de destino, los turnos de Conectado y el presupuesto mensual en el dashboard de OpenAI (la clave local no tiene scope `api.usage.read`).
 5. **Fiscal.** Retomar después de completar la integración y las validaciones anteriores.
 
 ## Migración de ventas históricas y financiadas
