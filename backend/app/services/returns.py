@@ -52,10 +52,25 @@ def cumulative_amounts(new_quantities: dict[UUID, Decimal], original_lines: list
     original_base = original_totals["subtotal"] + original_totals["tax"]
     cum_igtf = money(original_totals["igtf"] * (rounded_net + rounded_tax) / original_base) if original_base > 0 else ZERO
     igtf = cum_igtf - prior_totals["igtf"]
-    # Al devolver el 100 % de las líneas, el cliente recupera también el ajuste de redondeo que pagó en caja.
-    rounding = original_totals.get("cash_rounding", ZERO) if original_lines and all(
-        prior_quantities.get(line.id, ZERO) + new_quantities.get(line.id, ZERO) >= line.quantity for line in original_lines) else ZERO
-    return {"subtotal": subtotal, "tax": tax, "igtf": igtf, "total": subtotal + tax + igtf + rounding}
+    # El ajuste de redondeo se distribuye según la parte devuelta de la base neta y descuenta lo ya devuelto de verdad.
+    original_net = original_totals["subtotal"]
+    original_rounding = original_totals.get("cash_rounding", ZERO)
+    if original_net > 0 and original_rounding:
+        cum_rounding = money(original_rounding * (rounded_net / original_net))
+        if "rounding" not in prior_totals:
+            prior_totals["rounding"] = money(original_rounding * (prior_totals["subtotal"] / original_net))
+        rounding = cum_rounding - prior_totals["rounding"]
+        if all(prior_quantities.get(line.id, ZERO) + new_quantities.get(line.id, ZERO) >= line.quantity for line in original_lines):
+            rounding = original_rounding - prior_totals["rounding"]
+    else:
+        rounding = ZERO
+    total = subtotal + tax + igtf + rounding
+    if total < ZERO:
+        # Notas con devoluciones parciales de la versión anterior (reservaban el ajuste para el final):
+        # el ajuste pendiente se descarta antes que generar una nota de crédito negativa.
+        rounding = -(subtotal + tax + igtf)
+        total = ZERO
+    return {"subtotal": subtotal, "tax": tax, "igtf": igtf, "total": total}
 
 
 async def check_attempt(db: AsyncSession, tenant_id: UUID, attempt_id: str, payload: dict) -> bool:
@@ -123,6 +138,65 @@ async def credit_generated(db: AsyncSession, invoice: SalesDocument, original_to
     return credit_delta(before, before - new_total)
 
 
+def prior_return_totals(prior_returns: list[Return]) -> dict[str, Decimal]:
+    return {"subtotal": sum((item.subtotal for item in prior_returns), ZERO),
+            "tax": sum((item.tax for item in prior_returns), ZERO),
+            "igtf": sum((item.igtf for item in prior_returns), ZERO),
+            "rounding": sum((item.total - item.subtotal - item.tax - item.igtf for item in prior_returns), ZERO)}
+
+
+def ensure_returnable(original: dict, prior_returns: list[Return]):
+    # Versiones antiguas podían devolver la mercancía sin descontar el ajuste de redondeo y dejar un exceso
+    # de crédito. Esa inconsistencia se regulariza antes de seguir generando devoluciones o reembolsos.
+    if sum((item.total for item in prior_returns), ZERO) > original["total"]:
+        raise DocumentError("Las devoluciones anteriores de esta nota superan su total: regulariza esas notas de crédito "
+                            "(anula la que generó el exceso) antes de registrar más devoluciones.")
+
+
+async def validate_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, items: list[tuple[UUID, Decimal]]):
+    """Elegibilidad de la nota y de las líneas, compartida por previsualización y creación.
+    Devuelve (nota, líneas originales por id, cantidades ya devueltas, cantidades de esta devolución, productos)."""
+    invoice = await db.get(SalesDocument, invoice_id)
+    if invoice is None or invoice.tenant_id != tenant_id or invoice.kind != DocumentKind.INVOICE:
+        raise DocumentError("Nota de entrega no encontrada.")
+    if invoice.status != DocumentStatus.CONFIRMED:
+        raise DocumentError("Solo se pueden devolver productos de una nota de entrega confirmada.")
+    if invoice.opening_ref or invoice.payment_method == PaymentMethod.FINANCED or invoice.financed_sale_id is not None:
+        raise DocumentError("Los saldos iniciales migrados y las ventas financiadas no admiten devolución directa: "
+                            "el saldo inicial se ajusta por cobro y la venta financiada requiere reversar su calendario.")
+    original_lines = {line.id: line for line in await lines_of(db, invoice.id)}
+    if not items or not {line_id for line_id, _ in items} <= set(original_lines):
+        raise DocumentError("Una de las líneas no pertenece a esta nota de entrega o no se eligió ninguna.")
+    if len({line_id for line_id, _ in items}) != len(items):
+        raise DocumentError("Una línea de la nota aparece dos veces.")
+    products = {item.id: item for item in await db.scalars(select(Product).where(Product.id.in_([line.product_id for line in original_lines.values()])))}
+    if any(products[line.product_id].sku == "SALDO-INICIAL" for line in original_lines.values()
+           if line.id in {line_id for line_id, _ in items}):
+        raise DocumentError("Un saldo inicial migrado no es mercancía: no genera existencia en el almacén.")
+    already = await returned_by_line(db, tenant_id, invoice.id)
+    new_quantities: dict[UUID, Decimal] = {}
+    for line_id, quantity in items:
+        source = original_lines[line_id]
+        if quantity <= 0 or quantity != quantity.quantize(Decimal("0.0001")):
+            raise DocumentError("Las cantidades devueltas deben ser mayores que cero y de hasta 4 decimales.")
+        if already.get(line_id, ZERO) + quantity > source.quantity:
+            left = source.quantity - already.get(line_id, ZERO)
+            raise DocumentError(f"{source.description}: quedan {left.normalize():f} por devolver.")
+        new_quantities[line_id] = quantity
+    return invoice, original_lines, already, new_quantities, products
+
+
+async def return_preview(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, items: list[tuple[UUID, Decimal]]) -> dict:
+    """Importes y crédito de una devolución sin registrarla: el mismo cálculo acumulado de create_return."""
+    invoice, original_lines, already, new_quantities, _ = await validate_return(db, tenant_id, invoice_id, items)
+    original = doc_totals(invoice, list(original_lines.values()))
+    prior_returns = list(await db.scalars(select(Return).where(
+        Return.invoice_id == invoice.id, Return.status == DocumentStatus.CONFIRMED)))
+    ensure_returnable(original, prior_returns)
+    amounts = cumulative_amounts(new_quantities, list(original_lines.values()), already, prior_return_totals(prior_returns), original)
+    return {**amounts, "credit_amount": await credit_generated(db, invoice, original["total"], amounts["total"])}
+
+
 async def _paid(db: AsyncSession, invoice_id: UUID, exclude_payment_id: UUID | None = None) -> Decimal:
     query = select(func.coalesce(func.sum(PaymentAllocation.amount_usd), 0)).where(PaymentAllocation.document_id == invoice_id)
     if exclude_payment_id is not None:
@@ -177,26 +251,9 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
             if dict(existing.attempt_payload or {}) != dict(attempt_payload or {}):
                 raise ConflictReturnError("Este intento ya registró otra devolución con datos distintos.")
             return existing
-    invoice = await db.get(SalesDocument, invoice_id)
-    if invoice is None or invoice.tenant_id != tenant_id or invoice.kind != DocumentKind.INVOICE:
-        raise DocumentError("Nota de entrega no encontrada.")
-    if invoice.status != DocumentStatus.CONFIRMED:
-        raise DocumentError("Solo se pueden devolver productos de una nota de entrega confirmada.")
-    if invoice.opening_ref or invoice.payment_method == PaymentMethod.FINANCED or invoice.financed_sale_id is not None:
-        raise DocumentError("Los saldos iniciales migrados y las ventas financiadas no admiten devolución directa: "
-                            "el saldo inicial se ajusta por cobro y la venta financiada requiere reversar su calendario.")
+    invoice, original_lines, already, new_quantities, products = await validate_return(db, tenant_id, invoice_id, items)
     if doc_date < invoice.doc_date:
         raise DocumentError(f"La devolución no puede ser anterior a {label(invoice)}.")
-    original_lines = {line.id: line for line in await lines_of(db, invoice.id)}
-    if not items or not {line_id for line_id, _ in items} <= set(original_lines):
-        raise DocumentError("Una de las líneas no pertenece a esta nota de entrega o no se eligió ninguna.")
-    if len({line_id for line_id, _ in items}) != len(items):
-        raise DocumentError("Una línea de la nota aparece dos veces.")
-    products = {item.id: item for item in await db.scalars(select(Product).where(Product.id.in_([line.product_id for line in original_lines.values()])))}
-    if any(products[line.product_id].sku == "SALDO-INICIAL" for line in original_lines.values()
-           if line.id in {line_id for line_id, _ in items}):
-        raise DocumentError("Un saldo inicial migrado no es mercancía: no genera existencia en el almacén.")
-    already = await returned_by_line(db, tenant_id, invoice.id)
     from app.services.commissions import assign_snapshot, freeze_invoice, new_return_snapshot, reconcile_return_amounts, stored_snapshot
 
     await freeze_invoice(db, invoice)
@@ -206,15 +263,8 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
                          refund_method=refund_method, notes=notes, status=DocumentStatus.CONFIRMED,
                          attempt_id=attempt_id, attempt_payload=attempt_payload)
     lines: list[ReturnLine] = []
-    new_quantities: dict[UUID, Decimal] = {}
     for position, (line_id, quantity) in enumerate(items, start=1):
         source = original_lines[line_id]
-        if quantity <= 0 or quantity != quantity.quantize(Decimal("0.0001")):
-            raise DocumentError("Las cantidades devueltas deben ser mayores que cero y de hasta 4 decimales.")
-        if already.get(line_id, ZERO) + quantity > source.quantity:
-            left = source.quantity - already.get(line_id, ZERO)
-            raise DocumentError(f"{source.description}: quedan {left.normalize():f} por devolver.")
-        new_quantities[line_id] = quantity
         return_line = ReturnLine(return_id=return_item.id, position=position, source_line_id=source.id, product_id=source.product_id,
                                  description=source.description, quantity=quantity, unit_price=source.unit_price,
                                  discount_pct=source.discount_pct, tax_rate=source.tax_rate, unit_cost=source.unit_cost)
@@ -229,9 +279,8 @@ async def create_return(db: AsyncSession, tenant_id: UUID, invoice_id: UUID, ite
     original = doc_totals(invoice, list(original_lines.values()))
     prior_returns = list(await db.scalars(select(Return).where(
         Return.invoice_id == invoice.id, Return.status == DocumentStatus.CONFIRMED)))
-    prior_totals = {"subtotal": sum((item.subtotal for item in prior_returns), ZERO),
-                    "tax": sum((item.tax for item in prior_returns), ZERO),
-                    "igtf": sum((item.igtf for item in prior_returns), ZERO)}
+    ensure_returnable(original, prior_returns)
+    prior_totals = prior_return_totals(prior_returns)
     amounts = cumulative_amounts(new_quantities, list(original_lines.values()), already, prior_totals, original)
     return_item.subtotal, return_item.tax = amounts["subtotal"], amounts["tax"]
     return_item.igtf, return_item.total = amounts["igtf"], amounts["total"]

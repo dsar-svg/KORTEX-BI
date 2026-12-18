@@ -8,6 +8,7 @@ Crea sus propios productos y clientes con un sufijo único, así se puede repeti
 import os
 import sys
 import uuid
+from pathlib import Path
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
@@ -54,8 +55,68 @@ def doc(document_id):
     return c.get(f"/facturacion/documentos/{document_id}").json()
 
 
-ok(c.post("/auth/login", json={"email": os.environ.get("KORTEX_EMAIL", "direccion@demo.kortex.invalid"),
-                               "password": os.environ.get("KORTEX_PASSWORD", "Demo1234!")}), "login")
+import atexit
+from urllib.parse import urlparse
+archived_accounts: list[str] = []
+LOCAL_API = urlparse(API).hostname in ("localhost", "127.0.0.1")
+EMAIL = os.environ.get("KORTEX_EMAIL", "direccion@demo.kortex.invalid")
+
+# Antes de cualquier escritura (incluido el login): API local, base local y empresa de demostración.
+# El smoke crea ventas, desactiva cajas y simula históricos: nunca debe apuntar a un entorno real.
+if not LOCAL_API:
+    raise SystemExit("smoke_operations.py es destructivo: ejecútalo solo contra la demo local (KORTEX_API en localhost o 127.0.0.1).")
+if not EMAIL.endswith("@demo.kortex.invalid"):
+    raise SystemExit("El smoke solo puede ejecutarse con la empresa de demostración (usuario @demo.kortex.invalid).")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    from app.core.db import engine as check_engine
+    if check_engine.url.host not in ("localhost", "127.0.0.1"):
+        raise SystemExit("La base configurada no es local: el smoke solo corre contra la base de demostración local.")
+finally:
+    sys.path.pop(0)
+
+ok(c.post("/auth/login", json={"email": EMAIL, "password": os.environ.get("KORTEX_PASSWORD", "Demo1234!")}), "login")
+
+# La empresa autenticada debe ser la demo y existir en la base local que usan los fixtures directos.
+me = ok(c.get("/auth/me"), "datos de la sesión")
+DEMO_TENANT = (me.get("tenant") or {}).get("id")
+if not (me.get("tenant") or {}).get("is_demo"):
+    raise SystemExit("La empresa autenticada no es la de demostración: el smoke solo puede correr contra la demo local.")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    import asyncio
+    from sqlalchemy import select
+    from app.core.db import Session as CheckSession
+    from app.models import Tenant
+
+    async def tenant_exists():
+        async with CheckSession() as db:
+            result = await db.scalar(select(Tenant.id).where(Tenant.id == DEMO_TENANT))
+        await check_engine.dispose()  # el pool no puede reutilizar conexiones entre distintos asyncio.run
+        return result
+
+    if asyncio.run(tenant_exists()) is None:
+        raise SystemExit("La empresa autenticada no existe en la base local configurada: la API apunta a otro entorno.")
+finally:
+    sys.path.pop(0)
+
+
+def restore_accounts():
+    pending = []
+    while archived_accounts:
+        account_id = archived_accounts.pop()
+        try:
+            response = c.put(f"/tesoreria/cuentas/{account_id}", json={"is_active": True})
+            if not response.is_success:
+                pending.append(account_id)
+        except Exception:
+            pending.append(account_id)
+    archived_accounts.extend(pending)  # conserva las fallidas para el reintento de atexit
+    for account_id in pending:
+        check(f"restaurar cuenta {account_id}", False, "la caja quedó desactivada; reactívala en Tesorería")
+
+
+atexit.register(restore_accounts)
 
 print("Almacén")
 # Los almacenes de prueba se reutilizan entre corridas para no llenar la base de columnas.
@@ -297,7 +358,12 @@ usd_account = cash_usd[0]["id"]
 # El efectivo cae en la única caja activa de su moneda: las cajas que dejaron otras corridas se desactivan.
 for extra in cash_usd[1:]:
     ok(c.put(f"/tesoreria/cuentas/{extra['id']}", json={"is_active": False}), f"desactivar {extra['name']}")
+    archived_accounts.append(extra["id"])
 bs_account = next(a["id"] for a in accounts() if a["name"] == "Banesco")
+# El banco USD se prepara antes del primer caso que lo necesita, aunque la base no tenga ninguno.
+usd_bank_mix = next((a for a in accounts() if a["is_active"] and a["currency"] == "USD" and a["kind"] == "bank"), None)
+if usd_bank_mix is None:
+    usd_bank_mix = ok(c.post("/tesoreria/cuentas", json={"name": f"Banco Mix USD {RUN}", "kind": "bank", "currency": "USD"}), "banco USD para mixto")
 
 
 def balances():
@@ -312,6 +378,24 @@ def mobile(dollars, adjustment="0"):
 
 def dollars(amount):
     return {"method": "Efectivo USD", "amount": amount}
+
+
+def bs_money(usd_value):
+    # Primera etapa del servidor: el saldo en Bs se fija a centésimas antes de aplicar el paso.
+    return (Decimal(usd_value) * Decimal(str(rate))).quantize(Decimal(".01"), ROUND_HALF_UP)
+
+
+def bs_round(usd_value, step):
+    target = bs_money(usd_value)
+    step = Decimal(step)
+    return (target / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
+
+
+def rounding_usd_of(target_bs, rounded_bs, other_bs=Decimal(0)):
+    # Ajuste contable por diferencia de equivalentes acumulados en Bs, derivado de la tasa real.
+    dec_rate = Decimal(str(rate))
+    return (((Decimal(other_bs) + Decimal(rounded_bs)) / dec_rate).quantize(Decimal(".01"), ROUND_HALF_UP)
+            - ((Decimal(other_bs) + Decimal(target_bs)) / dec_rate).quantize(Decimal(".01"), ROUND_HALF_UP))
 
 
 def settled(result):
@@ -396,6 +480,7 @@ check("la caja no vende un producto desactivado", blocked.status_code == 422 and
 
 print("Venta rápida: descuento global y redondeo en Bs")
 ok(c.post("/almacen/ajustes", json={"product_id": pid, "warehouse_id": detal, "kind": "entry", "quantity": 10, "unit_cost": 12}), "existencia para descuento")
+ok(c.post("/almacen/ajustes", json={"product_id": exempt["id"], "warehouse_id": detal, "kind": "entry", "quantity": 30, "unit_cost": 10}), "existencia exenta para redondeo")
 disc_attempt = f"disc-{RUN}"
 disc_lines = [{"product_id": pid, "quantity": 2, "unit_price": 20, "discount_pct": 10},
               {"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 10}]
@@ -419,11 +504,17 @@ check("la venta con descuento queda saldada en CxC",
 check("descuento con más de 3 decimales rechazado",
       c.post(url, json={"warehouse_id": detal, "lines": [{**disc_lines[0], "discount_pct": "10.0004"}], "payments": [dollars(1)]}).status_code == 422)
 
+free_attempt = f"free-{RUN}"
 free = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 100}],
-                            "payments": []}), "venta bonificada al 100 % sin cobro")
+                            "payments": [], "attempt_id": free_attempt}), "venta bonificada al 100 % sin cobro")
 free_doc = doc(free["id"])
 check("la venta al 100 % mueve inventario y queda saldada en $0",
       free_doc["total"] == 0 and all(row["id"] != free["id"] for row in c.get("/cxc/resumen").json()["invoices"]), free_doc)
+free_again = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 100}],
+                                  "payments": [], "attempt_id": free_attempt}), "reintento idempotente de la venta bonificada")
+check("el reintento de la bonificación devuelve la misma nota", free_again.get("id") == free["id"])
+check("precio cero manual sin descuento del 100 % rechazado",
+      c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": 0}], "payments": []}).status_code == 422)
 
 cash_usd = next((a for a in accounts() if a["is_active"] and a["currency"] == "USD" and a["kind"] == "cash"), None)
 if cash_usd is None:
@@ -437,15 +528,62 @@ check("el ajuste de redondeo queda guardado en la nota y Tesorería recibe lo re
       rounded_usd["total"] == 10.00 and doc(rounded_usd["id"])["cash_rounding"] == -0.02
       and abs(next(a["balance"] for a in accounts() if a["id"] == cash_usd["id"]) - before_usd - 10.00) < 0.001,
       (rounded_usd, doc(rounded_usd["id"])["cash_rounding"]))
+retry_rounded = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                     "cash_rounding": "0.05", "payments": [dollars("10.00")], "attempt_id": round_attempt}),
+                   "reintento idéntico de venta redondeada a la baja")
+check("el reintento idéntico de la venta redondeada devuelve la misma nota", retry_rounded.get("id") == rounded_usd.get("id"), retry_rounded)
 check("cambiar solo el paso de redondeo en el reintento devuelve 409",
       c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
-                        "cash_rounding": "0.1", "payments": [dollars("10.00")], "attempt_id": round_attempt}).status_code == 409)
+                        "cash_rounding": "0.5", "payments": [dollars("10.00")], "attempt_id": round_attempt}).status_code == 409)
+igtf_round_attempt = f"round-igtf-{RUN}"
+igtf_rounded = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.04"}],
+                                    "igtf": True, "cash_rounding": "0.05", "payments": [dollars("10.35")], "attempt_id": igtf_round_attempt}),
+                  "redondeo en efectivo USD con IGTF y ajuste +$0,01")
+igtf_retry = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.04"}],
+                                   "igtf": True, "cash_rounding": "0.05", "payments": [dollars("10.35")], "attempt_id": igtf_round_attempt}),
+                "reintento idéntico con IGTF y redondeo")
+check("el efectivo USD con IGTF y redondeo cobra $10,35 y es idempotente",
+      igtf_rounded["total"] == 10.35 and doc(igtf_rounded["id"])["cash_rounding"] == 0.01 and igtf_retry.get("id") == igtf_rounded.get("id"),
+      (igtf_rounded, igtf_retry))
+check("bonificación al 100 % con formato anterior de pago rechazada",
+      c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": 50, "discount_pct": 100}],
+                        "method": "Efectivo USD"}).status_code == 422)
+bank_usd_name = usd_bank_mix["name"]
+same_curr_mix = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.04"}],
+                                     "payments": [{"method": "Zelle", "amount": 5, "bank": bank_usd_name}, dollars("5.35")],
+                                     "igtf": True, "cash_rounding": "0.05"}),
+                   "pago mixto misma moneda Zelle + efectivo USD con IGTF y redondeo")
+check("el mixto en USD con IGTF descuenta solo el saldo restante en efectivo ($5 + $5,35)",
+      same_curr_mix["total"] == 10.35 and all(row["id"] != same_curr_mix["id"] for row in c.get("/cxc/resumen").json()["invoices"]), same_curr_mix)
 check("paso de redondeo no autorizado rechazado",
       c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
                         "cash_rounding": "0.03", "payments": [dollars("10.02")]}).status_code == 422)
-check("monto manipulado bajo el paso de redondeo rechazado",
+check("monto manipulado con paso válido rechazado",
       c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
-                        "cash_rounding": "0.01", "payments": [dollars("10.00")]}).status_code == 422)
+                        "cash_rounding": "0.05", "payments": [dollars("9.95")]}).status_code == 422)
+up_rounded = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.03"}],
+                                  "cash_rounding": "0.05", "payments": [dollars("10.05")]}), "redondeo al alza a $0,05")
+check("el redondeo al alza cobra $10,05 y guarda el ajuste de +$0,02",
+      up_rounded["total"] == 10.05 and doc(up_rounded["id"])["cash_rounding"] == 0.02, up_rounded)
+# El total en Bs de una venta con efectivo USD redondeado es la conversión del total final cobrado, al céntimo.
+for label, sale in [("a la baja", rounded_usd), ("al alza", up_rounded), ("mixto con IGTF", same_curr_mix)]:
+    expected_bs = (Decimal(str(sale["total"])) * Decimal(str(rate))).quantize(Decimal(".01"), ROUND_HALF_UP)
+    check(f"el total en Bs de la venta {label} equivale a los USD cobrados",
+          abs(Decimal(str(doc(sale["id"])["total_bs"])) - expected_bs) < Decimal("0.0001"), doc(sale["id"])["total_bs"])
+two_rounded = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 2, "unit_price": "5.01"}],
+                                  "cash_rounding": "0.05", "payments": [dollars("10.00")]}), "venta redondeada de dos unidades")
+returnable_two = ok(c.get(f"/facturacion/devoluciones/{two_rounded['id']}"), "líneas")["lines"]
+preview = ok(c.post("/facturacion/devoluciones/previsualizar",
+                    json={"invoice_id": two_rounded["id"], "lines": [{"source_line_id": returnable_two[0]["id"], "quantity": 1}]}),
+             "previsualizar devolución parcial")
+partial = ok(c.post("/facturacion/devoluciones",
+                    json={"invoice_id": two_rounded["id"], "doc_date": TODAY,
+                          "lines": [{"source_line_id": returnable_two[0]["id"], "quantity": 1}],
+                          "refund_method": "credit"}), "devolución parcial de venta redondeada")
+check("la devolución parcial no supera lo cobrado ($5,00) y la consulta sugiere el total cobrado",
+      partial["total"] == 5.00 and ok(c.get(f"/facturacion/devoluciones/{two_rounded['id']}"), "consulta devoluciones")["total"] == 10.00, partial)
+check("la previsualización coincide con la NC registrada y su crédito",
+      preview["total"] == partial["total"] and preview["credit_amount"] == partial["credit_amount"] == 5.00, (preview, partial))
 returnable = ok(c.get(f"/facturacion/devoluciones/{rounded_usd['id']}"), "líneas devolvibles de la venta redondeada")
 refunded = ok(c.post("/facturacion/devoluciones",
                      json={"invoice_id": rounded_usd["id"], "doc_date": TODAY,
@@ -453,17 +591,222 @@ refunded = ok(c.post("/facturacion/devoluciones",
                            "refund_method": "cash", "refund_currency": "USD", "refund_amount": 10.00, "refund_rate": rate}), "devolución total de venta redondeada")
 check("la devolución total revierte también el redondeo", refunded.get("total") == 10.00, refunded)
 
-round_bs = (Decimal("10.02") * Decimal(str(rate))).quantize(Decimal("1"), ROUND_HALF_UP)
+round_bs = bs_round("10.02", 1)
 ve_cash = [a for a in accounts() if a["is_active"] and a["currency"] == "VES" and a["kind"] == "cash"]
-for extra in ve_cash[1:]:
-    ok(c.put(f"/tesoreria/cuentas/{extra['id']}", json={"is_active": False}), "archivar caja Bs adicional")
-cash_ves = ve_cash[0] if ve_cash else ok(c.post("/tesoreria/cuentas", json={"name": f"Caja Bs redondeo {RUN}", "kind": "cash", "currency": "VES"}), "caja Bs para redondeo")
-rounded_ves = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
-                                   "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(round_bs)}]}),
-                 "redondeo en efectivo Bs a bolívares enteros")
-check("el total en Bs de la nota coincide con los Bs redondeados cobrados",
-      rounded_ves["total_bs"] == float(round_bs) and doc(rounded_ves["id"])["cash_rounding_bs"] != 0
-      and all(row["id"] != rounded_ves["id"] for row in c.get("/cxc/resumen").json()["invoices"]), rounded_ves)
+try:
+    for extra in ve_cash[1:]:
+        ok(c.put(f"/tesoreria/cuentas/{extra['id']}", json={"is_active": False}), "archivar caja Bs adicional")
+        archived_accounts.append(extra["id"])
+    cash_ves = ve_cash[0] if ve_cash else ok(c.post("/tesoreria/cuentas", json={"name": f"Caja Bs redondeo {RUN}", "kind": "cash", "currency": "VES"}), "caja Bs para redondeo")
+    before_bs = next(a["balance"] for a in accounts() if a["id"] == cash_ves["id"])
+    rounded_ves = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                       "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(round_bs)}]}),
+                     "redondeo en efectivo Bs a bolívares enteros")
+    receipt_bs = next(row for row in c.get("/cxc/cobros").json() if row["id"] == rounded_ves["payment_id"])
+    check("el total en Bs de la nota, el cobro y Tesorería coinciden con los Bs redondeados",
+          rounded_ves["total_bs"] == float(round_bs) and receipt_bs["amount"] == float(round_bs)
+          and abs(next(a["balance"] for a in accounts() if a["id"] == cash_ves["id"]) - before_bs - float(round_bs)) < 0.01
+          and all(row["id"] != rounded_ves["id"] for row in c.get("/cxc/resumen").json()["invoices"]), (rounded_ves, receipt_bs))
+    zelle_part = {"method": "Zelle", "amount": 5, "bank": usd_bank_mix["name"]}
+    cash_due_bs = bs_round("5.02", 1)
+    mixed_rounded = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                         "cash_rounding": "1", "payments": [zelle_part, {"method": "Efectivo Bs", "amount": str(cash_due_bs)}]}),
+                       "pago mixto Zelle + efectivo Bs redondeado")
+    mixed_expected = Decimal("10.02") + rounding_usd_of(bs_money("5.02"), cash_due_bs)
+    check("el pago mixto con redondeo en efectivo Bs queda saldado",
+          abs(Decimal(str(mixed_rounded["total"])) - mixed_expected) < Decimal("0.0001")
+          and all(row["id"] != mixed_rounded["id"] for row in c.get("/cxc/resumen").json()["invoices"]), mixed_rounded)
+    # Efectivo Bs con IGTF: el IGTF solo grava los $5 de Zelle ($5,15), y el efectivo Bs cubre solo los $5 restantes.
+    cash_bs_only_principal = bs_round("5.00", 1)
+    ves_igtf = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.00"}],
+                                    "igtf": True, "cash_rounding": "1",
+                                    "payments": [{"method": "Zelle", "amount": "5.15", "bank": usd_bank_mix["name"]},
+                                                 {"method": "Efectivo Bs", "amount": str(cash_bs_only_principal)}]}),
+                  "pago mixto Zelle + efectivo Bs con IGTF solo en divisas")
+    ves_igtf_expected = Decimal("10.15") + rounding_usd_of(bs_money("5.00"), cash_bs_only_principal)
+    check("el IGTF en mixto con efectivo Bs se cobra solo en la parte en USD",
+          abs(Decimal(str(ves_igtf["total"])) - ves_igtf_expected) < Decimal("0.0001")
+          and all(row["id"] != ves_igtf["id"] for row in c.get("/cxc/resumen").json()["invoices"]), ves_igtf)
+    # Los $51,50 de Zelle ya incluyen el impuesto de $50 de principal: la base es $50 y el IGTF $1,50 (no $1,55).
+    big_cash_bs = bs_round("50", 1)
+    big_ves_igtf = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "100.00"}],
+                                        "igtf": True, "cash_rounding": "1",
+                                        "payments": [{"method": "Zelle", "amount": "51.50", "bank": usd_bank_mix["name"]},
+                                                     {"method": "Efectivo Bs", "amount": str(big_cash_bs)}]}),
+                      "mixto con el IGTF ya incluido en el pago Zelle")
+    big_doc = doc(big_ves_igtf["id"])
+    big_expected = Decimal("101.50") + rounding_usd_of(bs_money("50"), big_cash_bs)
+    check("la base del IGTF es el principal en divisas ($50) y el impuesto $1,50",
+          big_doc.get("igtf") == 1.5 and abs(Decimal(str(big_ves_igtf["total"])) - big_expected) < Decimal("0.0001")
+          and all(row["id"] != big_ves_igtf["id"] for row in c.get("/cxc/resumen").json()["invoices"]), big_doc)
+    # Un pago en divisas que no corresponde a ningún principal + IGTF exacto se rechaza, no deja un céntimo en CxC.
+    refused(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.17"}],
+                              "igtf": True, "cash_rounding": "1",
+                              "payments": [{"method": "Zelle", "amount": "0.17", "bank": usd_bank_mix["name"]},
+                                           {"method": "Efectivo Bs", "amount": str(bs_round("10.00", 1))}]}),
+            "pago en divisas no representable con su IGTF rechazado")
+    # El múltiplo más cercano puede ser cero: se rechaza con un motivo claro en vez de cuadrar mal la nota.
+    refused(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "0.02"}],
+                              "cash_rounding": "0.05", "payments": [dollars("0.00")]}), "redondeo que dejaría el efectivo en cero rechazado")
+    # Otro pago pequeño en Bs junto al efectivo redondeado (2 céntimos de USD para que siempre aplique al menos uno):
+    # ningún orden puede dejar un pago en cero ni cambiar el total.
+    tiny_other = (Decimal(str(rate)) * Decimal("0.02")).quantize(Decimal(".01"), ROUND_HALF_UP)
+    tiny_target = bs_money("10.00") - tiny_other
+    tiny_rounded = tiny_target.quantize(Decimal("1"), ROUND_HALF_UP)
+    tiny_mobile = {"method": "Pago móvil", "amount": str(tiny_other), "bank": "Banesco", "reference": RUN}
+    tiny_expected = Decimal("10.00") + rounding_usd_of(tiny_target, tiny_rounded, tiny_other)
+    for order_name, payments in [
+        ("efectivo primero", [{"method": "Efectivo Bs", "amount": str(tiny_rounded)}, tiny_mobile]),
+        ("pago móvil primero", [tiny_mobile, {"method": "Efectivo Bs", "amount": str(tiny_rounded)}]),
+    ]:
+        tiny = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.00"}],
+                                    "cash_rounding": "1", "payments": payments}), f"mixto en Bs con pago pequeño ({order_name})")
+        check(f"el orden {order_name} con otro pago en Bs pequeño queda saldado",
+              abs(Decimal(str(tiny["total"])) - tiny_expected) < Decimal("0.0001")
+              and all(row["id"] != tiny["id"] for row in c.get("/cxc/resumen").json()["invoices"]), tiny)
+    # Límite de la revisión: un pago en Bs de un solo céntimo junto al efectivo redondeado, en ambos órdenes.
+    cent_other = (Decimal(str(rate)) * Decimal("0.0067")).quantize(Decimal(".01"), ROUND_HALF_UP)
+    cent_target = bs_money("1.67") - cent_other
+    cent_rounded = (cent_target / 5).quantize(Decimal("1"), ROUND_HALF_UP) * 5
+    cent_mobile = {"method": "Pago móvil", "amount": str(cent_other), "bank": "Banesco", "reference": RUN}
+    cent_expected = Decimal("1.67") + rounding_usd_of(cent_target, cent_rounded, cent_other)
+    for order_name, payments in [
+        ("efectivo primero", [{"method": "Efectivo Bs", "amount": str(cent_rounded)}, cent_mobile]),
+        ("pago móvil primero", [cent_mobile, {"method": "Efectivo Bs", "amount": str(cent_rounded)}]),
+    ]:
+        cent_sale = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "1.67"}],
+                                         "cash_rounding": "5", "payments": payments}), f"efectivo Bs con pago de un céntimo ({order_name})")
+        check(f"el pago de un céntimo conserva su asignación ({order_name})",
+              abs(Decimal(str(cent_sale["total"])) - cent_expected) < Decimal("0.0001")
+              and all(row["id"] != cent_sale["id"] for row in c.get("/cxc/resumen").json()["invoices"]), cent_sale)
+    # Permutaciones de tres abonos en Bs: el reparto de céntimos no depende del orden (restos mayores).
+    ok(c.post("/almacen/ajustes", json={"product_id": exempt["id"], "warehouse_id": detal, "kind": "entry", "quantity": 20, "unit_cost": 10}),
+       "existencia para los casos límite en Bs")
+    abono_a = (Decimal(str(rate)) * Decimal("0.006")).quantize(Decimal(".01"), ROUND_HALF_UP)
+    abono_c = (Decimal(str(rate)) * Decimal("0.016")).quantize(Decimal(".01"), ROUND_HALF_UP)
+    abonos_total = abono_a * 2 + abono_c
+    multi_target = bs_money("1.00") - abonos_total
+    multi_rounded = (multi_target / 5).quantize(Decimal("1"), ROUND_HALF_UP) * 5
+    multi_expected = Decimal("1.00") + rounding_usd_of(multi_target, multi_rounded, abonos_total)
+
+    def abono(amount):
+        return {"method": "Pago móvil", "amount": str(amount), "bank": "Banesco", "reference": RUN}
+
+    multi_cash = {"method": "Efectivo Bs", "amount": str(multi_rounded)}
+    for permutation in [[abono_a, abono_a, abono_c], [abono_a, abono_c, abono_a], [abono_c, abono_a, abono_a]]:
+        for cash_first in (False, True):
+            parts = [abono(value) for value in permutation]
+            payments = ([multi_cash] + parts) if cash_first else (parts + [multi_cash])
+            multi = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "1.00"}],
+                                         "cash_rounding": "5", "payments": payments}),
+                       f"tres abonos en Bs (efectivo primero={cash_first})")
+            check("los tres abonos aplican al menos un céntimo y la venta queda saldada",
+                  abs(Decimal(str(multi["total"])) - multi_expected) < Decimal("0.0001")
+                  and all(row["id"] != multi["id"] for row in c.get("/cxc/resumen").json()["invoices"]), multi)
+    for order_name, payments in [
+        ("efectivo primero", [dollars("5.35"), {"method": "Zelle", "amount": 5, "bank": usd_bank_mix["name"]}]),
+        ("efectivo último", [{"method": "Zelle", "amount": 5, "bank": usd_bank_mix["name"]}, dollars("5.35")]),
+    ]:
+        both_orders = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.04"}],
+                                            "igtf": True, "cash_rounding": "0.05", "payments": payments}),
+                         f"pago mixto USD con IGTF ({order_name})")
+        check(f"el orden {order_name} cobra $10,35 sin duplicar el IGTF", both_orders["total"] == 10.35, both_orders)
+    # Reintentos históricos y transición de devoluciones antiguas: escriben directo en la base, solo si API y base son locales.
+    patched = []
+    restore_rows = None
+    if LOCAL_API:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        try:
+            import asyncio
+            from sqlalchemy import select, update
+            from app.core.db import Session as DbSession, engine as db_engine
+            from app.models import Payment, Return, SalesDocument
+
+            if db_engine.url.host not in ("localhost", "127.0.0.1"):
+                # La URL del proxy no basta: se valida el destino real de la conexión antes de escribir.
+                print("  omitido: la base configurada no es local; no se simulan históricos")
+            else:
+                async def patch_row(model, row_id, values):
+                    async with DbSession() as db:
+                        row = await db.scalar(select(model).where(model.id == row_id))
+                        patched.append((model, row_id, {key: getattr(row, key) for key in values}))
+                        await db.execute(update(model).where(model.id == row_id).values(**values))
+                        await db.commit()
+                    await db_engine.dispose()
+
+                async def restore_rows():
+                    # Al terminar, las ventas y recibos de prueba vuelven a sus valores coherentes originales.
+                    async with DbSession() as db:
+                        for model, row_id, values in reversed(patched):
+                            await db.execute(update(model).where(model.id == row_id).values(**values))
+                        await db.commit()
+                    await db_engine.dispose()
+                    patched.clear()
+
+                # $0,10: 10,02 redondea a 10,00 igual que con $0,05, así que solo cambia el paso guardado.
+                legacy_attempt = f"legacy-round-{RUN}"
+                legacy_round = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                                   "cash_rounding": "0.05", "payments": [dollars("10.00")], "attempt_id": legacy_attempt}), "venta para paso histórico")
+                asyncio.run(patch_row(SalesDocument, legacy_round["id"], {"cash_rounding_step": Decimal("0.1")}))
+                legacy_retry = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                                    "cash_rounding": "0.1", "payments": [dollars("10.00")], "attempt_id": legacy_attempt}),
+                                  "reintento de paso histórico $0,10")
+                check("el reintento con paso histórico persistido no devuelve 409", legacy_retry.get("id") == legacy_round["id"])
+
+                # Bs 50, paso de la primera versión: se guarda la venta tal como la habría dejado esa versión.
+                dec_rate = Decimal(str(rate))
+                target_bs = bs_money("10.02")
+                rounded50 = (target_bs / 50).quantize(Decimal("1"), ROUND_HALF_UP) * 50
+                rounding50_usd = rounding_usd_of(target_bs, rounded50)
+                ves50_attempt = f"legacy-ves50-{RUN}"
+                ves50 = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                             "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(round_bs)}], "attempt_id": ves50_attempt}),
+                           "venta para paso histórico Bs 50")
+                asyncio.run(patch_row(SalesDocument, ves50["id"], {"cash_rounding_step": Decimal("50"), "cash_rounding": rounding50_usd,
+                                                                   "cash_rounding_bs": rounded50 - target_bs}))
+                # El recibo histórico también fue por el múltiplo de Bs 50 que cobró esa versión.
+                asyncio.run(patch_row(Payment, ves50["payment_id"], {"amount": rounded50}))
+                ves50_retry = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.02"}],
+                                                   "cash_rounding": "50", "payments": [{"method": "Efectivo Bs", "amount": str(rounded50)}], "attempt_id": ves50_attempt}),
+                                 "reintento de paso histórico Bs 50")
+                check("el paso histórico Bs 50 conserva la misma nota", ves50_retry.get("id") == ves50["id"], ves50_retry)
+
+                # La versión anterior validaba el equivalente en USD: admitía cobros en Bs que no son múltiplo del paso.
+                odd_attempt = f"legacy-odd-{RUN}"
+                odd = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.00"}],
+                                           "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(bs_round("10.00", 1))}],
+                                           "attempt_id": odd_attempt}), "venta para cobro histórico en Bs")
+                odd_cash = bs_money("10.00") - Decimal("0.40")
+                asyncio.run(patch_row(SalesDocument, odd["id"], {"cash_rounding": Decimal("0"), "cash_rounding_bs": Decimal("-0.40")}))
+                asyncio.run(patch_row(Payment, odd["payment_id"], {"amount": odd_cash}))
+                odd_retry = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.00"}],
+                                                 "cash_rounding": "1", "payments": [{"method": "Efectivo Bs", "amount": str(odd_cash)}], "attempt_id": odd_attempt}),
+                               "reintento de cobro histórico que no es múltiplo del paso")
+                check("el cobro histórico en Bs se reconoce sin recalcular la fórmula", odd_retry.get("id") == odd["id"], odd_retry)
+
+                # Transición: una devolución parcial de la versión anterior no descontaba el ajuste de redondeo.
+                hist = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "10.20"},
+                                                                            {"product_id": exempt["id"], "quantity": 1, "unit_price": "0.04"}],
+                                            "cash_rounding": "0.5", "payments": [dollars("10.00")]}), "venta para devolución histórica")
+                hist_lines = ok(c.get(f"/facturacion/devoluciones/{hist['id']}"), "líneas de la venta histórica")["lines"]
+                first_nc = ok(c.post("/facturacion/devoluciones", json={"invoice_id": hist["id"], "doc_date": TODAY,
+                                                                        "lines": [{"source_line_id": hist_lines[0]["id"], "quantity": 1}], "refund_method": "credit"}),
+                              "devolución parcial previa")
+                check("la devolución parcial nueva prorratea el ajuste ($9,96)", first_nc.get("total") == 9.96, first_nc)
+                asyncio.run(patch_row(Return, first_nc["id"], {"total": Decimal("10.20")}))
+                final_nc = c.post("/facturacion/devoluciones", json={"invoice_id": hist["id"], "doc_date": TODAY,
+                                                                     "lines": [{"source_line_id": hist_lines[1]["id"], "quantity": 1}], "refund_method": "credit"})
+                check("una nota con exceso histórico exige regularización antes de más devoluciones",
+                      final_nc.status_code == 422 and "regulariza" in final_nc.text, final_nc.text[:200])
+                refused(c.post("/facturacion/devoluciones/previsualizar",
+                               json={"invoice_id": hist["id"], "lines": [{"source_line_id": hist_lines[1]["id"], "quantity": 1}]}),
+                        "la previsualización también bloquea el exceso histórico")
+        finally:
+            if restore_rows is not None and patched:
+                asyncio.run(restore_rows())  # revierte los fixtures incluso si un caso falló a mitad
+            sys.path.pop(0)
+finally:
+    restore_accounts()
 
 print("Migración inicial")
 result = ok(c.post("/migracion/productos", content=xlsx([("Nombre del producto", "Precio de venta", "Costo", "Cantidad", "Almacén"),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
@@ -118,7 +118,41 @@ function NewReturnForm({ data, invoiceOpen, exchangeRate, igtf, canViewMargins, 
   const [rate, setRate] = useState(String(exchangeRate));
   const [attempt, setAttempt] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const [preview, setPreview] = useState<{ total: number; credit_amount: number } | null>(null);
+  const [amount, setAmount] = useState("");
+  const touchedAmount = useRef(false);  // lo que el cajero escribió a mano no se pisa con una respuesta tardía
+  const previewRequest = useRef(0);
   const available = data.lines.filter((line) => line.available > 0);
+
+  // El servidor calcula con su redondeo acumulado el total y el saldo a favor de lo marcado: la sugerencia
+  // del reembolso siempre coincide con lo que create_return va a exigir, también en devoluciones parciales.
+  useEffect(() => {
+    setPreview(null);  // la selección cambió: no se muestran importes de otra selección mientras se consulta
+    const form = formRef.current;
+    if (!form) return;
+    const formData = new FormData(form);
+    const lines = data.lines
+      .map((line) => ({ line, checked: formData.get(`use-${line.id}`) === "on", quantity: Number(formData.get(`qty-${line.id}`) || 0) }))
+      .filter((item) => item.checked && item.quantity > 0)
+      .map((item) => ({ source_line_id: item.line.id, quantity: String(item.quantity) }));
+    if (!lines.length) { setAmount(""); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const requestId = ++previewRequest.current;
+      api<{ total: number; credit_amount: number }>("/facturacion/devoluciones/previsualizar", { method: "POST", signal: controller.signal,
+        body: JSON.stringify({ invoice_id: data.invoice_id, lines }) })
+        .then((result) => {
+          if (requestId !== previewRequest.current) return;  // respuesta de una selección o moneda anterior
+          setPreview(result);
+          // Solo en USD hay equivalencia exacta; en VES el cajero escribe el monto y nunca se borra.
+          if (currency === "USD" && !touchedAmount.current) setAmount(result.credit_amount > 0 ? result.credit_amount.toFixed(2) : "");
+        })
+        .catch(() => { if (!controller.signal.aborted && requestId === previewRequest.current) { setPreview(null); if (!touchedAmount.current) setAmount(""); } });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [selectionVersion, data, currency]);
 
   useEffect(() => {
     if (method !== "cash") return;
@@ -148,7 +182,7 @@ function NewReturnForm({ data, invoiceOpen, exchangeRate, igtf, canViewMargins, 
       const result = await api<{ number: string }>("/facturacion/devoluciones", { method: "POST", body: JSON.stringify({
         invoice_id: data.invoice_id, doc_date: String(form.get("doc_date")), lines, refund_method: method,
         account_id: String(form.get("account_id") || "") || null, refund_currency: method === "cash" ? currency : null,
-        refund_amount: method === "cash" ? String(form.get("refund_amount") || "") : null,
+        refund_amount: method === "cash" ? amount : null,
         refund_rate: method === "cash" ? rate : null, notes: String(form.get("notes") || "") || null, attempt_id: attempt }) });
       setAttempt(crypto.randomUUID());  // el POST ya quedó confirmado: el formulario se cierra aunque falle la recarga
       await onSaved(`${result.number} registrada. El inventario y el saldo del cliente quedaron actualizados.`);
@@ -160,8 +194,8 @@ function NewReturnForm({ data, invoiceOpen, exchangeRate, igtf, canViewMargins, 
   }
 
   if (!available.length) return <p className="text-sm text-muted">Toda la nota ya fue devuelta.</p>;
-  const suggested = invoiceOpen <= 0 ? Math.round(data.total * 100) / 100 : 0;
-  return <form className="grid gap-3 rounded-xl bg-canvas p-3" onSubmit={submit}>
+  return <form ref={formRef} className="grid gap-3 rounded-xl bg-canvas p-3" onSubmit={submit}
+    onChange={(event) => { const name = (event.target as HTMLElement).getAttribute("name") ?? ""; if (name.startsWith("use-") || name.startsWith("qty-")) { touchedAmount.current = false; setAmount(""); setSelectionVersion((value) => value + 1); } }}>
     <div className="grid gap-2">{available.map((line) => <div key={line.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 text-sm">
       <input type="checkbox" name={`use-${line.id}`} id={`use-${line.id}`} className="size-4" />
       <label htmlFor={`use-${line.id}`}>{line.description} <small className="block text-muted">devueltos {number(line.returned, 2)} de {number(line.quantity, 2)} · disponible {number(line.available, 2)}</small></label>
@@ -175,13 +209,14 @@ function NewReturnForm({ data, invoiceOpen, exchangeRate, igtf, canViewMargins, 
       <label className="field-label xl:col-span-2">Motivo / notas<input name="notes" maxLength={1000} className="field" placeholder="Producto defectuoso, pedido de más…" /></label>
     </div>
     {method === "cash" && <div className="grid gap-3 sm:grid-cols-4">
-      <label className="field-label">Moneda<select value={currency} className="field" onChange={(event) => setCurrency(event.target.value as "USD" | "VES")}>
+      <label className="field-label">Moneda<select value={currency} className="field" onChange={(event) => { setCurrency(event.target.value as "USD" | "VES"); setAmount(""); touchedAmount.current = false; }}>
         <option value="USD">USD</option><option value="VES">VES</option></select></label>
-      <label className="field-label">Monto del reembolso<input name="refund_amount" type="number" min="0.01" step="0.01" defaultValue={currency === "USD" ? suggested : ""} required className="field" /></label>
+      <label className="field-label">Monto del reembolso<input name="refund_amount" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => { touchedAmount.current = true; setAmount(event.target.value); }} required className="field" /></label>
       <label className="field-label">Tasa (Bs/USD)<input type="number" min="0.000001" step="0.000001" value={rate} onChange={(event) => setRate(event.target.value)} onFocus={suggestRate} required className="field" /></label>
       <label className="field-label">Cuenta<select name="account_id" className="field"><option value="">Automática (si hay una sola)</option>
         {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
     </div>}
+    {preview && <p className="text-xs text-muted" aria-live="polite">Esta devolución: {money(preview.total)}{preview.credit_amount > 0 ? ` · genera saldo a favor de ${money(preview.credit_amount)}` : " · reduce la deuda de la nota"}.</p>}
     {method === "cash" && invoiceOpen > 0 && <p className="text-xs text-muted">La nota aún tiene saldo abierto: el reembolso en caja solo se permite cuando la devolución deja saldo a favor. Si el cliente aún debe, usa «Saldo a favor».</p>}
     <div className="flex justify-end"><Button type="submit" disabled={busy}>{busy ? "Registrando…" : `Registrar devolución${igtf ? " (IGTF prorrateado)" : ""}`}</Button></div>
   </form>;

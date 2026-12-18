@@ -779,29 +779,50 @@ class QuickSaleIn(BaseModel):
         return {**terms, "tender": {"currency": self.currency, "method": self.method, "bank": self.bank, "reference": self.reference}}
 
 
-ROUNDING_STEPS = {Decimal(value) for value in ("0.05", "0.1", "0.25", "0.5", "1", "5", "10", "50", "100")}
+ROUNDING_STEPS = {
+    "Efectivo USD": {Decimal("0.05"), Decimal("0.5")},
+    "Efectivo Bs": {Decimal("1"), Decimal("5")},
+}
 
 
-def cash_rounding_delta(payload: QuickSaleIn, base_total: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
-    """Ajuste firmado (USD, Bs) del redondeo de efectivo sobre el total final; solo en un cobro único en efectivo."""
-    step = payload.cash_rounding
-    if step is None:
-        return Decimal(0), Decimal(0)
-    if payload.provider_id or not payload.payments or len(payload.payments) != 1 or step not in ROUNDING_STEPS:
-        raise DocumentError("El redondeo de efectivo solo aplica a un pago único en efectivo sin financiadora.")
-    method = payload.payments[0].method
-    if method not in {"Efectivo USD", "Efectivo Bs"}:
-        raise DocumentError("El redondeo solo aplica a pagos en efectivo.")
-    if method == "Efectivo USD":
-        rounded = (base_total / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
-        return money(rounded - base_total), money(rounded * rate) - money(base_total * rate)
-    base_bs = money(base_total * rate)
-    rounded_bs = (base_bs / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
-    return money(rounded_bs / rate) - base_total, rounded_bs - base_bs
+def round_to_step(value: Decimal, step: Decimal) -> Decimal:
+    return (value / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
 
 
-def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, rounding_usd: Decimal = Decimal(0)):
-    """Cuadra la nota o la inicial sin financiar el impuesto. Conserva los importes originales."""
+def split_bs_equivalents(amounts: list[Decimal], rate: Decimal, total_usd: Decimal) -> list[Decimal]:
+    """Equivalente en USD de cada abono en Bs: céntimos enteros que suman `total_usd`, repartidos por
+    restos mayores con piso de un céntimo por pago cuando el total alcanza. El orden no cambia el reparto
+    (el índice solo desempata fracciones idénticas), así que ningún abono válido queda en cero."""
+    count = len(amounts)
+    cents_total = int((total_usd * 100).to_integral_value())
+    floors = [1] * count if cents_total >= count else [0] * count
+    remaining = cents_total - sum(floors)
+    weights = [max(amount / rate * 100 - floor, Decimal(0)) for amount, floor in zip(amounts, floors)]
+    weight_sum = sum(weights, Decimal(0))
+    shares = [remaining * weight / weight_sum if weight_sum > 0 else Decimal(0) for weight in weights]
+    base = [int(share) for share in shares]
+    leftover = remaining - sum(base)
+    order = sorted(range(count), key=lambda index: (shares[index] - base[index], Decimal(-index)), reverse=True)
+    for index in order[:leftover]:
+        base[index] += 1
+    return [Decimal(floor + extra) / 100 for floor, extra in zip(floors, base)]
+
+
+def cash_rounding_index(payload: QuickSaleIn, allowed_steps=None) -> int | None:
+    if payload.cash_rounding is None:
+        return None
+    steps = allowed_steps or ROUNDING_STEPS
+    if payload.provider_id or not payload.payments:
+        raise DocumentError("El redondeo de efectivo no aplica a ventas financiadas ni sin pagos.")
+    indexes = [index for index, payment in enumerate(payload.payments) if payment.method in steps]
+    if len(indexes) != 1 or payload.cash_rounding not in steps[payload.payments[indexes[0]].method]:
+        raise DocumentError("El redondeo solo aplica a un pago en efectivo con un paso válido ($0,05/$0,50 o Bs 1/Bs 5).")
+    return indexes[0]
+
+
+def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, allowed_steps=None):
+    """Cuadra la nota o la inicial sin financiar el impuesto. Conserva los importes originales.
+    Devuelve (pagos, igtf_base, ajuste_redondeo_usd, ajuste_redondeo_bs)."""
     payments = payload.payments
     if payments is None:
         payments = []
@@ -814,9 +835,10 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, rounding_u
             payments = [QuickPaymentIn(method=payload.method, amount=amount, bank=payload.bank, reference=payload.reference)]
     if not payments:
         if payload.provider_id and due == 0 and not payload.igtf:
-            return [], None
+            return [], None, Decimal(0), Decimal(0)
         raise DocumentError("Elige la forma de pago de la inicial." if payload.provider_id else "Elige la forma de pago.")
-    if due + rounding_usd <= 0:
+    cash_index = cash_rounding_index(payload, allowed_steps)
+    if due <= 0:
         raise DocumentError("No hay importe por cobrar.")
     # Convertir los Bs acumulados evita sumar hasta seis errores de redondeo independientes.
     bs = converted = usd = Decimal(0)
@@ -830,33 +852,90 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, rounding_u
             cumulative = money(bs / rate)
             applied.append(cumulative - converted)
             converted = cumulative
-    base = due - converted if payload.igtf else None
-    if base is not None and (not usd or base <= 0):
-        raise DocumentError("Para cobrar IGTF debe haber un pago en divisas.")
-    total = due + (money(base * IGTF_PCT / 100) if base is not None else 0) + rounding_usd
+    rounding_usd = rounding_bs = Decimal(0)
+    igtf_amount = Decimal(0)
+    igtf_base = None
+    cash_is_usd = cash_index is not None and payments[cash_index].currency == "USD"
+    cash_is_bs = cash_index is not None and not cash_is_usd
+    other_usd = usd - (applied[cash_index] if cash_is_usd else Decimal(0))
+    other_bs = bs - (payments[cash_index].amount if cash_is_bs else Decimal(0))
+    if payload.igtf:
+        # El IGTF grava solo el principal en divisas. Con efectivo en Bs, los demás pagos en USD ya traen
+        # su impuesto incluido: se separa para no calcularlo dos veces ni cargarlo al saldo en Bs.
+        if cash_is_bs:
+            if other_usd <= 0:
+                raise DocumentError("Para cobrar IGTF debe haber un pago en divisas.")
+            # Los pagos en USD traen el impuesto incluido: se reconstruye el par (principal, IGTF) de modo que
+            # la nota reproduzca exactamente el mismo impuesto con totals() y no quede un céntimo por cobrar.
+            igtf_base = money(other_usd * 100 / (100 + IGTF_PCT))
+            for candidate in (igtf_base, igtf_base + CENT, igtf_base - CENT):
+                if candidate > 0 and money(candidate * IGTF_PCT / 100) == other_usd - candidate:
+                    igtf_base = candidate
+                    break
+            else:
+                raise DocumentError(f"El pago en divisas de ${other_usd:.2f} no corresponde a un principal más su IGTF del 3 %. "
+                                    "Ajusta el monto de ese pago.")
+            igtf_amount = other_usd - igtf_base
+        else:
+            igtf_base = due - money(other_bs / rate)
+            if igtf_base <= 0 or not usd:
+                raise DocumentError("Para cobrar IGTF debe haber un pago en divisas.")
+            igtf_amount = money(igtf_base * IGTF_PCT / 100)
+    if cash_index is not None:
+        cash_payment = payments[cash_index]
+        if cash_is_usd:
+            cash_target = due + igtf_amount - other_usd - money(other_bs / rate)
+            rounded = round_to_step(cash_target, payload.cash_rounding)
+            if rounded <= 0:
+                raise DocumentError("El redondeo dejaría el efectivo en cero: cobra sin redondeo o elige un paso menor.")
+            if cash_payment.amount != rounded:
+                raise DocumentError(f"Con redondeo a {payload.cash_rounding} USD, el pago en efectivo debe ser {rounded:.2f} USD.")
+            rounding_usd = money(rounded - cash_target)
+            # El ajuste en Bs es la diferencia entre convertir el total final y el total sin ajuste:
+            # así total_bs de la nota siempre equivale a los USD efectivamente cobrados.
+            rounding_bs = money((due + igtf_amount + rounding_usd) * rate) - money((due + igtf_amount) * rate)
+        else:
+            # El saldo en Bs cubre el principal que no pagaron las divisas, sin reconvertir los otros pagos en Bs.
+            foreign_principal = igtf_base if payload.igtf else other_usd
+            cash_target_bs = money((due - foreign_principal) * rate) - other_bs
+            rounded_bs = round_to_step(cash_target_bs, payload.cash_rounding)
+            if rounded_bs <= 0:
+                raise DocumentError("El redondeo dejaría el efectivo en cero: cobra sin redondeo o elige un paso menor.")
+            if cash_payment.amount != rounded_bs:
+                raise DocumentError(f"Con redondeo a Bs {payload.cash_rounding}, el pago en efectivo debe ser Bs {rounded_bs:,.2f}.")
+            rounding_bs = rounded_bs - cash_target_bs
+            # El ajuste en USD es la diferencia de los equivalentes acumulados en Bs antes y después del
+            # redondeo: los demás pagos en Bs conservan su asignación y ninguno queda en cero por el orden.
+            rounding_usd = money((other_bs + rounded_bs) / rate) - money((other_bs + cash_target_bs) / rate)
+    base = igtf_base
+    total = due + igtf_amount + rounding_usd
     difference = total - (usd + converted)
-    # El céntimo de tolerancia es redondeo de Bs: va a un pago en Bs. Un pago en USD aplica exactamente lo que se cobró.
+    # El céntimo de tolerancia es redondeo de conversión en la asignación en USD; el efectivo ya quedó validado en su moneda.
     bs_lines = [index for index, payment in enumerate(payments) if payment.currency != "USD"]
+    if cash_index is not None and bs_lines:
+        # Con redondeo, el equivalente en USD de todos los abonos en Bs (incluido el efectivo en Bs) se
+        # reparte por restos mayores con piso de un céntimo por abono cuando el total lo permite:
+        # ningún orden deja un abono válido en cero y el efectivo se valida en su moneda original.
+        shares = split_bs_equivalents([payments[index].amount for index in bs_lines], rate, converted)
+        for index, share in zip(bs_lines, shares):
+            applied[index] = share
     if abs(difference) > (CENT if bs_lines else 0):
         raise DocumentError(f"Los pagos suman {usd + converted:.2f} USD y el total es {total:.2f} USD.")
     if difference:
-        applied[bs_lines[-1]] += difference
+        # Con redondeo, la diferencia la absorbe el abono de mayor asignación: nunca deja a otro en cero.
+        target = max(bs_lines, key=lambda index: applied[index]) if cash_index is not None else bs_lines[-1]
+        applied[target] += difference
     if min(applied) <= 0:
         raise DocumentError("Cada pago debe aplicar al menos un céntimo de dólar.")
-    return list(zip(payments, applied)), base
+    return list(zip(payments, applied)), base, rounding_usd, rounding_bs
 
 
-def same_rounding(done: SalesDocument, payload: QuickSaleIn, saved_lines) -> bool:
+def same_rounding(done: SalesDocument, payload: QuickSaleIn) -> bool:
     if payload.cash_rounding is None:
         return done.cash_rounding == 0 and done.cash_rounding_bs == 0 and done.cash_rounding_step is None
-    if payload.provider_id or not payload.payments or len(payload.payments) != 1:
-        return False
-    try:
-        base = doc_totals(done, saved_lines, igtf_applies=payload.igtf)["total"] - done.cash_rounding
-        expected_usd, expected_bs = cash_rounding_delta(payload, base, done.exchange_rate)
-    except DocumentError:
-        return False
-    return (done.cash_rounding, done.cash_rounding_bs, done.cash_rounding_step) == (expected_usd, expected_bs, payload.cash_rounding)
+    # El reintento declara el mismo paso persistido; líneas, tasa y cobros se comparan por separado, así que
+    # una venta histórica se reconoce aunque las reglas de cálculo hayan cambiado después de registrarla.
+    return not payload.provider_id and bool(payload.payments) and payload.cash_rounding == done.cash_rounding_step
 
 
 def payment_key(payment):
@@ -870,7 +949,11 @@ async def same_payments(db: AsyncSession, done: SalesDocument, payload: QuickSal
         return False
     if not done.provider_id:
         if payload.payments is None:
+            if not receipts and not payload.method:
+                return True  # venta bonificada al 100 %
             return len(receipts) == 1 and receipts[0].method == payload.method and receipts[0].currency == payload.currency
+        if not receipts and not payload.payments:
+            return True  # reintento de venta bonificada sin cobros
         saved = receipts
     else:
         terms = dict(done.financing_terms or {})
@@ -902,6 +985,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     """Venta al detal en un paso: nota de entrega confirmada, inventario descontado y cobro registrado."""
     user, tenant, db = context
     await lock_tenant(db, tenant.id)  # siempre antes que el bloqueo de numeración, como en convertir e importar
+    if any(line.discount_pct.normalize().as_tuple().exponent < -3 for line in payload.lines):
+        raise HTTPException(422, "El descuento admite hasta 3 decimales.")
     if payload.attempt_id:  # la respuesta pudo perderse tras el commit: el mismo intento devuelve la venta ya hecha
         done = await db.scalar(select(SalesDocument).where(SalesDocument.tenant_id == tenant.id, SalesDocument.client_ref == payload.attempt_id))
         if done is not None:
@@ -940,7 +1025,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                         Customer.tenant_id == tenant.id, Customer.name == WALK_IN))) == done.customer_id
                     and (payload.rate is None or abs(payload.rate - done.exchange_rate) <= Decimal("0.0000005"))
                     and (payload.total is None or payload.total == totals(saved_lines, False, done.exchange_rate)["total"])
-                    and same_rounding(done, payload, saved_lines)
+                    and same_rounding(done, payload)
                     and await same_payments(db, done, payload, receipts))
             if not same:
                 raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")
@@ -948,8 +1033,6 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             return quick_result(done, saved_lines, receipts)
     if any(line.unit_price is not None and line.unit_price.normalize().as_tuple().exponent < -4 for line in payload.lines):
         raise HTTPException(422, "El precio admite hasta 4 decimales.")
-    if any(line.discount_pct.normalize().as_tuple().exponent < -3 for line in payload.lines):
-        raise HTTPException(422, "El descuento admite hasta 3 decimales.")
     if payload.payments is None and payload.method and (payload.method in USD_METHODS) != (payload.currency == "USD"):
         raise HTTPException(422, "La moneda no corresponde a la forma de pago.")
     if payload.customer_id:
@@ -1016,19 +1099,20 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                 FinancedInstallment.sale_id == document.financed_sale_id, FinancedInstallment.number == 0))
             due = down.amount_usd if down else Decimal(0)
             document.cash_rounding, document.cash_rounding_bs, document.cash_rounding_step = Decimal(0), Decimal(0), None
+            payments, document.igtf_base, _, _ = quick_payments(payload, due, document.exchange_rate)
         else:
             due = totals(lines, False, document.exchange_rate)["total"]
-            final_before_rounding = totals(lines, payload.igtf, document.exchange_rate)["total"]
-            document.cash_rounding, document.cash_rounding_bs = cash_rounding_delta(payload, final_before_rounding, document.exchange_rate)
-            document.cash_rounding_step = payload.cash_rounding
-        # El calendario ya está calculado sin IGTF. El impuesto solo se cobra en tienda.
-        if not financed and due + document.cash_rounding == 0 and not payload.igtf:
-            if payload.payments:
-                raise DocumentError("Una venta con total cero no registra cobros.")
-            payments = []
-            document.igtf_base = None
-        else:
-            payments, document.igtf_base = quick_payments(payload, due, document.exchange_rate, document.cash_rounding)
+            if due == 0 and not payload.igtf and all(line.discount_pct == 100 for line in lines):
+                # Bonificación explícita del 100 %: mueve inventario y queda saldada sin crear cobros.
+                if payload.cash_rounding is not None or payload.payments or payload.method or payload.bank or payload.reference:
+                    raise DocumentError("Una venta bonificada al 100 % no lleva cobros ni redondeo.")
+                payments, document.igtf_base = [], None
+            else:
+                if due == 0 and not payload.igtf:
+                    raise DocumentError("El precio de la venta no puede ser cero salvo que aplique un descuento del 100 %.")
+                payments, document.igtf_base, document.cash_rounding, document.cash_rounding_bs = quick_payments(
+                    payload, due, document.exchange_rate)
+                document.cash_rounding_step = payload.cash_rounding
         document.igtf_applies = payload.igtf
         await db.flush()
         receipts = []

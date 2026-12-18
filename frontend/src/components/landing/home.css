@@ -1,0 +1,4237 @@
+:where(.kortex-home) * {
+  box-sizing: border-box;
+}
+html:has(.kortex-home) {
+  --ink: #091b32;
+  --bg: #fcfcf9;
+  --mint: #79eed0;
+  --green: #006459;
+  --muted: #45576a;
+  --rule: #cdd8d7;
+  scroll-behavior: smooth;
+  scroll-padding-top: 74px;
+}
+.kortex-home,
+:where(.kortex-home) h1,
+:where(.kortex-home) h2,
+:where(.kortex-home) h3,
+:where(.kortex-home) p,
+:where(.kortex-home) figure,
+:where(.kortex-home) dl,
+:where(.kortex-home) dd,
+:where(.kortex-home) ul {
+  margin: 0;
+}
+.kortex-home {
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    16px/1.55 "Inter Variable",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:where(.kortex-home) svg,
+:where(.kortex-home) img {
+  display: block;
+}
+:where(.kortex-home) a {
+  color: inherit;
+  text-decoration: none;
+}
+:where(.kortex-home) button,
+:where(.kortex-home) input {
+  font: inherit;
+  color: inherit;
+}
+:where(.kortex-home) button,
+:where(.kortex-home) summary {
+  cursor: pointer;
+}
+:where(.kortex-home) button {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+:where(.kortex-home) button,
+:where(.kortex-home) a,
+:where(.kortex-home) summary {
+  touch-action: manipulation;
+}
+:where(.kortex-home) a:focus-visible,
+:where(.kortex-home) button:focus-visible,
+:where(.kortex-home) summary:focus-visible,
+:where(.kortex-home) input:focus-visible {
+  outline: 3px solid #dc7910;
+  outline-offset: 4px;
+}
+:where(.kortex-home) ::selection {
+  color: var(--ink);
+  background: var(--mint);
+}
+:where(.kortex-home) .wrap {
+  width: min(86%, 1232px);
+  margin: auto;
+}
+:where(.kortex-home) .row,
+:where(.kortex-home) .brand,
+:where(.kortex-home) .links,
+:where(.kortex-home) .actions,
+:where(.kortex-home) .btn,
+:where(.kortex-home) .options,
+:where(.kortex-home) .tab,
+:where(.kortex-home) .top,
+:where(.kortex-home) .between {
+  display: flex;
+  align-items: center;
+}
+:where(.kortex-home) .between,
+:where(.kortex-home) .top,
+:where(.kortex-home) .tab {
+  justify-content: space-between;
+}
+:where(.kortex-home) .row,
+:where(.kortex-home) .actions {
+  gap: 22px;
+}
+:where(.kortex-home) .btn {
+  display: inline-flex;
+  justify-content: center;
+  gap: 14px;
+  min-height: 50px;
+  padding: 0 22px;
+  font-size: 15px;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  font-weight: 700;
+  background: var(--green);
+  color: white;
+  border-radius: 7px;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+:where(.kortex-home) .btn:hover {
+  background: #034c47;
+  transform: translateY(-2px);
+}
+:where(.kortex-home) .btn.light {
+  color: var(--ink);
+  background: var(--mint);
+}
+:where(.kortex-home) .btn.light:hover {
+  background: #a5f4dc;
+}
+:where(.kortex-home) .ic {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:where(.kortex-home) .brand {
+  font-size: 25px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-weight: 845;
+  gap: 8px;
+}
+:where(.kortex-home) .brand img {
+  width: 38px;
+}
+:where(.kortex-home) .links {
+  gap: clamp(20px, 2.4vw, 44px);
+}
+:where(.kortex-home) header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg);
+  border-bottom: 1px solid #091b3210;
+}
+:where(.kortex-home) header .wrap {
+  height: 76px;
+}
+:where(.kortex-home) header,
+:where(.kortex-home) .link {
+  font-weight: 620;
+  font-size: 14px;
+}
+:where(.kortex-home) .links a,
+:where(.kortex-home) .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+}
+:where(.kortex-home) .links a:hover,
+:where(.kortex-home) .link:hover {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+:where(.kortex-home) header .btn {
+  font-size: 14px;
+  min-height: 44px;
+  padding: 0 17px;
+}
+:where(.kortex-home) .menu {
+  display: none;
+}
+:where(.kortex-home) h1,
+:where(.kortex-home) h2,
+:where(.kortex-home) h3 {
+  line-height: 1.06;
+  letter-spacing: -0.04em;
+  font-weight: 730;
+}
+:where(.kortex-home) h1 {
+  font-size: clamp(46px, 4.85vw, 70px);
+  line-height: 1.035;
+}
+:where(.kortex-home) h1 span {
+  display: block;
+  color: var(--mint);
+}
+:where(.kortex-home) h2 {
+  font-size: clamp(36px, 3.5vw, 51px);
+  text-wrap: balance;
+}
+:where(.kortex-home) h3 {
+  font-size: 24px;
+}
+:where(.kortex-home) p {
+  color: var(--muted);
+  text-wrap: pretty;
+}
+:where(.kortex-home) h2 + p {
+  margin-top: 22px;
+  font-size: 18px;
+}
+:where(.kortex-home) .dark {
+  background: var(--ink);
+  color: white;
+  overflow: hidden;
+  position: relative;
+}
+:where(.kortex-home) .dark p {
+  color: #d1dfeb;
+}
+:where(.kortex-home) .hero > .wrap {
+  display: grid;
+  grid-template-columns: 1.16fr 1fr;
+  align-items: center;
+  gap: 6%;
+  position: relative;
+  padding: clamp(65px, 6.8vw, 103px) 0;
+}
+:where(.kortex-home) .intro p {
+  margin: 25px 0 29px;
+  font-size: clamp(17px, 1.4vw, 20px);
+  max-width: 44ch;
+  line-height: 1.55;
+}
+:where(.kortex-home) .intro .link {
+  color: #e3faf4;
+}
+:where(.kortex-home) .intro .link svg {
+  width: 17px;
+}
+:where(.kortex-home) .heroart {
+  position: absolute;
+  width: 65%;
+  height: 100%;
+  right: -10%;
+  top: 0;
+  pointer-events: none;
+  color: #1b615f;
+}
+:where(.kortex-home) .options {
+  background: #eaf0ef;
+  border-radius: 8px;
+  padding: 4px;
+  gap: 3px;
+  width: fit-content;
+}
+:where(.kortex-home) .options button {
+  min-height: 44px;
+  flex: 1;
+  white-space: nowrap;
+  border-radius: 5px;
+  font-weight: 650;
+  font-size: 14px;
+  padding: 0 19px;
+  color: #3f5060;
+}
+:where(.kortex-home) .options button:hover {
+  color: #003e36;
+  background: #d6e8e4;
+}
+:where(.kortex-home) button[aria-pressed="true"],
+:where(.kortex-home) .options button[aria-pressed="true"]:hover {
+  background: var(--green);
+  color: white;
+}
+:where(.kortex-home) .pad {
+  padding: clamp(78px, 7.6vw, 118px) 0;
+}
+:where(.kortex-home) .split {
+  display: grid;
+  grid-template-columns: 1.09fr 1fr;
+  align-items: center;
+  gap: 8%;
+}
+:where(.kortex-home) .faq details {
+  border-top: 1px solid var(--rule);
+}
+:where(.kortex-home) details:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+:where(.kortex-home) summary {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 20px 0;
+  font-size: 18px;
+  list-style: none;
+  font-weight: 660;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+:where(.kortex-home) summary::-webkit-details-marker {
+  display: none;
+}
+:where(.kortex-home) summary:after {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background:
+    linear-gradient(currentColor, currentColor) center/100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center/2px 100% no-repeat;
+  content: "";
+  margin-left: auto;
+  flex: none;
+}
+:where(.kortex-home) details[open] summary:after {
+  background-size:
+    100% 2px,
+    0 0;
+}
+:where(.kortex-home) details[open] summary,
+:where(.kortex-home) summary:hover {
+  color: var(--green);
+}
+:where(.kortex-home) details p {
+  padding: 0 25px 24px 0;
+  margin-top: -4px;
+}
+:where(.kortex-home) .demo {
+  background: #e5f2ee;
+}
+:where(.kortex-home) .demo .split {
+  grid-template-columns: 1fr 1.18fr;
+  gap: 7%;
+}
+:where(.kortex-home) .demo p {
+  max-width: 44ch;
+}
+:where(.kortex-home) .tab {
+  width: 100%;
+  padding: 19px 0;
+  border-bottom: 1px solid #adc7c2;
+  font-size: 17px;
+  font-weight: 630;
+  text-align: left;
+  gap: 10px;
+}
+:where(.kortex-home) .tab[aria-pressed] {
+  color: #465b62;
+  background: none;
+}
+:where(.kortex-home) .tab[aria-pressed="true"],
+:where(.kortex-home) .tab:hover {
+  color: var(--green);
+}
+:where(.kortex-home) .tab[aria-pressed="true"] {
+  border-color: var(--green);
+  font-weight: 760;
+}
+:where(.kortex-home) .tab[aria-pressed="false"] svg {
+  opacity: 0;
+}
+:where(.kortex-home) .tab:hover svg {
+  opacity: 1;
+}
+:where(.kortex-home) .panel {
+  background: var(--ink);
+  color: white;
+  padding: clamp(26px, 3.2vw, 47px);
+  border-radius: 6px;
+  box-shadow: 0 20px 42px #0926351a;
+}
+:where(.kortex-home) .panel .top {
+  padding-bottom: 24px;
+  border-bottom: 1px solid #395164;
+  gap: 8px;
+}
+:where(.kortex-home) .panel .top span {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 700;
+}
+:where(.kortex-home) .panel .ic {
+  color: var(--mint);
+}
+:where(.kortex-home) .panel small {
+  font-size: 12px;
+  color: #bed0da;
+}
+:where(.kortex-home) .panel h3 {
+  margin: 29px 0 14px;
+  line-height: 1.22;
+  font-size: clamp(25px, 2.3vw, 34px);
+}
+:where(.kortex-home) .panel p {
+  font-size: 15px;
+  color: #cee1ef;
+}
+:where(.kortex-home) .chart {
+  margin: 29px 0 12px;
+}
+:where(.kortex-home) .pricehead {
+  gap: 24px;
+  margin-bottom: 42px;
+}
+:where(.kortex-home) .plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+:where(.kortex-home) .plan {
+  border: 1px solid var(--rule);
+  background: white;
+  padding: clamp(22px, 2.3vw, 35px);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+}
+:where(.kortex-home) .plan.best {
+  border-color: var(--green);
+  background: #edf9f5;
+  position: relative;
+}
+:where(.kortex-home) .plan h3 {
+  font-size: 28px;
+}
+:where(.kortex-home) .plan p {
+  font-size: 15px;
+  margin: 14px 0;
+  min-height: 4.7em;
+}
+:where(.kortex-home) .amount {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  margin-top: 9px;
+}
+:where(.kortex-home) .amount b {
+  font-size: clamp(34px, 3vw, 46px);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+:where(.kortex-home) .amount span,
+:where(.kortex-home) .plan small {
+  color: var(--muted);
+  font-size: 14px;
+}
+:where(.kortex-home) .plan small {
+  margin: 7px 0 24px;
+}
+:where(.kortex-home) .plan .btn {
+  width: 100%;
+}
+:where(.kortex-home) .plan:not(.best) .btn {
+  background: transparent;
+  color: var(--green);
+  border: 1px solid var(--green);
+}
+:where(.kortex-home) .plan:not(.best) .btn:hover {
+  background: #e6f4ef;
+}
+:where(.kortex-home) .plan ul {
+  padding: 0;
+  list-style: none;
+  margin: 14px 0 25px;
+  font-size: 14px;
+  flex: 1;
+}
+:where(.kortex-home) .plan li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 14px;
+}
+:where(.kortex-home) .plan .ic {
+  color: var(--green);
+  width: 18px;
+}
+:where(.kortex-home) .setup {
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+  font-size: 14px;
+}
+:where(.kortex-home) .setup b {
+  display: block;
+  font-size: 18px;
+}
+:where(.kortex-home) .note {
+  font-size: 14px;
+  margin-top: 21px;
+  max-width: 85ch;
+}
+:where(.kortex-home) .faq {
+  border-top: 1px solid var(--rule);
+  grid-template-columns: 1fr 1.4fr;
+  align-items: start;
+}
+:where(.kortex-home) .faq h2 {
+  max-width: 14ch;
+}
+:where(.kortex-home) .faq p {
+  max-width: 60ch;
+}
+:where(.kortex-home) .faq summary {
+  font-size: 17px;
+  padding: 22px 0;
+}
+:where(.kortex-home) .closing {
+  background: var(--green);
+  position: relative;
+}
+:where(.kortex-home) .closing .wrap {
+  position: relative;
+  padding: 77px 0;
+}
+:where(.kortex-home) .closing p {
+  margin: 19px 0 28px;
+  color: #e2fff6;
+}
+:where(.kortex-home) .closing h2 {
+  max-width: 18ch;
+  font-size: clamp(40px, 4.2vw, 62px);
+}
+:where(.kortex-home) .closing .heroart {
+  color: #30a597;
+  width: 60%;
+  right: -8%;
+}
+:where(.kortex-home) footer {
+  padding: 42px 0 30px;
+}
+:where(.kortex-home) footer .between {
+  gap: 22px;
+  flex-wrap: wrap;
+}
+:where(.kortex-home) footer .brand {
+  font-size: 21px;
+}
+:where(.kortex-home) footer .brand img {
+  width: 33px;
+}
+:where(.kortex-home) footer .links {
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.kortex-home) footer small {
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(.kortex-home) .fine {
+  border-top: 1px solid var(--rule);
+  margin-top: 25px;
+  padding-top: 19px;
+}
+:where(.kortex-home) dialog {
+  border: 0;
+  border-radius: 10px;
+  max-width: min(94%, 490px);
+  padding: 32px;
+  background: var(--bg);
+  color: var(--ink);
+}
+:where(.kortex-home) dialog::backdrop {
+  background: #091b32b8;
+}
+:where(.kortex-home) dialog p {
+  font-size: 15px;
+  margin: 14px 0 20px;
+}
+:where(.kortex-home) .close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+:where(.kortex-home) label {
+  display: grid;
+  gap: 7px;
+  margin: 16px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+:where(.kortex-home) input {
+  border: 1px solid #a6b9b8;
+  border-radius: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  background: white;
+  font-size: 16px;
+}
+:where(.kortex-home) dialog .btn {
+  width: 100%;
+  margin-top: 8px;
+}
+:where(.kortex-home) dialog small {
+  display: block;
+  color: var(--muted);
+  margin-top: 17px;
+}
+:where(.kortex-home) #message {
+  background: #def5ed;
+  padding: 18px;
+  color: var(--ink);
+  border-radius: 6px;
+}
+body:has(.kortex-home dialog[open]) {
+  overflow: hidden;
+}
+@media (max-width: 1150px) {
+  :where(.kortex-home) .wrap {
+    width: 91%;
+  }
+  :where(.kortex-home) .hero > .wrap {
+    gap: 4%;
+    grid-template-columns: 1.05fr 1fr;
+  }
+  :where(.kortex-home) .links,
+  :where(.kortex-home) .actions {
+    gap: 16px;
+  }
+  :where(.kortex-home) .plan .top {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  :where(.kortex-home) .plan h3 {
+    font-size: 25px;
+  }
+  :where(.kortex-home) .split {
+    gap: 5%;
+  }
+  :where(.kortex-home) .plans {
+    gap: 10px;
+  }
+  :where(.kortex-home) .options button {
+    padding: 0 12px;
+  }
+  :where(.kortex-home) .intro .actions {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+}
+@media (max-width: 1000px) {
+  :where(.kortex-home) .menu {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+  }
+  :where(.kortex-home) header .links {
+    display: none;
+  }
+  :where(.kortex-home) header .links.open {
+    display: grid;
+    background: var(--bg);
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: 100%;
+    padding: 10px 5% 24px;
+    gap: 0;
+    box-shadow: 0 10px 20px #00132a1c;
+  }
+  :where(.kortex-home) header .links a {
+    border-top: 1px solid var(--rule);
+    min-height: 50px;
+  }
+  :where(.kortex-home) header .actions {
+    gap: 10px;
+  }
+  :where(.kortex-home) .plan {
+    padding: 22px 18px;
+  }
+  :where(.kortex-home) .plan p {
+    min-height: 6.2em;
+  }
+  :where(.kortex-home) .hero h1 {
+    font-size: 4.85vw;
+  }
+  :where(.kortex-home) .intro .btn {
+    font-size: 14px;
+    padding: 0 13px;
+  }
+  :where(.kortex-home) .intro .link {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .pricehead {
+    flex-wrap: wrap;
+  }
+  :where(.kortex-home) .pricehead h2 {
+    max-width: 14ch;
+  }
+}
+@media (max-width: 830px) {
+  html:has(.kortex-home) {
+    scroll-padding-top: 65px;
+  }
+  :where(.kortex-home) header .wrap {
+    height: 66px;
+  }
+  :where(.kortex-home) .wrap {
+    width: min(89%, 640px);
+  }
+  :where(.kortex-home) .hero > .wrap,
+  :where(.kortex-home) .split,
+  :where(.kortex-home) .demo .split,
+  :where(.kortex-home) .plans {
+    grid-template-columns: 1fr;
+    gap: 38px;
+  }
+  :where(.kortex-home) .hero > .wrap {
+    padding: 54px 0 61px;
+  }
+  :where(.kortex-home) .hero h1 {
+    font-size: clamp(36px, 8.3vw, 56px);
+  }
+  :where(.kortex-home) .heroart {
+    top: auto;
+    bottom: -12%;
+    width: 145%;
+    height: 95%;
+    right: -20%;
+  }
+  :where(.kortex-home) .intro p {
+    max-width: 49ch;
+    margin: 20px 0;
+  }
+  :where(.kortex-home) .pad {
+    padding: 65px 0;
+  }
+  :where(.kortex-home) .demo .split {
+    gap: 28px;
+  }
+  :where(.kortex-home) .tab {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .plans {
+    gap: 18px;
+  }
+  :where(.kortex-home) .plan {
+    padding: 28px;
+  }
+  :where(.kortex-home) .plan p {
+    min-height: auto;
+  }
+  :where(.kortex-home) .pricehead {
+    margin-bottom: 28px;
+  }
+  :where(.kortex-home) .pricehead h2 {
+    max-width: none;
+  }
+  :where(.kortex-home) .pricehead .options {
+    width: 100%;
+  }
+  :where(.kortex-home) .faq h2 {
+    max-width: none;
+  }
+  :where(.kortex-home) .closing .wrap {
+    padding: 57px 0;
+  }
+  :where(.kortex-home) .closing .heroart {
+    width: 90%;
+    opacity: 0.45;
+    right: -40%;
+  }
+  :where(.kortex-home) .closing p {
+    max-width: 29ch;
+  }
+  :where(.kortex-home) .intro .actions {
+    gap: 15px;
+  }
+  :where(.kortex-home) .intro .btn {
+    padding: 0 18px;
+  }
+  :where(.kortex-home) .intro .link {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .fine {
+    gap: 10px !important;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) .wrap {
+    width: 89.5%;
+  }
+  :where(.kortex-home) .brand {
+    font-size: 20px;
+    gap: 5px;
+  }
+  :where(.kortex-home) .brand img {
+    width: 29px;
+  }
+  :where(.kortex-home) header .btn {
+    min-height: 42px;
+    font-size: 13px;
+    padding: 0 13px;
+  }
+  :where(.kortex-home) header .btn svg,
+  :where(.kortex-home) header .link {
+    display: none;
+  }
+  :where(.kortex-home) header .actions {
+    gap: 2px;
+  }
+  :where(.kortex-home) header .links.open:after {
+    content: none;
+  }
+  :where(.kortex-home) .hero > .wrap {
+    padding: 42px 0 51px;
+    gap: 30px;
+  }
+  :where(.kortex-home) .hero h1 {
+    font-size: 9.55vw;
+  }
+  :where(.kortex-home) .intro p {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  :where(.kortex-home) .intro .actions {
+    gap: 10px 16px;
+  }
+  :where(.kortex-home) .intro .btn {
+    font-size: 14px;
+    padding: 0 16px;
+    gap: 9px;
+    min-height: 46px;
+  }
+  :where(.kortex-home) .intro .link {
+    font-size: 13px;
+    gap: 4px;
+  }
+  :where(.kortex-home) .options button {
+    font-size: 13px;
+    padding: 0 6px;
+  }
+  :where(.kortex-home) .pad {
+    padding: 56px 0;
+  }
+  :where(.kortex-home) h2 {
+    font-size: 34px;
+  }
+  :where(.kortex-home) h2 + p {
+    font-size: 16px;
+    margin-top: 17px;
+  }
+  :where(.kortex-home) summary,
+  :where(.kortex-home) .faq summary {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .panel {
+    padding: 24px 20px;
+  }
+  :where(.kortex-home) .panel .top {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  :where(.kortex-home) .panel .top span {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .panel small {
+    font-size: 11px;
+  }
+  :where(.kortex-home) .panel h3 {
+    margin-top: 23px;
+  }
+  :where(.kortex-home) .panel p {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .pricehead .options button {
+    flex: auto;
+  }
+  :where(.kortex-home) .plan {
+    padding: 24px;
+  }
+  :where(.kortex-home) .closing h2 {
+    font-size: 37px;
+  }
+  :where(.kortex-home) footer .links {
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    font-size: 13px;
+  }
+  :where(.kortex-home) .actions {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 365px) {
+  :where(.kortex-home) .intro .link {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .intro .btn {
+    padding: 0 11px;
+  }
+  :where(.kortex-home) .intro .actions {
+    gap: 9px;
+  }
+  :where(.kortex-home) .options button {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .panel .top span {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .panel .top small {
+    font-size: 10px;
+  }
+  :where(.kortex-home) .tab {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .pricehead .options button {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:has(.kortex-home) {
+    scroll-behavior: auto;
+  }
+  :where(.kortex-home) * {
+    transition: none !important;
+  }
+}
+:where(.kortex-home) .heroart {
+  mask-image: linear-gradient(90deg, transparent, #000 28%);
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .hero .heroart {
+    mask-image: linear-gradient(transparent 15%, #000 69%);
+  }
+  :where(.kortex-home) .hero > .wrap,
+  :where(.kortex-home) .split,
+  :where(.kortex-home) .demo .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) .hero h1 {
+    font-size: 9.35vw;
+  }
+  :where(.kortex-home) .hero .wrap {
+    width: 88%;
+  }
+}
+:where(.kortex-home) .about {
+  background: #f5f2e8;
+  padding: 85px 0;
+}
+:where(.kortex-home) .about .split {
+  grid-template-columns: 1fr 1.1fr;
+  gap: 5%;
+}
+:where(.kortex-home) .about p {
+  font-size: 17px;
+  margin-top: 22px;
+}
+:where(.kortex-home) .about svg[role] {
+  width: 100%;
+}
+:where(.kortex-home) .about .link {
+  color: var(--green);
+  margin-top: 14px;
+  font-size: 16px;
+}
+:where(.kortex-home) .start {
+  padding: 85px 0;
+}
+:where(.kortex-home) .start > div {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 45px;
+  gap: 4%;
+}
+:where(.kortex-home) .start span {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--green);
+  font: 650 16px "JetBrains Mono Variable";
+}
+:where(.kortex-home) .start span:after {
+  content: "";
+  height: 1px;
+  background: #b5d4cb;
+  flex: 1;
+}
+:where(.kortex-home) .start h3 {
+  margin: 19px 0 12px;
+  font-size: 22px;
+}
+:where(.kortex-home) .pricehead p {
+  font-size: 16px;
+  margin-top: 12px;
+}
+:where(.kortex-home) .pricehead h2 {
+  max-width: none;
+}
+:where(.kortex-home) .cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 25px;
+  color: var(--green);
+}
+:where(.kortex-home) .cap svg {
+  width: 55px;
+  height: 48px;
+}
+:where(.kortex-home) .cap span {
+  font-size: 13px;
+  font-weight: 660;
+  text-align: right;
+}
+:where(.kortex-home) .plan {
+  background: #f3f7f6;
+  border: 0;
+  box-shadow: inset 0 0 0 1px #d5dfdf;
+}
+:where(.kortex-home) .plan h3 {
+  font-size: 31px;
+}
+:where(.kortex-home) .plan p {
+  margin-bottom: 0;
+  min-height: 4.8em;
+}
+:where(.kortex-home) .plan.best {
+  background: var(--ink);
+  color: white;
+  box-shadow: none;
+}
+:where(.kortex-home) .best .cap,
+:where(.kortex-home) .best li .ic,
+:where(.kortex-home) .best .setup b {
+  color: var(--mint);
+}
+:where(.kortex-home) .best p,
+:where(.kortex-home) .best .amount span,
+:where(.kortex-home) .best small,
+:where(.kortex-home) .best .setup span {
+  color: #d5e5ee;
+}
+:where(.kortex-home) .best .setup {
+  border-color: #455569;
+}
+:where(.kortex-home) .best .btn {
+  background: var(--mint);
+  color: var(--ink);
+}
+:where(.kortex-home) .best .btn svg {
+  color: inherit;
+}
+:where(.kortex-home) .plan .setup span {
+  display: block;
+  min-height: 3.3em;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+:where(.kortex-home) .setup b {
+  font-size: 23px;
+  letter-spacing: -0.035em;
+  color: var(--green);
+}
+:where(.kortex-home) .plan .btn svg {
+  color: inherit;
+}
+:where(.kortex-home) .plan .btn {
+  padding: 0 12px;
+}
+:where(.kortex-home) .note {
+  max-width: 100%;
+}
+:where(.kortex-home) .quote {
+  margin-top: 42px;
+  background: #def1eb;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  align-items: center;
+  padding: clamp(26px, 4vw, 58px);
+  gap: 8%;
+  border-radius: 8px;
+}
+:where(.kortex-home) .quote h3 {
+  font-size: clamp(28px, 2.3vw, 35px);
+  line-height: 1.12;
+}
+:where(.kortex-home) .quote p {
+  margin: 12px 0;
+  font-size: 15px;
+}
+:where(.kortex-home) .inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+:where(.kortex-home) .inputs label {
+  min-width: 0;
+}
+:where(.kortex-home) .inputs select,
+:where(.kortex-home) .stepper {
+  background: #fff;
+  border: 1px solid #92b7ae;
+  border-radius: 6px;
+  height: 48px;
+  color: var(--ink);
+  font:
+    600 15px "Inter Variable",
+    sans-serif;
+}
+:where(.kortex-home) .inputs select {
+  padding: 0 10px;
+  width: 100%;
+}
+:where(.kortex-home) .stepper {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+}
+:where(.kortex-home) .stepper button {
+  font-size: 22px;
+  color: var(--green);
+}
+:where(.kortex-home) .stepper input {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  text-align: center;
+  appearance: textfield;
+}
+:where(.kortex-home) .stepper input::-webkit-inner-spin-button {
+  appearance: none;
+}
+:where(.kortex-home) .addon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  border-bottom: 1px solid #b5d3c9;
+  min-height: 49px;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+:where(.kortex-home) .addon input {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--green);
+  margin: 0;
+}
+:where(.kortex-home) .addon span {
+  margin-left: auto;
+  color: var(--green);
+  font-size: 13px;
+}
+:where(.kortex-home) #limits {
+  font-size: 13px;
+  margin: 17px 0 0;
+  min-height: 3.1em;
+}
+:where(.kortex-home) .bill {
+  padding: 30px;
+  background: white;
+  clip-path: polygon(0 0, calc(100% - 28px) 0, 100% 28px, 100% 100%, 0 100%);
+}
+:where(.kortex-home) #quotePlan {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+:where(.kortex-home) .switch {
+  min-height: 44px;
+  color: var(--green);
+  font-weight: 640;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+:where(.kortex-home) .bill .between {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+:where(.kortex-home) #lines {
+  margin: 12px 0 18px;
+}
+:where(.kortex-home) #lines div {
+  margin-top: 11px;
+  font-size: 14px;
+}
+:where(.kortex-home) #lines b {
+  font: 600 14px "JetBrains Mono Variable";
+}
+:where(.kortex-home) .bill .btn {
+  width: 100%;
+}
+:where(.kortex-home) #total {
+  border-top: 1px dashed #879e9b;
+  padding: 18px 0;
+  font-size: 14px;
+}
+:where(.kortex-home) #total b {
+  font-size: 28px;
+  color: var(--green);
+  letter-spacing: -0.04em;
+}
+:where(.kortex-home) #total small {
+  display: block;
+  color: var(--muted);
+  margin-top: 5px;
+}
+:where(.kortex-home) .matrix {
+  margin-top: 24px;
+}
+:where(.kortex-home) .matrix > div {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1.2fr;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+:where(.kortex-home) .matrix > div:first-of-type span:before {
+  content: attr(data-name);
+  font-weight: 750;
+  display: block;
+  color: var(--green);
+  margin-bottom: 8px;
+}
+:where(.kortex-home) .matrix p {
+  font-size: 13px;
+  margin-top: 12px;
+}
+@media (max-width: 1160px) {
+  :where(.kortex-home) header .links {
+    gap: 16px;
+  }
+  :where(.kortex-home) header .wrap {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .plan p {
+    min-height: 6.2em;
+  }
+  :where(.kortex-home) .quote {
+    gap: 4%;
+  }
+  :where(.kortex-home) .bill {
+    padding: 25px;
+  }
+  :where(.kortex-home) .start h3 {
+    font-size: 19px;
+  }
+}
+@media (max-width: 1000px) {
+  :where(.kortex-home) .plan .btn {
+    font-size: 14px;
+    gap: 7px;
+  }
+  :where(.kortex-home) .inputs {
+    grid-template-columns: 1fr 1.1fr;
+  }
+  :where(.kortex-home) .pricehead {
+    display: grid;
+  }
+  :where(.kortex-home) .cap svg {
+    width: 43px;
+  }
+  :where(.kortex-home) .cap span {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .about .split {
+    grid-template-columns: 1fr 1fr;
+  }
+  :where(.kortex-home) .about p {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .plan .setup span {
+    min-height: 4.7em;
+  }
+  :where(.kortex-home) .bill {
+    padding: 20px;
+  }
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .about,
+  :where(.kortex-home) .start {
+    padding: 60px 0;
+  }
+  :where(.kortex-home) .start > div,
+  :where(.kortex-home) .about .split,
+  :where(.kortex-home) .quote {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  :where(.kortex-home) .start > div {
+    margin-top: 32px;
+  }
+  :where(.kortex-home) .start h3 {
+    margin-top: 10px;
+    font-size: 21px;
+  }
+  :where(.kortex-home) .about .link {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .quote {
+    padding: 26px;
+  }
+  :where(.kortex-home) .bill {
+    padding: 24px;
+  }
+  :where(.kortex-home) .cap svg {
+    width: 51px;
+  }
+  :where(.kortex-home) .plan p,
+  :where(.kortex-home) .plan .setup span {
+    min-height: 0;
+  }
+  :where(.kortex-home) .plan p {
+    margin-bottom: 14px;
+  }
+  :where(.kortex-home) .matrix > div {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  :where(.kortex-home) .matrix > div span:before {
+    content: attr(data-name);
+    font-weight: 650;
+    color: var(--green);
+  }
+  :where(.kortex-home) .matrix > div:first-of-type span:before {
+    margin: 0;
+  }
+  :where(.kortex-home) .matrix span {
+    display: flex;
+    justify-content: space-between;
+    text-align: right;
+    gap: 18px;
+  }
+  :where(.kortex-home) .pricehead {
+    display: block;
+  }
+  :where(.kortex-home) .pricehead .options {
+    margin-top: 22px;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) .quote {
+    padding: 26px 18px 18px;
+    margin-inline: -2vw;
+  }
+  :where(.kortex-home) .bill {
+    padding: 20px 16px;
+  }
+  :where(.kortex-home) .quote h3 {
+    font-size: 26px;
+  }
+  :where(.kortex-home) .quote p {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .inputs {
+    gap: 9px;
+  }
+  :where(.kortex-home) .stepper {
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+  }
+  :where(.kortex-home) .stepper button {
+    font-size: 18px;
+  }
+  :where(.kortex-home) .inputs select {
+    font-size: 14px;
+    padding: 0 5px;
+  }
+  :where(.kortex-home) .addon,
+  :where(.kortex-home) .addon span {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .addon {
+    gap: 6px;
+  }
+  :where(.kortex-home) .bill .btn {
+    font-size: 14px;
+    padding: 0 8px;
+    gap: 7px;
+  }
+  :where(.kortex-home) .bill .between {
+    gap: 4px;
+  }
+  :where(.kortex-home) #lines div,
+  :where(.kortex-home) #lines b {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .about .split {
+    gap: 12px;
+  }
+  :where(.kortex-home) #quotePlan {
+    font-size: 17px;
+  }
+  :where(.kortex-home) .switch {
+    font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  :where(.kortex-home) .inputs {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  :where(.kortex-home) .inputs label {
+    margin: 6px 0;
+  }
+  :where(.kortex-home) .addon {
+    padding: 10px 0;
+  }
+  :where(.kortex-home) .bill .btn svg {
+    display: none;
+  }
+}
+:where(.kortex-home) .plan.best .setup span {
+  color: #d5e5ee;
+}
+:where(.kortex-home) .plan.best .btn .ic {
+  color: var(--ink);
+}
+:where(.kortex-home) .plan.best .setup b {
+  color: var(--mint);
+}
+:where(.kortex-home) .matrix > div:first-of-type span:before {
+  font-weight: 660;
+}
+:where(.kortex-home) .quote #lines b {
+  white-space: nowrap;
+}
+:where(.kortex-home) .fine a:hover {
+  text-decoration: underline;
+}
+
+:where(.kortex-home) .about {
+  background: #0b2038;
+  color: white;
+  padding: clamp(60px, 6vw, 90px) 0;
+}
+:where(.kortex-home) .about .split {
+  grid-template-columns: 1fr 1.02fr;
+  gap: 6%;
+}
+:where(.kortex-home) .about p {
+  color: #d0dfe9;
+  line-height: 1.62;
+  margin-top: 18px;
+  font-size: clamp(16px, 1.2vw, 18px);
+}
+:where(.kortex-home) .about p:first-of-type {
+  font-size: clamp(18px, 1.5vw, 22px);
+  color: white;
+  line-height: 1.46;
+  margin-top: 24px;
+}
+:where(.kortex-home) .about strong,
+:where(.kortex-home) .about .link,
+:where(.kortex-home) .about .link:hover {
+  color: var(--mint);
+}
+:where(.kortex-home) .about .link {
+  font-size: 15px;
+  gap: 10px;
+}
+:where(.kortex-home) .signature {
+  width: 100%;
+  display: block;
+}
+:where(.kortex-home) #analisis .split {
+  grid-template-columns: 0.85fr 1.15fr;
+  gap: 7%;
+}
+:where(.kortex-home) #analisis h2 {
+  max-width: 13ch;
+}
+:where(.kortex-home) #analisis .split > div:first-child p {
+  max-width: 40ch;
+}
+:where(.kortex-home) #questions {
+  display: grid;
+  margin-top: 30px;
+}
+:where(.kortex-home) .topic {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 14px;
+  font-weight: 600;
+  color: #3e535f;
+  padding: 19px 0;
+  border-bottom: 1px solid #b2d0c9;
+  min-height: 46px;
+}
+:where(.kortex-home) .topic[aria-pressed="true"],
+:where(.kortex-home) .topic:hover {
+  background: none;
+  color: var(--green);
+  border-color: var(--green);
+}
+:where(.kortex-home) .topic[aria-pressed="true"] {
+  font-weight: 760;
+}
+:where(.kortex-home) .topic .ic:last-child {
+  margin-left: auto;
+}
+:where(.kortex-home) .topic[aria-pressed="false"]:not(:hover) .ic:last-child {
+  visibility: hidden;
+}
+:where(.kortex-home) .chat {
+  background: white;
+  box-shadow:
+    0 14px 36px #0b263516,
+    0 3px 6px #0b263509;
+  border-radius: 20px;
+  overflow: hidden;
+  min-width: 0;
+  position: relative;
+}
+:where(.kortex-home) .chatHead {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 17px 23px;
+  background: var(--ink);
+  color: white;
+}
+:where(.kortex-home) .chatHead h3 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 3px;
+}
+:where(.kortex-home) .chatHead small {
+  display: block;
+  color: #c5dcdf;
+  font-size: 12px;
+}
+:where(.kortex-home) .bot,
+:where(.kortex-home) #again,
+:where(.kortex-home) #ask i {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+:where(.kortex-home) .bot {
+  width: 43px;
+  height: 43px;
+  color: var(--ink);
+  border-radius: 50%;
+  background: var(--mint);
+}
+:where(.kortex-home) .bot svg {
+  width: 25px;
+  height: 25px;
+}
+:where(.kortex-home) #again {
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #c1e4df;
+}
+:where(.kortex-home) #again:hover {
+  background: #ffffff17;
+}
+:where(.kortex-home) #transcript {
+  height: 397px;
+  padding: 23px 24px 13px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #bcd2ce transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+:where(.kortex-home) #transcript:focus-visible {
+  outline-offset: -4px;
+}
+:where(.kortex-home) .userMsg,
+:where(.kortex-home) .agentMsg {
+  font-size: 14px;
+  line-height: 1.47;
+  position: relative;
+  flex: none;
+}
+:where(.kortex-home) #transcript p {
+  font-size: inherit;
+  color: inherit;
+  max-width: none;
+}
+:where(.kortex-home) .userMsg {
+  background: #006459;
+  color: white;
+  align-self: flex-end;
+  padding: 11px 16px;
+  border-radius: 17px 17px 3px 17px;
+  max-width: 88%;
+  font-weight: 530;
+}
+:where(.kortex-home) .agentMsg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  align-self: start;
+  max-width: 95%;
+}
+:where(.kortex-home) .agentMsg img {
+  width: 25px;
+  height: 27px;
+  object-fit: contain;
+  margin-top: 8px;
+}
+:where(.kortex-home) .replyBody {
+  background: #f0f5f5;
+  color: #162b42;
+  border-radius: 3px 17px 17px 17px;
+  padding: 13px 16px;
+  min-width: 0;
+}
+:where(.kortex-home) .replyBody strong {
+  font-weight: 720;
+}
+:where(.kortex-home) .chatChart {
+  margin: 12px 0 2px;
+  display: grid;
+  gap: 9px;
+}
+:where(.kortex-home) .chatBar {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 75px minmax(40px, 1fr) 62px;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+:where(.kortex-home) .chatBar b {
+  font:
+    650 13px "JetBrains Mono Variable",
+    monospace;
+  text-align: right;
+}
+:where(.kortex-home) .chatBar div {
+  height: 9px;
+  border-radius: 2px;
+  background: #d6e2e4;
+}
+:where(.kortex-home) .chatBar i {
+  background: #078976;
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+:where(.kortex-home) .chatBar:nth-child(2) i {
+  background: #23567e;
+}
+:where(.kortex-home) .chatBar:nth-child(3) i {
+  background: #5e7a89;
+}
+:where(.kortex-home) .chatFoot {
+  margin: 0 22px;
+  padding: 15px 0 19px;
+  border-top: 1px solid #dce7e4;
+}
+:where(.kortex-home) #ask {
+  border: 1px solid #a4c8c0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding: 7px 8px 7px 17px;
+  width: 100%;
+  border-radius: 27px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 640;
+  background: #f9fffd;
+}
+:where(.kortex-home) #ask:hover {
+  background: #e6f7f2;
+}
+:where(.kortex-home) #ask i {
+  border-radius: 50%;
+  background: var(--green);
+  color: white;
+  width: 36px;
+  height: 36px;
+}
+:where(.kortex-home) #ask i svg {
+  width: 18px;
+  height: 18px;
+}
+:where(.kortex-home) #ask:disabled {
+  color: #496a70;
+  cursor: wait;
+  background: #f0f5f5;
+}
+:where(.kortex-home) .dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+}
+:where(.kortex-home) .dots i {
+  width: 6px;
+  height: 6px;
+  background: #3d766e;
+  border-radius: 50%;
+  animation: kx-pulse 0.7s ease-in-out infinite alternate;
+}
+:where(.kortex-home) .dots i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+:where(.kortex-home) .dots i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+@keyframes kx-pulse {
+  from {
+    transform: translateY(2px);
+    opacity: 0.5;
+  }
+  to {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) .dots i {
+    animation: none;
+  }
+}
+@media (max-width: 1150px) {
+  :where(.kortex-home) #analisis .split {
+    grid-template-columns: 0.78fr 1.22fr;
+    gap: 4%;
+  }
+  :where(.kortex-home) #transcript {
+    height: 428px;
+  }
+}
+@media (max-width: 950px) {
+  :where(.kortex-home) .chatHead {
+    padding: 15px 17px;
+  }
+  :where(.kortex-home) #transcript {
+    padding: 19px 16px;
+    height: 448px;
+  }
+  :where(.kortex-home) .chatFoot {
+    margin-inline: 16px;
+  }
+  :where(.kortex-home) #ask {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .agentMsg,
+  :where(.kortex-home) .userMsg {
+    font-size: 13.5px;
+  }
+  :where(.kortex-home) .about .split {
+    gap: 3%;
+  }
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .about .split,
+  :where(.kortex-home) #analisis .split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  :where(.kortex-home) .signature {
+    max-width: 480px;
+    justify-self: center;
+  }
+  :where(.kortex-home) .about {
+    padding: 56px 0 35px;
+  }
+  :where(.kortex-home) #analisis h2,
+  :where(.kortex-home) #analisis .split > div:first-child p {
+    max-width: none;
+  }
+  :where(.kortex-home) #questions {
+    display: flex;
+    gap: 6px;
+    margin-top: 21px;
+  }
+  :where(.kortex-home) .topic {
+    font-size: 14px;
+    justify-content: center;
+    padding: 10px 6px;
+    flex: 1;
+    gap: 6px;
+  }
+  :where(.kortex-home) .topic .ic:last-child {
+    display: none;
+  }
+  :where(.kortex-home) .topic span {
+    font-size: 0;
+  }
+  :where(.kortex-home) .topic span:after {
+    content: attr(data-short);
+    font-size: 14px;
+  }
+  :where(.kortex-home) .topic[aria-pressed="true"] {
+    box-shadow: 0 1px var(--green);
+  }
+  :where(.kortex-home) #transcript {
+    height: 380px;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) #analisis .split {
+    gap: 20px;
+  }
+  :where(.kortex-home) .topic {
+    padding: 9px 3px;
+  }
+  :where(.kortex-home) .topic span:after {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .topic svg {
+    width: 17px;
+    height: 17px;
+  }
+  :where(.kortex-home) .chat {
+    margin-inline: -5px;
+    border-radius: 15px;
+  }
+  :where(.kortex-home) .chatHead {
+    padding: 12px 13px;
+    gap: 9px;
+  }
+  :where(.kortex-home) .chatHead h3 {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .chatHead small {
+    font-size: 11px;
+  }
+  :where(.kortex-home) .bot {
+    width: 36px;
+    height: 36px;
+  }
+  :where(.kortex-home) .bot svg {
+    width: 21px;
+    height: 21px;
+  }
+  :where(.kortex-home) #transcript {
+    height: 430px;
+    padding: 17px 12px;
+    gap: 11px;
+  }
+  :where(.kortex-home) .userMsg,
+  :where(.kortex-home) .replyBody {
+    padding: 10px 12px;
+  }
+  :where(.kortex-home) .agentMsg {
+    gap: 6px;
+    max-width: 100%;
+  }
+  :where(.kortex-home) .agentMsg img {
+    width: 20px;
+    height: 22px;
+  }
+  :where(.kortex-home) .chatBar {
+    grid-template-columns: 65px minmax(26px, 1fr) 59px;
+    gap: 6px;
+    font-size: 11px;
+  }
+  :where(.kortex-home) .chatBar b {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .chatFoot {
+    padding: 12px 0;
+    margin-inline: 12px;
+  }
+  :where(.kortex-home) #ask {
+    padding-left: 13px;
+  }
+  :where(.kortex-home) .about .link {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .signature {
+    width: 107%;
+  }
+}
+@media (max-width: 370px) {
+  :where(.kortex-home) .topic svg {
+    display: none;
+  }
+  :where(.kortex-home) .agentMsg img {
+    display: none;
+  }
+  :where(.kortex-home) .chatHead small {
+    font-size: 10px;
+  }
+  :where(.kortex-home) .chatHead {
+    gap: 7px;
+  }
+  :where(.kortex-home) #transcript {
+    height: 456px;
+  }
+  :where(.kortex-home) .chatBar {
+    grid-template-columns: 62px minmax(25px, 1fr) 55px;
+  }
+  :where(.kortex-home) .chatBar b {
+    font-size: 11px;
+  }
+  :where(.kortex-home) .topic span:after {
+    font-size: 12px;
+  }
+}
+:where(.kortex-home) .intro p strong {
+  color: #fff;
+  font-weight: 590;
+}
+:where(.kortex-home) #que-es {
+  background: #f0f6f4;
+}
+:where(.kortex-home) .meaning {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1fr;
+  gap: 8%;
+  padding: clamp(56px, 5.8vw, 85px) 0;
+}
+:where(.kortex-home) .meaning p {
+  font-size: clamp(16px, 1.26vw, 18px);
+  margin-top: 17px;
+  max-width: 49ch;
+}
+:where(.kortex-home) .meaning strong {
+  font-weight: 690;
+  color: var(--green);
+}
+:where(.kortex-home) .meaning .link {
+  color: var(--green);
+  font-size: 15px;
+  margin-top: 13px;
+}
+:where(.kortex-home) .example {
+  padding-left: 12%;
+  border-left: 1px solid #bbd3cf;
+}
+:where(.kortex-home) .example figcaption {
+  font-size: clamp(23px, 2vw, 29px);
+  font-weight: 725;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+}
+:where(.kortex-home) .example p {
+  margin: 13px 0 20px;
+  font-size: 16px;
+}
+:where(.kortex-home) .example dl > div,
+:where(.kortex-home) .example dt {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+:where(.kortex-home) .example dl > div {
+  justify-content: space-between;
+  border-top: 1px solid #c4d7d3;
+  padding: 15px 0;
+}
+:where(.kortex-home) .example dl > div:last-child {
+  padding-bottom: 0;
+}
+:where(.kortex-home) .example dt {
+  font-size: 15px;
+  font-weight: 520;
+}
+:where(.kortex-home) .example .ic {
+  color: var(--green);
+}
+:where(.kortex-home) .example dd {
+  font-size: 21px;
+  font-weight: 730;
+  letter-spacing: -0.035em;
+  color: var(--green);
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  :where(.kortex-home) .meaning {
+    gap: 5%;
+  }
+  :where(.kortex-home) .example {
+    padding-left: 8%;
+  }
+  :where(.kortex-home) .example dt {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .example dd {
+    font-size: 18px;
+  }
+  :where(.kortex-home) footer .links {
+    gap: 15px;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .meaning {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+  :where(.kortex-home) .example {
+    padding: 30px 0 0;
+    border-left: none;
+    border-top: 1px solid #b8d4cc;
+  }
+  :where(.kortex-home) .meaning p {
+    max-width: none;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) .example dl > div,
+  :where(.kortex-home) .example dt {
+    gap: 7px;
+  }
+  :where(.kortex-home) .example .ic {
+    width: 18px;
+  }
+  :where(.kortex-home) .example dd {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .example dt {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .hero .intro p {
+    font-size: 15px;
+  }
+}
+@media (max-width: 370px) {
+  :where(.kortex-home) .example .ic {
+    display: none;
+  }
+  :where(.kortex-home) .example dd {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .intro .link {
+    font-size: 12px;
+  }
+}
+
+/* La posición de la cuota y el saldo comparten el estado del comprobante. */
+:where(.kortex-home) #deposit {
+  color: var(--green);
+  font-weight: 640;
+}
+:where(.kortex-home) #deposit.late,
+:where(.kortex-home) #deposit.late time {
+  color: #953349;
+}
+:where(.kortex-home) #deposit.late b {
+  font:
+    600 13px "Inter Variable",
+    sans-serif;
+}
+:where(.kortex-home) .example dd,
+:where(.kortex-home) .amount b,
+:where(.kortex-home) .setup b {
+  font-variant-numeric: tabular-nums;
+}
+:where(.kortex-home) #deposit.late time {
+  font-weight: 660;
+}
+:where(.kortex-home) #delay {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+:where(.kortex-home) #delay:before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: calc((100% - 11px) / 2);
+  transform: translateX(0);
+  background: var(--green);
+  border-radius: 5px;
+  z-index: -1;
+}
+:where(.kortex-home) #delay:has(button:last-child[aria-pressed="true"]):before {
+  transform: translateX(calc(100% + 3px));
+}
+:where(.kortex-home) #delay button {
+  background: none;
+  padding-inline: 1px;
+}
+:where(.kortex-home) #delay button[aria-pressed="true"] {
+  color: white;
+}
+:where(.kortex-home) #delay button:not([aria-pressed="true"]):hover {
+  color: var(--green);
+}
+:where(.kortex-home) #nav a {
+  position: relative;
+  text-decoration: none;
+}
+:where(.kortex-home) #nav a[aria-current] {
+  color: var(--green);
+}
+:where(.kortex-home) #nav a:after {
+  position: absolute;
+  bottom: 2px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  content: "";
+  transform: scaleX(0);
+  background: var(--green);
+  transform-origin: left;
+}
+:where(.kortex-home) #nav a[aria-current]:after,
+:where(.kortex-home) #nav a:hover:after {
+  transform: scaleX(1);
+}
+:where(.kortex-home) .payment {
+  margin: 18px 0 13px;
+}
+:where(.kortex-home) .payment label {
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 650;
+}
+:where(.kortex-home) #paidLabel {
+  color: var(--green);
+  font-size: 21px;
+  font-weight: 750;
+}
+:where(.kortex-home) #paid {
+  --pos: 41.6667%;
+  display: block;
+  height: 42px;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  background: transparent;
+  border-radius: 0;
+}
+:where(.kortex-home) #paid::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--green) var(--pos), #bdd8d1 var(--pos));
+  height: 6px;
+  border-radius: 6px;
+}
+:where(.kortex-home) #paid::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: white;
+  border: 5px solid var(--green);
+  box-shadow: 0 2px 5px #0a3c3826;
+}
+:where(.kortex-home) #paid::-moz-range-track {
+  height: 6px;
+  background: #bdd8d1;
+  border-radius: 6px;
+}
+:where(.kortex-home) #paid::-moz-range-progress {
+  height: 6px;
+  background: var(--green);
+}
+:where(.kortex-home) #paid::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border: 4px solid var(--green);
+  border-radius: 50%;
+  background: white;
+}
+:where(.kortex-home) #paid:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 5px #00645920;
+}
+:where(.kortex-home) #arranque {
+  padding-bottom: clamp(50px, 5vw, 76px);
+  border-bottom: 1px solid var(--rule);
+}
+:where(.kortex-home) #planes {
+  padding-top: clamp(50px, 5vw, 76px);
+}
+:where(.kortex-home) .toCalc {
+  color: var(--green);
+  font-size: 15px;
+  padding-top: 6px;
+}
+:where(.kortex-home) .pricehead {
+  align-items: center;
+  margin-bottom: 32px;
+}
+:where(.kortex-home) .chatBar i,
+:where(.kortex-home) .start span:after {
+  transform-origin: left center;
+}
+:where(.kortex-home) #ask[aria-disabled="true"] {
+  color: #496a70;
+  background: #f0f5f5;
+  cursor: progress;
+}
+:where(.kortex-home) #ask[aria-disabled="true"] i {
+  opacity: 0.6;
+}
+@media (max-width: 1000px) {
+  :where(.kortex-home) #nav a:after {
+    display: none;
+  }
+  :where(.kortex-home) #nav a[aria-current] {
+    font-weight: 820;
+  }
+  :where(.kortex-home) .pricehead {
+    gap: 14px;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) #deposit.late b {
+    font-size: 11px;
+  }
+  :where(.kortex-home) .pricehead .options {
+    margin-top: 6px;
+  }
+  :where(.kortex-home) .example p {
+    margin-bottom: 10px;
+  }
+  :where(.kortex-home) .payment {
+    margin-top: 13px;
+  }
+  :where(.kortex-home) .toCalc {
+    font-size: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kortex-home {
+    --glide: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  :where(.kortex-home) #nav a:after,
+  :where(.kortex-home) #delay:before,
+  :where(.kortex-home) .btn svg,
+  :where(.kortex-home) .link svg,
+  :where(.kortex-home) button.topic svg:last-child,
+  :where(.kortex-home) #ask i svg,
+  :where(.kortex-home) summary:after {
+    transition: transform 0.27s var(--glide);
+  }
+  :where(.kortex-home) #delay:before {
+    transition-timing-function: cubic-bezier(0.3, 0, 0.15, 1);
+  }
+  :where(.kortex-home) #delay button {
+    transition: color 0.15s;
+  }
+  :where(.kortex-home) .hero .heroart {
+    animation: kx-trace 0.8s ease-out;
+  }
+  @keyframes kx-trace {
+    from {
+      opacity: 0.22;
+      transform: translateX(3%);
+    }
+  }
+  @keyframes kx-bubbles {
+    from {
+      opacity: 0.18;
+      transform: translateY(6px) scale(0.97);
+    }
+  }
+  @keyframes kx-barsIn {
+    from {
+      transform: scaleX(0.01);
+    }
+  }
+  @keyframes kx-textIn {
+    from {
+      opacity: 0.1;
+      transform: translateY(-5px);
+    }
+  }
+  @keyframes kx-dialogIn {
+    from {
+      opacity: 0.3;
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+  :where(.kortex-home) #transcript.live .userMsg,
+  :where(.kortex-home) #transcript.live .agentMsg {
+    animation: kx-bubbles 0.28s var(--glide) backwards;
+  }
+  :where(.kortex-home) .userMsg {
+    transform-origin: right bottom;
+  }
+  :where(.kortex-home) .agentMsg {
+    transform-origin: left top;
+  }
+  :where(.kortex-home) #transcript.live .chatBar i {
+    animation: kx-barsIn 0.48s 0.1s var(--glide) backwards;
+  }
+  :where(.kortex-home) #transcript.live .chatBar:nth-child(2) i {
+    animation-delay: 0.16s;
+  }
+  :where(.kortex-home) #transcript.live .chatBar:nth-child(3) i {
+    animation-delay: 0.22s;
+  }
+  :where(.kortex-home) details[open] > p,
+  :where(.kortex-home) .matrix[open] > div {
+    animation: kx-textIn 0.25s var(--glide);
+  }
+  :where(.kortex-home) dialog[open] {
+    animation: kx-dialogIn 0.26s var(--glide);
+  }
+  :where(.kortex-home) #arranque.running span:after {
+    animation: kx-barsIn 0.41s var(--glide) backwards;
+  }
+  :where(.kortex-home) #arranque.running > div > div:nth-child(2) span:after {
+    animation-delay: 0.15s;
+  }
+  :where(.kortex-home) #arranque.running > div > div:nth-child(3) span:after {
+    animation-delay: 0.3s;
+  }
+  @media (hover: hover) {
+    :where(.kortex-home) .btn:hover svg,
+    :where(.kortex-home) .topic:hover svg:last-child,
+    :where(.kortex-home) #ask:not([aria-disabled]):hover i svg {
+      transform: translateX(3px);
+    }
+    :where(.kortex-home) .link:hover svg {
+      transform: translateY(3px);
+    }
+    :where(.kortex-home) .plan .cap svg {
+      transition: transform 0.25s var(--glide);
+    }
+    :where(.kortex-home) .plan:hover .cap svg {
+      transform: scale(1.08);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) #delay button,
+  :where(.kortex-home) #nav a,
+  :where(.kortex-home) .topic {
+    transition: color 0.12s linear;
+  }
+  :where(.kortex-home) #delay:before {
+    transition: none;
+  }
+  :where(.kortex-home) .btn:hover {
+    transform: none;
+  }
+}
+
+:where(.kortex-home) #reportes {
+  padding: clamp(55px, 5.5vw, 84px) 0 0;
+}
+:where(.kortex-home) .rHead,
+:where(.kortex-home) .rBody,
+:where(.kortex-home) .takeHome {
+  display: grid;
+  align-items: center;
+  gap: 4%;
+}
+:where(.kortex-home) .rHead {
+  grid-template-columns: 1fr 1fr;
+}
+:where(.kortex-home) .rHead p {
+  font-size: 16px;
+  margin: 0;
+  max-width: 58ch;
+}
+:where(.kortex-home) .rTabs {
+  display: flex;
+  align-items: center;
+  gap: clamp(19px, 3vw, 55px);
+  margin: 30px 0;
+  border-bottom: 1px solid var(--rule);
+}
+:where(.kortex-home) .rTabs button {
+  color: var(--muted);
+  font-size: 15px;
+  min-height: 54px;
+  background: none;
+  font-weight: 620;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  padding: 0 3px;
+  transition:
+    color 0.2s,
+    border-color 0.2s;
+}
+:where(.kortex-home) .rTabs button[aria-pressed="true"],
+:where(.kortex-home) .rTabs button:hover {
+  color: var(--green);
+  border-color: var(--green);
+}
+:where(.kortex-home) .rBody {
+  grid-template-columns: minmax(0, 2.17fr) minmax(0, 1fr);
+  gap: 4.5%;
+}
+:where(.kortex-home) .rFrame {
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--ink);
+  border: 1px solid #b5cfcb;
+  box-shadow: 0 16px 32px #0b263512;
+}
+:where(.kortex-home) #openShot {
+  display: block;
+  width: 100%;
+  background: white;
+  cursor: zoom-in;
+  aspect-ratio: 1660/1038;
+}
+:where(.kortex-home) #openShot img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+:where(.kortex-home) #openShot img[hidden] {
+  display: none;
+}
+:where(.kortex-home) .rFrame button:focus-visible {
+  outline-offset: -4px;
+}
+:where(.kortex-home) .rToolbar,
+:where(.kortex-home) .stepShots,
+:where(.kortex-home) .stepShots button,
+:where(.kortex-home) :is(#expandShot, #expandOp),
+:where(.kortex-home) .vTools,
+:where(.kortex-home) .vTools button,
+:where(.kortex-home) .files > div,
+:where(.kortex-home) .files a {
+  display: flex;
+  align-items: center;
+}
+:where(.kortex-home) .rToolbar {
+  justify-content: space-between;
+  color: white;
+  padding: 2px 8px 2px 19px;
+}
+:where(.kortex-home) :is(#expandShot, #expandOp),
+:where(.kortex-home) #zoomShot {
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 620;
+  min-height: 46px;
+}
+:where(.kortex-home) :is(#expandShot, #expandOp) .ic,
+:where(.kortex-home) #zoomShot .ic {
+  color: var(--mint);
+  width: 18px;
+}
+:where(.kortex-home) .stepShots button,
+:where(.kortex-home) .vTools button {
+  height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  border-radius: 7px;
+}
+:where(.kortex-home) .stepShots button:hover,
+:where(.kortex-home) .vTools button:hover {
+  background: #193751;
+}
+:where(.kortex-home) :is(#expandShot, #expandOp):hover {
+  color: var(--mint);
+}
+:where(.kortex-home) .index {
+  font:
+    500 13px "JetBrains Mono Variable",
+    monospace;
+  color: #dceded;
+  min-width: 46px;
+  text-align: center;
+}
+:where(.kortex-home) #reportStory h3 {
+  font-size: clamp(25px, 2.3vw, 35px);
+  line-height: 1.12;
+  text-wrap: balance;
+}
+:where(.kortex-home) #reportStory p {
+  font-size: clamp(14px, 1.1vw, 16px);
+  margin-top: 13px;
+}
+:where(.kortex-home) #reportStory > div {
+  margin-top: 19px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+:where(.kortex-home) #reportStory strong {
+  color: var(--green);
+  font-size: 15px;
+}
+:where(.kortex-home) #reportStory > div p {
+  margin-top: 5px;
+}
+:where(.kortex-home) .takeHome {
+  background: #e7f4ef;
+  grid-template-columns: 1fr 1fr;
+  padding: 22px 3%;
+  margin-top: 40px;
+  border-radius: 8px;
+}
+:where(.kortex-home) .takeHome h3 {
+  font-size: 23px;
+}
+:where(.kortex-home) .takeHome p {
+  margin-top: 9px;
+  font-size: 14px;
+  max-width: 50ch;
+}
+:where(.kortex-home) .files > div {
+  gap: 22px;
+  min-height: 52px;
+  font-size: 14px;
+}
+:where(.kortex-home) .files > div + div {
+  border-top: 1px solid #b4d6cb;
+}
+:where(.kortex-home) .files b {
+  margin-right: auto;
+}
+:where(.kortex-home) .files a {
+  color: var(--green);
+  font-weight: 690;
+  gap: 6px;
+  min-height: 44px;
+}
+:where(.kortex-home) .files a:hover,
+:where(.kortex-home) .reportInfo a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:where(.kortex-home) .files svg {
+  width: 17px;
+}
+:where(.kortex-home) .reportInfo {
+  margin-top: 13px;
+}
+:where(.kortex-home) .reportInfo p {
+  max-width: 85ch;
+}
+:where(.kortex-home) .reportInfo a {
+  color: var(--green);
+  font-weight: 650;
+}
+:where(.kortex-home) #viewer {
+  width: 96vw;
+  max-width: 96vw;
+  height: 94dvh;
+  max-height: 94dvh;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--ink);
+  color: white;
+  overflow: hidden;
+}
+:where(.kortex-home) #viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+:where(.kortex-home) #viewer::backdrop {
+  background: #031320e6;
+}
+:where(.kortex-home) .vTools {
+  gap: 24px;
+  padding: 10px 15px 10px 24px;
+}
+:where(.kortex-home) .vTools > div:first-child {
+  margin-right: auto;
+}
+:where(.kortex-home) .vTools h3 {
+  font-size: 19px;
+}
+:where(.kortex-home) .vTools small {
+  color: #c5e0e2;
+  margin: 3px 0 0;
+  font-size: 12px;
+}
+:where(.kortex-home) #zoomShot,
+:where(.kortex-home) #zoomShot[aria-pressed="true"] {
+  background: #203b50;
+  color: white;
+  padding-inline: 14px;
+  min-width: 110px;
+}
+:where(.kortex-home) .rCanvas {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #78bbaf #10273b;
+  background: #142e45;
+  cursor: zoom-in;
+  outline-offset: -3px;
+  overscroll-behavior: contain;
+}
+:where(.kortex-home) .rCanvas img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+:where(.kortex-home) .rCanvas.zoomed {
+  cursor: zoom-out;
+}
+:where(.kortex-home) .rCanvas.zoomed img {
+  width: max(145%, 1530px);
+  height: auto;
+  max-width: none;
+}
+@media (min-width: 1001px) and (max-width: 1250px) {
+  :where(.kortex-home) header .links {
+    gap: 15px;
+    font-size: 13px;
+  }
+  :where(.kortex-home) header .actions {
+    gap: 10px;
+  }
+  :where(.kortex-home) header .brand {
+    font-size: 21px;
+  }
+  :where(.kortex-home) header .btn {
+    padding-inline: 11px;
+  }
+  :where(.kortex-home) .rBody {
+    grid-template-columns: 1.83fr 1fr;
+    gap: 3.5%;
+  }
+}
+@media (max-width: 1000px) {
+  :where(.kortex-home) .rBody {
+    grid-template-columns: 1.6fr 1fr;
+    gap: 3.4%;
+  }
+  :where(.kortex-home) .rTabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  :where(.kortex-home) .rTabs button {
+    font-size: 14px;
+  }
+  :where(.kortex-home) .files > div {
+    gap: 12px;
+  }
+  :where(.kortex-home) #reportStory > div {
+    margin-top: 13px;
+    padding-top: 10px;
+  }
+  :where(.kortex-home) .rHead p {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .vTools {
+    gap: 10px;
+  }
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .rHead,
+  :where(.kortex-home) .rBody,
+  :where(.kortex-home) .takeHome {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 19px;
+  }
+  :where(.kortex-home) .rHead {
+    gap: 12px;
+  }
+  :where(.kortex-home) .rTabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border: none;
+    gap: 5px;
+    margin: 20px 0;
+  }
+  :where(.kortex-home) .rTabs button {
+    font-size: 13px;
+    line-height: 1.2;
+    background: #edf3f1;
+    min-height: 45px;
+    border: none;
+    border-radius: 5px;
+    margin: 0;
+  }
+  :where(.kortex-home) .rTabs button[aria-pressed="true"] {
+    background: var(--green);
+    color: white;
+  }
+  :where(.kortex-home) #reportStory h3 {
+    margin-top: 5px;
+  }
+  :where(.kortex-home) #reportStory p {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .takeHome {
+    padding: 24px;
+    gap: 12px;
+    margin-top: 26px;
+  }
+  :where(.kortex-home) .vTools {
+    flex-wrap: wrap;
+  }
+  :where(.kortex-home) .vTools > div:first-child {
+    width: 100%;
+    padding-right: 40px;
+  }
+  :where(.kortex-home) .vTools #exitShot {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+  }
+  :where(.kortex-home) #zoomShot {
+    margin-left: auto;
+  }
+  :where(.kortex-home) .rCanvas.zoomed img {
+    width: max(150%, 1150px);
+  }
+  :where(.kortex-home) #viewer {
+    height: 88dvh;
+  }
+}
+@media (max-width: 520px) {
+  :where(.kortex-home) .rTabs button {
+    font-size: 12px;
+    padding: 4px;
+  }
+  :where(.kortex-home) .rToolbar {
+    padding-left: 11px;
+    padding-right: 3px;
+  }
+  :where(.kortex-home) :is(#expandShot, #expandOp) {
+    font-size: 12px;
+    gap: 6px;
+  }
+  :where(.kortex-home) .stepShots button {
+    min-width: 40px;
+  }
+  :where(.kortex-home) .index {
+    font-size: 12px;
+    min-width: 40px;
+  }
+  :where(.kortex-home) .files > div {
+    gap: 11px;
+    font-size: 13px;
+  }
+  :where(.kortex-home) .takeHome {
+    padding: 20px 15px;
+  }
+  :where(.kortex-home) .files a {
+    gap: 3px;
+  }
+  :where(.kortex-home) .files svg {
+    width: 14px;
+  }
+  :where(.kortex-home) .files b {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .rFrame {
+    border-radius: 9px;
+  }
+  :where(.kortex-home) .reportInfo summary {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .reportInfo p {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .vTools {
+    padding: 16px 12px 9px;
+    gap: 6px;
+  }
+  :where(.kortex-home) .vTools h3 {
+    font-size: 18px;
+  }
+  :where(.kortex-home) .vTools small {
+    font-size: 12px;
+  }
+  :where(.kortex-home) #zoomShot {
+    font-size: 13px;
+  }
+  :where(.kortex-home) .rCanvas img {
+    object-position: center center;
+  }
+  :where(.kortex-home) .rCanvas:not(.zoomed):after {
+    content: "Toca la captura para acercar";
+    display: block;
+    text-align: center;
+    position: absolute;
+    bottom: 22px;
+    left: 0;
+    width: 100%;
+    color: #d9f3f0;
+    font-size: 13px;
+    pointer-events: none;
+  }
+}
+@media (max-width: 370px) {
+  :where(.kortex-home) .rTabs button {
+    font-size: 11.5px;
+  }
+  :where(.kortex-home) .files svg {
+    display: none;
+  }
+  :where(.kortex-home) .files > div {
+    gap: 7px;
+  }
+  :where(.kortex-home) .files b {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .rToolbar .index {
+    min-width: 34px;
+  }
+  :where(.kortex-home) .stepShots button {
+    min-width: 36px;
+  }
+  :where(.kortex-home) .rToolbar :is(#expandShot, #expandOp) {
+    font-size: 11.5px;
+  }
+  :where(.kortex-home) .rToolbar :is(#expandShot, #expandOp) svg {
+    width: 14px;
+  }
+}
+@media (max-height: 520px) {
+  :where(.kortex-home) .vTools {
+    padding-block: 3px;
+    flex-wrap: nowrap;
+  }
+  :where(.kortex-home) .vTools small,
+  :where(.kortex-home) .rCanvas:not(.zoomed):after {
+    display: none;
+  }
+  :where(.kortex-home) .vTools #exitShot {
+    position: static;
+  }
+  :where(.kortex-home) .vTools h3 {
+    font-size: 15px;
+  }
+  :where(.kortex-home) .vTools > div:first-child {
+    width: auto;
+    padding-right: 0;
+  }
+}
+
+:where(.kortex-home) #reportes {
+  padding-bottom: clamp(48px, 5vw, 78px);
+}
+:where(.kortex-home) .opIntro {
+  position: relative;
+  isolation: isolate;
+  background: #10283f;
+}
+:where(.kortex-home) .opIntro img,
+:where(.kortex-home) .opIntro:after {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 100%;
+  width: 54%;
+  z-index: -1;
+}
+:where(.kortex-home) .opIntro img {
+  object-fit: cover;
+  object-position: 50% 13%;
+}
+:where(.kortex-home) .opIntro:after {
+  content: "";
+  width: 54.3%;
+  background: linear-gradient(90deg, #10283f 1%, rgba(16, 40, 63, 0.7) 14%, transparent 48%);
+}
+:where(.kortex-home) .opIntro .wrap {
+  padding-block: 44px;
+}
+:where(.kortex-home) .opIntro p {
+  max-width: min(48%, 45ch);
+  margin-top: 13px;
+  font-size: 17px;
+}
+:where(.kortex-home) .opIntro h2 {
+  max-width: 56%;
+}
+:where(.kortex-home) .opMain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  column-gap: 5%;
+  grid-template-rows: auto auto;
+  align-content: center;
+  padding-block: clamp(44px, 4.8vw, 76px);
+}
+:where(.kortex-home) .opMain .rFrame {
+  grid-column: 2;
+  grid-row: 1/3;
+  align-self: center;
+  border-color: #355169;
+  background: #112c45;
+  box-shadow: 0 16px 46px #010e2033;
+}
+:where(.kortex-home) .opMenu {
+  display: grid;
+  align-self: end;
+}
+:where(.kortex-home) .opMenu button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 16px;
+  background: transparent;
+  color: #dce5ef;
+  min-height: 62px;
+  border-bottom: 1px solid #304458;
+  transition:
+    color 0.2s,
+    border-color 0.2s;
+}
+:where(.kortex-home) .opMenu b {
+  font-size: clamp(18px, 1.6vw, 24px);
+  font-weight: 620;
+  letter-spacing: -0.035em;
+}
+:where(.kortex-home) .opMenu small {
+  display: none;
+}
+:where(.kortex-home) .opMenu span {
+  font:
+    500 13px "JetBrains Mono Variable",
+    monospace;
+  color: #97adbc;
+}
+:where(.kortex-home) .opMenu svg {
+  margin-left: auto;
+  opacity: 0;
+  transform: translateX(-8px);
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+:where(.kortex-home) .opMenu button[aria-pressed="true"],
+:where(.kortex-home) .opMenu button:hover,
+:where(.kortex-home) .opMenu button[aria-pressed="true"] span {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+:where(.kortex-home) .opMenu button[aria-pressed="true"] svg {
+  opacity: 1;
+  transform: none;
+}
+:where(.kortex-home) #opStory {
+  align-self: start;
+  padding-top: 30px;
+}
+:where(.kortex-home) #opStory h3 {
+  font-size: 20px;
+}
+:where(.kortex-home) #opStory p {
+  font-size: 16px;
+  margin: 12px 0;
+}
+:where(.kortex-home) #focusOp {
+  display: inline-flex;
+  min-height: 44px;
+  gap: 10px;
+  align-items: center;
+  color: var(--mint);
+  font-size: 15px;
+  font-weight: 610;
+}
+:where(.kortex-home) #focusOp:hover span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+:where(.kortex-home) #openOp {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1660/1070;
+  cursor: zoom-in;
+  background: #f7f9fb;
+}
+:where(.kortex-home) #openOp img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+:where(.kortex-home) #openOp img[hidden] {
+  display: none;
+}
+:where(.kortex-home) #operacion .rToolbar {
+  border-top: 1px solid #42586c;
+}
+:where(.kortex-home) #viewer .rCanvas.zoomed img {
+  height: auto;
+}
+@media (max-width: 1100px) {
+  :where(.kortex-home) .opMain {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.87fr);
+    column-gap: 4%;
+  }
+  :where(.kortex-home) .opMenu button {
+    min-height: 52px;
+    gap: 10px;
+  }
+  :where(.kortex-home) #opStory {
+    padding-top: 20px;
+  }
+  :where(.kortex-home) #opStory p {
+    font-size: 15px;
+  }
+}
+@media (max-width: 900px) {
+  :where(.kortex-home) .opMain {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 26px 34px;
+  }
+  :where(.kortex-home) .opMain .rFrame {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  :where(.kortex-home) .opMenu {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 19px;
+  }
+  :where(.kortex-home) .opMenu button {
+    gap: 8px;
+    min-height: 46px;
+    justify-content: center;
+  }
+  :where(.kortex-home) .opMenu button[aria-pressed="true"] {
+    box-shadow: inset 0 -2px var(--mint);
+  }
+  :where(.kortex-home) .opMenu svg {
+    display: none;
+  }
+  :where(.kortex-home) .opMenu b {
+    font-size: 16px;
+  }
+  :where(.kortex-home) .opIntro .wrap {
+    padding-block: 34px;
+  }
+  :where(.kortex-home) .opIntro p {
+    font-size: 15px;
+  }
+  :where(.kortex-home) #opStory {
+    padding-top: 24px;
+  }
+  :where(.kortex-home) #opStory h3 {
+    font-size: 23px;
+  }
+  :where(.kortex-home) #opStory p {
+    font-size: 16px;
+    margin: 10px 0 4px;
+  }
+}
+@media (max-width: 650px) {
+  :where(.kortex-home) .opIntro h2 {
+    font-size: 32px;
+    max-width: 65%;
+  }
+  :where(.kortex-home) .opIntro p {
+    max-width: 61%;
+    font-size: 14px;
+  }
+  :where(.kortex-home) .opIntro:after,
+  :where(.kortex-home) .opIntro img {
+    width: 50%;
+  }
+  :where(.kortex-home) .opIntro img {
+    object-position: 35% center;
+  }
+  :where(.kortex-home) .opIntro:after {
+    background: linear-gradient(90deg, #10283f, rgba(16, 40, 63, 0.68) 26%, transparent 70%);
+  }
+  :where(.kortex-home) .opMenu button[aria-pressed="true"] {
+    background: #12354a;
+  }
+  :where(.kortex-home) .opMenu small {
+    display: block;
+    font-size: 16px;
+    font-weight: 625;
+  }
+  :where(.kortex-home) .opMenu b {
+    display: none;
+  }
+  :where(.kortex-home) .opMenu span {
+    font-size: 12px;
+  }
+  :where(.kortex-home) .opMenu {
+    gap: 8px;
+  }
+  :where(.kortex-home) .opMain {
+    padding-top: 15px;
+  }
+  :where(.kortex-home) .opMenu button {
+    gap: 6px;
+  }
+  :where(.kortex-home) #openOp {
+    aspect-ratio: 1660/1070;
+  }
+}
+@media (max-width: 370px) {
+  :where(.kortex-home) .opMenu span {
+    display: none;
+  }
+  :where(.kortex-home) .opIntro h2 {
+    font-size: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) .opMenu svg,
+  :where(.kortex-home) .opMenu button {
+    transition: none;
+  }
+}
+
+:where(.kortex-home) #viewer [hidden],
+:where(.kortex-home) #guide:not(.reading):not(.compact) .gDetail,
+:where(.kortex-home) #guide:not(.compact).reading .gOverview,
+:where(.kortex-home) .compact #gNotes,
+:where(.kortex-home) .compact #gOverviewBtn {
+  display: none !important;
+}
+:where(.kortex-home) #guide {
+  position: relative;
+  background: #102a41;
+  min-height: 0;
+  isolation: isolate;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #568381 #102a41;
+}
+:where(.kortex-home) #guideSwitch {
+  color: #dcf3ed;
+  font-weight: 620;
+  gap: 7px;
+  padding: 0 14px;
+  font-size: 14px;
+  background: #203b50;
+}
+:where(.kortex-home) #guideSwitch[aria-pressed="true"] {
+  background: var(--mint);
+  color: #062f33;
+}
+:where(.kortex-home) #guideSwitch .ic {
+  width: 18px;
+}
+:where(.kortex-home) #viewer.opView .vTools {
+  column-gap: clamp(10px, 1.6vw, 24px);
+}
+:where(.kortex-home) #viewer.opView .vTools .stepShots {
+  margin-right: 6px;
+}
+:where(.kortex-home) #openOp {
+  position: relative;
+  cursor: pointer;
+}
+:where(.kortex-home) #openOp img {
+  object-position: center top;
+}
+:where(.kortex-home) #miniMarks,
+:where(.kortex-home) .gMarks,
+:where(.kortex-home) .gOverview {
+  position: absolute;
+  inset: 0;
+}
+:where(.kortex-home) #miniMarks,
+:where(.kortex-home) .gMarks {
+  pointer-events: none;
+  color: #007355;
+  container-type: inline-size;
+}
+:where(.kortex-home) .gBox {
+  position: absolute;
+  display: block;
+  padding: 0;
+  background: #00a47706;
+  border: clamp(1.4px, 0.29cqw, 3.5px) solid #008262;
+  border-radius: clamp(5px, 1.15cqw, 15px);
+  box-shadow:
+    0 0 0 1px #ffffffed,
+    inset 0 0 0 1px #ffffffab;
+  transition:
+    background 0.16s,
+    border-color 0.16s;
+}
+:where(.kortex-home) .gBox:nth-child(2n) {
+  border-radius: clamp(4px, 0.9cqw, 12px);
+}
+:where(.kortex-home) .gBox em {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translate(-56%, -50%);
+  background: #006855;
+  color: white;
+  width: clamp(17px, 3.5cqw, 32px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font:
+    650 clamp(11px, 1.7cqw, 16px) "JetBrains Mono Variable",
+    monospace;
+  box-shadow:
+    0 0 0 2px white,
+    0 2px 8px #091b3233;
+}
+:where(.kortex-home) .gBox.right em {
+  left: auto;
+  right: 0;
+  transform: translate(40%, -50%);
+}
+:where(.kortex-home) #miniMarks .gBox.right em,
+:where(.kortex-home) .compact .gBox.right em {
+  transform: translate(12%, -50%);
+}
+:where(.kortex-home) #miniMarks .gBox {
+  background: #00a47704;
+}
+:where(.kortex-home) #viewer .gBox {
+  pointer-events: auto;
+  cursor: zoom-in;
+}
+:where(.kortex-home) .gScreen {
+  position: absolute;
+  overflow: visible;
+  box-shadow: 0 16px 46px #00132345;
+}
+:where(.kortex-home) .gScreen img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+}
+
+:where(.kortex-home) .gNote {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  transform: translateY(-50%);
+  text-align: left;
+  padding: 8px 6px;
+  gap: 7px;
+  line-height: 1.45;
+  cursor: zoom-in;
+}
+:where(.kortex-home) .gNote strong {
+  font-size: clamp(16px, 1.28vw, 22px);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 670;
+  color: white;
+  text-wrap: balance;
+}
+:where(.kortex-home) .gNote small {
+  font-size: clamp(13px, 1.04vw, 17px);
+  color: #d1e1ed;
+  text-wrap: pretty;
+}
+:where(.kortex-home) .gNote span,
+:where(.kortex-home) .gCopy small {
+  font:
+    650 13px "JetBrains Mono Variable",
+    monospace;
+  color: var(--mint);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  letter-spacing: 0.025em;
+}
+:where(.kortex-home) .gNote.hot strong,
+:where(.kortex-home) .gNote:hover strong {
+  color: var(--mint);
+}
+:where(.kortex-home) .gBox.hot,
+:where(.kortex-home) .gBox:hover {
+  background: #17cc9420;
+  border-color: #00694c;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 5px #00a07b30;
+}
+:where(.kortex-home) #guide:not([hidden]).reading .gDetail,
+:where(.kortex-home) #guide:not([hidden]).compact .gDetail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2.7vh, 30px);
+  padding: 26px 24px;
+  min-height: 100%;
+}
+:where(.kortex-home) .gCopy {
+  width: min(100%, 680px);
+  text-align: left;
+}
+:where(.kortex-home) .gCopy small {
+  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+:where(.kortex-home) .gCopy h4 {
+  font-size: clamp(22px, 2vw, 30px);
+  line-height: 1.17;
+  letter-spacing: -0.038em;
+  margin: 8px 0;
+  color: white;
+}
+:where(.kortex-home) .gCopy p {
+  font-size: 17px;
+  color: #d4e5ee;
+  line-height: 1.47;
+}
+:where(.kortex-home) .gActions {
+  display: flex;
+  align-items: center;
+  width: min(100%, 680px);
+  gap: 12px;
+}
+:where(.kortex-home) .gActions button {
+  color: #e9f9f8;
+  font-size: 14px;
+  min-height: 44px;
+  text-align: center;
+  font-weight: 600;
+  border-radius: 7px;
+}
+:where(.kortex-home) .gActions #gBack {
+  font-size: 24px;
+  width: 44px;
+  background: #25445d;
+}
+:where(.kortex-home) .gActions #gNext {
+  padding: 0 18px;
+  background: var(--mint);
+  color: #082d32;
+  margin-left: auto;
+}
+:where(.kortex-home) .gActions #gNext span {
+  padding-left: 12px;
+  font-size: 18px;
+}
+:where(.kortex-home) .gActions #gOverviewBtn {
+  padding: 0 10px;
+}
+:where(.kortex-home) .gActions #gOverviewBtn:hover {
+  color: var(--mint);
+}
+:where(.kortex-home) .gCrop {
+  position: relative;
+  overflow: hidden;
+  width: min(100%, 680px);
+  border-radius: 9px;
+  box-shadow: 0 0 0 2px #62ecc7;
+  background: #fff;
+}
+:where(.kortex-home) .gCrop img {
+  position: absolute;
+  max-width: none;
+}
+:where(.kortex-home) #guide.compact {
+  padding: 16px 18px 10px;
+}
+:where(.kortex-home) #guide.compact .gOverview {
+  position: relative;
+  margin: 0 auto;
+}
+:where(.kortex-home) #guide.compact .gScreen {
+  inset: 0;
+}
+:where(.kortex-home) #guide.compact .gDetail {
+  min-height: 0 !important;
+  padding: 19px 0 5px !important;
+  gap: 14px !important;
+}
+:where(.kortex-home) .compact .gBox {
+  opacity: 0.63;
+  cursor: pointer !important;
+  border-color: #477774;
+}
+:where(.kortex-home) .compact .gBox.hot {
+  opacity: 1;
+  z-index: 2;
+  border-color: #007259;
+  background: #2ac69b12;
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 3px #00ad8370;
+}
+:where(.kortex-home) .compact .gBox.hot em {
+  background: #00574a;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 5px #37dba078;
+}
+:where(.kortex-home) .compact .gCopy h4 {
+  font-size: 21px;
+  margin: 7px 0;
+}
+:where(.kortex-home) .compact .gCopy p {
+  font-size: 15px;
+}
+:where(.kortex-home) .compact .gCrop {
+  max-width: 100%;
+}
+:where(.kortex-home) .compact .gCopy,
+:where(.kortex-home) .compact .gActions {
+  max-width: 510px;
+}
+:where(.kortex-home) .compact .gActions {
+  position: sticky;
+  bottom: 0;
+  background: #102a41;
+  z-index: 3;
+  padding-block: 6px;
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) #viewer.opView {
+    height: 96dvh;
+    max-height: 96dvh;
+  }
+  :where(.kortex-home) #viewer.opView .vTools {
+    gap: 6px;
+    padding: 12px 13px 8px;
+  }
+  :where(.kortex-home) #viewer.opView #zoomShot,
+  :where(.kortex-home) #guideSwitch {
+    min-width: 44px;
+    gap: 6px;
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  :where(.kortex-home) #guideSwitch {
+    margin-left: auto;
+  }
+  :where(.kortex-home) #viewer.opView #zoomShot {
+    margin-left: 0;
+  }
+  :where(.kortex-home) #viewer.opView .vTools .stepShots {
+    margin: 0;
+  }
+  :where(.kortex-home) .opView .stepShots button {
+    min-width: 38px;
+  }
+}
+@media (max-width: 450px) {
+  :where(.kortex-home) #viewer.opView .stepShots .index {
+    min-width: 36px;
+    font-size: 12px;
+  }
+  :where(.kortex-home) #viewer.opView #zoomShot,
+  :where(.kortex-home) #guideSwitch {
+    padding: 0 9px;
+  }
+  :where(.kortex-home) #viewer.opView .vTools {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  :where(.kortex-home) .compact .gCopy p {
+    font-size: 14.5px;
+  }
+  :where(.kortex-home) .compact .gDetail {
+    padding-top: 16px;
+  }
+  :where(.kortex-home) .compact .gCopy small {
+    font-size: 11px;
+  }
+  :where(.kortex-home) #viewer.opView .stepShots button {
+    min-width: 35px;
+  }
+}
+@media (max-width: 373px) {
+  :where(.kortex-home) #guideSwitch .ic,
+  :where(.kortex-home) #viewer.opView #zoomShot .ic {
+    display: none;
+  }
+  :where(.kortex-home) #guide.compact {
+    padding-inline: 12px;
+  }
+}
+@media (max-height: 520px) {
+  :where(.kortex-home) #viewer.opView .vTools {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 4px 7px;
+  }
+  :where(.kortex-home) #viewer.opView .vTools > div:first-child {
+    width: auto;
+    padding: 0;
+  }
+  :where(.kortex-home) #viewer.opView .vTools h3 {
+    font-size: 15px;
+  }
+  :where(.kortex-home) #viewer.opView .stepShots button {
+    min-width: 34px;
+  }
+  :where(.kortex-home) #viewer.opView #zoomShot,
+  :where(.kortex-home) #guideSwitch {
+    min-width: 44px;
+    padding-inline: 9px;
+  }
+  :where(.kortex-home) .compact .gOverview {
+    display: none;
+  }
+  :where(.kortex-home) #guide.compact .gDetail {
+    padding-top: 0 !important;
+  }
+  :where(.kortex-home) #guide.compact {
+    padding: 10px 15px;
+  }
+  :where(.kortex-home) #guide.compact .gCopy p {
+    font-size: 14px;
+  }
+}
+@media (max-height: 520px) and (max-width: 665px) {
+  :where(.kortex-home) #viewer.opView .vTools h3 {
+    max-width: 115px;
+  }
+  :where(.kortex-home) #viewer.opView #zoomShot .ic,
+  :where(.kortex-home) #viewer.opView #guideSwitch .ic {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (max-width: 495px) {
+  :where(.kortex-home) #viewer.opView .vTools {
+    flex-wrap: wrap;
+  }
+  :where(.kortex-home) #viewer.opView .vTools > div:first-child {
+    width: 100%;
+  }
+  :where(.kortex-home) #viewer.opView .vTools #exitShot {
+    position: absolute;
+    top: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) .gBox {
+    transition: none;
+  }
+}
+
+:where(.kortex-home) #guide {
+  overflow-x: hidden;
+}
+:where(.kortex-home) .gNote small,
+:where(.kortex-home) .gCopy small,
+:where(.kortex-home) .gCopy p {
+  margin: 0;
+}
+:where(.kortex-home) .gNote {
+  gap: 10px;
+}
+:where(.kortex-home) .gNote small {
+  line-height: 1.46;
+}
+:where(.kortex-home) #guide.compact:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+:where(.kortex-home) #guide.compact .gOverview,
+:where(.kortex-home) .compact .gCrop {
+  flex-shrink: 0;
+}
+:where(.kortex-home) #guide.compact .gDetail {
+  flex: 1;
+  justify-content: flex-start !important;
+  gap: 19px !important;
+}
+:where(.kortex-home) #guide.compact .gActions {
+  margin-top: auto;
+}
+:where(.kortex-home) #guide.compact .gCopy {
+  padding-top: 4px;
+}
+:where(.kortex-home) #guide.compact .gCopy p {
+  font-size: clamp(14px, 3.88vw, 16px);
+}
+:where(.kortex-home) #guide.compact .gCopy h4 {
+  font-size: 22px;
+  margin: 9px 0;
+}
+:where(.kortex-home) #guide .gHint {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #cbe9e8;
+  line-height: 22px;
+}
+:where(.kortex-home) #guide .gHint svg {
+  color: var(--mint);
+  width: 16px;
+}
+:where(.kortex-home) #guide.compact .gHint,
+:where(.kortex-home) #guide.reading .gHint {
+  display: none;
+}
+:where(.kortex-home) #guide.compact .gBox em {
+  font-size: 11px;
+  width: 19px;
+}
+:where(.kortex-home) #guide.compact .gBox:not(.hot) {
+  opacity: 0.84;
+}
+:where(.kortex-home) #guide.compact .gBox.right em {
+  transform: translate(12%, -50%);
+}
+:where(.kortex-home) #guide .gActions button:hover {
+  filter: brightness(1.08);
+}
+@media (max-width: 370px) {
+  :where(.kortex-home) #expandOp {
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  :where(.kortex-home) #expandOp .ic {
+    display: none;
+  }
+}
+@media (max-height: 700px) {
+  :where(.kortex-home) #guide.compact .gDetail {
+    gap: 11px !important;
+  }
+}
+@media (max-height: 520px) and (min-width: 520px) {
+  :where(.kortex-home) #guide.compact .gDetail {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 20px !important;
+    grid-template-rows: auto auto;
+  }
+  :where(.kortex-home) #guide.compact .gActions {
+    grid-column: 1/3;
+  }
+  :where(.kortex-home) #guide.compact .gCopy h4 {
+    font-size: 19px;
+  }
+}
+
+:where(.kortex-home) #miniMarks em {
+  pointer-events: auto;
+  cursor: zoom-in;
+  transition: background 0.14s;
+}
+:where(.kortex-home) #miniMarks em:hover {
+  background: #071f38;
+}
+:where(.kortex-home) #miniMarks em:before {
+  content: "";
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+@media (max-width: 390px) {
+  :where(.kortex-home) #miniMarks em:before {
+    height: 23px;
+    width: 24px;
+  }
+}
+@media (max-width: 1100px) {
+  :where(.kortex-home) .gNote {
+    gap: 6px;
+  }
+  :where(.kortex-home) .gNote small {
+    font-size: 12.8px;
+  }
+}
+
+:where(.kortex-home) .gNote {
+  transform: none;
+  gap: 10px;
+}
+:where(.kortex-home) .gNote span,
+:where(.kortex-home) #guide:not(.compact) .gBox em {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font:
+    720 clamp(14px, 1.05vw, 17px)/1 "JetBrains Mono Variable",
+    monospace;
+  color: #063a35;
+  background: var(--mint);
+  width: clamp(27px, 2.12vw, 34px);
+  aspect-ratio: 1;
+  letter-spacing: -0.04em;
+  transition:
+    background-color 0.18s,
+    box-shadow 0.18s;
+}
+:where(.kortex-home) #guide:not(.compact) .gBox em {
+  border: 2px solid #00725b;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 2px 6px #08293625;
+}
+:where(.kortex-home) #guide:not(.compact) .gBox.right em {
+  transform: translate(56%, -50%);
+}
+:where(.kortex-home) #guide:not(.compact) .gBox {
+  border: 2px solid #038062;
+  background: #00955a02;
+}
+:where(.kortex-home) #guide:not(.compact) .gBox.hot {
+  background: #13ba8719;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 5px #00ad8330;
+}
+:where(.kortex-home) #guide:not(.compact) .gBox.hot em,
+:where(.kortex-home) .gNote.hot span {
+  color: #fff;
+  background: #006955;
+  box-shadow:
+    0 0 0 2px #79eed0,
+    0 0 0 6px #79eed03b;
+}
+:where(.kortex-home) .gNote strong {
+  transition: color 0.18s;
+}
+@media (max-height: 720px), (max-width: 1140px) {
+  :where(.kortex-home) .gNote {
+    gap: 7px;
+    padding-block: 3px;
+  }
+  :where(.kortex-home) .gNote small {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  :where(.kortex-home) .gNote strong {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) .gNote span,
+  :where(.kortex-home) .gNote strong,
+  :where(.kortex-home) #guide:not(.compact) .gBox em {
+    transition: none;
+  }
+}
+
+:where(.kortex-home) #guide:not(.compact) .gBox:not(.right) em {
+  transform: translate(-99%, -50%);
+}
+:where(.kortex-home) #guide:not(.compact) .gBox.right em {
+  transform: translate(99%, -50%);
+}
+:where(.kortex-home) #miniMarks .gBox:not(.right) em,
+:where(.kortex-home) #guide.compact .gBox:not(.right) em {
+  transform: translate(-90%, -50%);
+}
+:where(.kortex-home) #miniMarks .gBox.right em,
+:where(.kortex-home) #guide.compact .gBox.right em {
+  transform: translate(37%, -50%);
+}
+@media (max-width: 360px) {
+  :where(.kortex-home) #miniMarks .gBox.right em {
+    transform: translate(24%, -50%);
+  }
+}
+:where(.kortex-home) #compare12 {
+  background: #dff3ed;
+  color: var(--ink);
+  padding-block: 10px;
+  font-size: 14px;
+}
+:where(.kortex-home) #compare12 .wrap,
+:where(.kortex-home) #compare12 [role="group"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+:where(.kortex-home) #compare12 button {
+  font-size: 13px;
+  min-height: 38px;
+  min-width: 38px;
+  border-radius: 6px;
+  padding: 0 13px;
+  font-weight: 610;
+}
+:where(.kortex-home) #compare12 button:hover {
+  background-color: #c4e3db;
+}
+:where(.kortex-home) #compare12 button[aria-pressed="true"] {
+  background: var(--green);
+  color: #fff;
+}
+@media (max-width: 1210px) {
+  :where(.kortex-home) #compare12 span {
+    display: none;
+  }
+  :where(.kortex-home) #compare12 [role="group"] {
+    gap: 3px;
+  }
+}
+@media (max-width: 425px) {
+  :where(.kortex-home) #compare12 .wrap {
+    width: 94%;
+  }
+  :where(.kortex-home) #compare12 b {
+    font-size: 12px;
+    line-height: 1.1;
+  }
+  :where(.kortex-home) #compare12 button {
+    padding: 0 7px;
+    min-width: 34px;
+  }
+}
+:where(.kortex-home) .about .principio {
+  font-size: clamp(21px, 1.73vw, 28px);
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.028em;
+  color: white;
+  margin: 28px 0 0;
+  padding: 1px 0 1px 20px;
+  border-left: 3px solid var(--mint);
+  text-wrap: balance;
+}
+:where(.kortex-home) .principio em {
+  color: var(--mint);
+  font-style: normal;
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .about .principio {
+    padding-left: 15px;
+    margin-top: 22px;
+  }
+}
+:where(.kortex-home) .introCopy h1 {
+  font-size: clamp(32px, 4.3vw, 62px);
+}
+@media (max-width: 830px) {
+  :where(.kortex-home) .introCopy h1 {
+    font-size: clamp(23px, 8.35vw, 54px);
+  }
+}
+:where(.kortex-home) .intro p strong {
+  font-weight: 540;
+}
+
+:where(.kortex-home) .businessPulse {
+  --pad: clamp(22px, 2vw, 32px);
+  min-width: 0;
+  width: 100%;
+  background: #fff;
+  box-shadow: 0 24px 60px #03112455;
+  color: #091b32;
+  border-radius: 18px;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  max-width: 570px;
+}
+:where(.kortex-home) .pulseHead,
+:where(.kortex-home) .pulseHead h3,
+:where(.kortex-home) .pulseLegend,
+:where(.kortex-home) .pulseLegend span,
+:where(.kortex-home) #pulseNext {
+  display: flex;
+  align-items: center;
+}
+:where(.kortex-home) .pulseHead {
+  justify-content: space-between;
+  padding: 24px var(--pad) 20px;
+  gap: 8px;
+}
+:where(.kortex-home) .pulseHead h3 {
+  gap: 10px;
+  font-size: clamp(20px, 1.6vw, 25px);
+  font-weight: 720;
+  letter-spacing: -0.045em;
+}
+:where(.kortex-home) .pulseHead svg {
+  color: #007965;
+  width: 26px;
+  height: 26px;
+  stroke-width: 2.1;
+}
+:where(.kortex-home) .pulseHead small {
+  color: #526774;
+  font-size: 12px;
+  font-weight: 520;
+}
+:where(.kortex-home) .pulseTabs {
+  display: grid;
+  grid-template-columns: 1.14fr 1fr 0.98fr;
+  border-block: 1px solid #e0e8e9;
+  text-align: left;
+}
+:where(.kortex-home) .pulseTabs button {
+  position: relative;
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  padding: 14px 8px 15px var(--pad);
+  color: #152c40;
+  border-left: 1px solid #e0e8e9;
+  font-size: 13px;
+  line-height: 1.3;
+  outline-offset: -4px;
+  transition: background-color 0.18s;
+}
+:where(.kortex-home) .pulseTabs button:first-child {
+  border: 0;
+}
+:where(.kortex-home) .pulseTabs span {
+  font-weight: 560;
+  color: #425c70;
+  white-space: nowrap;
+}
+:where(.kortex-home) .pulseTabs b {
+  font-size: clamp(21px, 1.99vw, 31px);
+  letter-spacing: -0.045em;
+  line-height: 1.25;
+}
+:where(.kortex-home) .pulseTabs i {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 650;
+  color: #ac422a;
+  white-space: nowrap;
+}
+:where(.kortex-home) .pulseTabs button:first-child i {
+  color: #007362;
+}
+:where(.kortex-home) .pulseTabs button[aria-pressed="true"] {
+  background: #e3f6ef;
+  color: #005d50;
+}
+:where(.kortex-home) .pulseTabs button[aria-pressed="true"] span {
+  color: #005d50;
+  font-weight: 700;
+}
+:where(.kortex-home) .pulseTabs button:after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: #008372;
+  transform: scaleX(0);
+  transition: transform 0.2s;
+}
+:where(.kortex-home) .pulseTabs button[aria-pressed="true"]:after {
+  transform: scaleX(1);
+}
+:where(.kortex-home) .pulseTabs button[aria-pressed="false"]:hover {
+  background: #f2f8f6;
+}
+:where(.kortex-home) #pulsePlot {
+  margin: 0 var(--pad);
+  padding: 19px 6px 42px 0;
+}
+:where(.kortex-home) .pulseLegend {
+  gap: 20px;
+  font-size: 12px;
+  color: #425768;
+  font-weight: 530;
+  margin-bottom: 19px;
+}
+:where(.kortex-home) .pulseLegend span {
+  gap: 7px;
+}
+:where(.kortex-home) .pulseLegend span:before {
+  content: "";
+  width: 19px;
+  border-top: 3px solid #007a67;
+}
+:where(.kortex-home) .pulseLegend span + span:before {
+  border-top: 2px dashed #869cba;
+}
+:where(.kortex-home) .pulseGraph {
+  position: relative;
+  height: clamp(118px, 10.2vw, 158px);
+  margin-left: 53px;
+  --end: 18%;
+}
+:where(.kortex-home) .pulseGraph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+:where(.kortex-home) .pulseDot {
+  position: absolute;
+  top: var(--end);
+  left: 100%;
+  transform: translate(-50%, -50%);
+  background: #00806a;
+  border: 2px solid white;
+  box-shadow: 0 0 0 5px #00796521;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+}
+:where(.kortex-home) .pulseLabels,
+:where(.kortex-home) .pulseDays {
+  position: absolute;
+  font:
+    500 11px/1 "JetBrains Mono Variable",
+    monospace;
+  color: #5e7181;
+}
+:where(.kortex-home) .pulseLabels {
+  top: 0;
+  bottom: 0;
+  left: -53px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+:where(.kortex-home) .pulseLabels span {
+  height: 0;
+  display: flex;
+  align-items: center;
+}
+:where(.kortex-home) .pulseDays {
+  top: calc(100% + 12px);
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+:where(.kortex-home) .pulseDays span:nth-child(2),
+:where(.kortex-home) .pulseDays span:nth-child(3) {
+  position: absolute;
+  left: 28.57%;
+  transform: translateX(-50%);
+}
+:where(.kortex-home) .pulseDays span:nth-child(3) {
+  left: 64.28%;
+}
+:where(.kortex-home) #pulseStory {
+  margin: 0 var(--pad) var(--pad);
+  padding: 17px 20px 9px;
+  background: #edf6f4;
+  border-radius: 10px;
+}
+:where(.kortex-home) #pulseStory h4 {
+  margin: 0;
+  font-size: clamp(18px, 1.38vw, 21px);
+  line-height: 1.24;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+:where(.kortex-home) #pulseStory p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #384e5f;
+  margin-top: 6px;
+  min-height: 2.9em;
+}
+:where(.kortex-home) #pulseNext {
+  min-height: 36px;
+  font-size: 13.5px;
+  gap: 8px;
+  color: #006052;
+  font-weight: 690;
+  margin-top: 3px;
+}
+:where(.kortex-home) #pulseNext svg {
+  width: 17px;
+  transition: transform 0.22s;
+}
+:where(.kortex-home) #pulseNext:hover svg {
+  transform: translateX(4px);
+}
+@media (max-width: 1050px) and (min-width: 831px), (max-width: 520px) {
+  :where(.kortex-home) .businessPulse {
+    --pad: 18px;
+    border-radius: 14px;
+  }
+  :where(.kortex-home) .pulseHead {
+    padding-block: 18px;
+  }
+  :where(.kortex-home) .pulseTabs button {
+    padding: 13px 5px 13px 14px;
+    font-size: 12px;
+  }
+  :where(.kortex-home) .pulseTabs button:first-child {
+    padding-left: var(--pad);
+  }
+  :where(.kortex-home) .pulseGraph {
+    margin-left: 47px;
+    height: 112px;
+  }
+  :where(.kortex-home) .pulseLabels {
+    left: -47px;
+  }
+  :where(.kortex-home) .pulseLabels,
+  :where(.kortex-home) .pulseDays {
+    font-size: 10px;
+  }
+  :where(.kortex-home) #pulseStory {
+    padding: 15px 14px 8px;
+  }
+  :where(.kortex-home) #pulseStory p {
+    font-size: 13.5px;
+  }
+  :where(.kortex-home) .pulseHead small {
+    font-size: 11px;
+  }
+  :where(.kortex-home) .pulseHead h3 {
+    gap: 6px;
+    font-size: 19px;
+  }
+  :where(.kortex-home) .pulseHead svg {
+    width: 21px;
+  }
+  :where(.kortex-home) .pulseLegend {
+    font-size: 11px;
+    gap: 15px;
+  }
+  :where(.kortex-home) #pulsePlot {
+    padding-top: 15px;
+    padding-bottom: 38px;
+  }
+}
+@media (max-width: 375px) {
+  :where(.kortex-home) .businessPulse {
+    --pad: 13px;
+  }
+  :where(.kortex-home) .pulseHead h3 {
+    font-size: 17px;
+  }
+  :where(.kortex-home) .pulseHead small {
+    font-size: 10px;
+  }
+  :where(.kortex-home) .pulseTabs button {
+    padding: 11px 3px 11px 9px;
+    font-size: 11px;
+  }
+  :where(.kortex-home) .pulseTabs b {
+    font-size: 19px;
+  }
+  :where(.kortex-home) .pulseTabs i {
+    font-size: 11px;
+  }
+  :where(.kortex-home) #pulseStory {
+    padding: 12px 11px 6px;
+  }
+  :where(.kortex-home) #pulseStory h4 {
+    font-size: 17px;
+  }
+  :where(.kortex-home) .pulseGraph {
+    height: 99px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.kortex-home) .businessPulse *,
+  :where(.kortex-home) .businessPulse *:after {
+    transition: none !important;
+  }
+}
+@media (min-width: 831px) and (max-height: 840px) {
+  :where(.kortex-home) .hero > .wrap {
+    padding-block: clamp(38px, 6vh, 62px);
+  }
+  :where(.kortex-home) .pulseGraph {
+    height: 123px;
+  }
+  :where(.kortex-home) .pulseHead {
+    padding-block: 18px;
+  }
+  :where(.kortex-home) #pulseStory {
+    margin-bottom: 20px;
+  }
+}
+@media (max-width: 375px) {
+  :where(.kortex-home) #pulseStory h4 {
+    font-size: 15.5px;
+  }
+}
+.kortex-home dialog {
+  margin: auto;
+}
+.kortex-home #demo {
+  width: 490px;
+  max-height: 92dvh;
+  overflow: auto;
+  padding: clamp(18px, 4vw, 32px);
+}
+.kortex-home #demo select {
+  border: 1px solid #a6b9b8;
+  border-radius: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  background: white;
+  font-size: 16px;
+}
+.kortex-home #demo a {
+  text-decoration: underline;
+}
+.kortex-home .skipLanding {
+  position: fixed;
+  top: -10rem;
+  left: 12px;
+  padding: 12px;
+  background: var(--mint);
+  color: var(--ink);
+  z-index: 999;
+}
+.kortex-home .skipLanding:focus {
+  top: 12px;
+}
+.kortex-home #pulseStory > div {
+  display: grid;
+}
+.kortex-home #pulseStory > div > div {
+  grid-area: 1/1;
+}
+.kortex-home #pulseStory [aria-hidden="true"]:not(svg) {
+  visibility: hidden;
+}
+@keyframes kx-plot {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kortex-home #pulseNow {
+    stroke-dasharray: 1 1;
+    animation: kx-plot 0.55s var(--glide) both;
+  }
+  .kortex-home #pulseFill,
+  .kortex-home .pulseDot {
+    animation: kx-textIn 0.35s 0.22s both;
+  }
+  .kortex-home #pulseStory [aria-hidden="false"],
+  .kortex-home .amount b,
+  .kortex-home .setup b,
+  .kortex-home #total b {
+    animation: kx-textIn 0.28s var(--glide);
+  }
+}

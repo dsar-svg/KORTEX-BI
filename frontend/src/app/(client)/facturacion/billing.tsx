@@ -10,7 +10,7 @@ import type { Printable } from "@/lib/printable";
 import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { GettingStarted } from "../migracion/getting-started";
 import { ApiError, api } from "@/lib/api";
-import { businessDate, cn, localDate, money, number } from "@/lib/utils";
+import { businessDate, cn, discountText, localDate, money, number } from "@/lib/utils";
 import { Customers } from "./customers";
 import { ReturnsPanel } from "./returns";
 import { emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type FinancingProvider, type Terms } from "@/components/financing-terms";
@@ -214,7 +214,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
         <th className="text-right">IVA</th><th className="text-right">Importe</th>{can_view_margins && <th className="text-right print:hidden">Costo</th>}</tr></thead>
       <tbody>{doc.lines.map((line, index) => <tr key={index}>
         <td className="font-mono text-xs">{line.sku}</td><td>{line.description}</td><td className="text-right">{number(line.quantity, line.quantity % 1 ? 2 : 0)}</td>
-        <td className="text-right">{money(line.unit_price)}</td><td className="text-right">{line.discount_pct ? `${number(line.discount_pct, 2)}%` : "—"}</td>
+        <td className="text-right">{money(line.unit_price)}</td><td className="text-right">{line.discount_pct ? discountText(line.discount_pct) : "—"}</td>
         <td className="text-right">{number(line.tax_rate, 0)}%</td><td className="text-right">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
         {can_view_margins && <td className="text-right text-muted print:hidden">{money(line.unit_cost)}</td>}
       </tr>)}</tbody></table></div>
@@ -243,7 +243,7 @@ function printable(doc: Detail, company: string): Printable {
       { label: "Precio", align: "right", width: 1.2 }, { label: "Desc.", align: "right", width: 0.8 }, { label: "IVA", align: "right", width: 0.7 },
       { label: "Importe", align: "right", width: 1.3 }],
     rows: doc.lines.map((line) => [line.sku ?? "", line.description, number(line.quantity, line.quantity % 1 ? 2 : 0), money(line.unit_price),
-      line.discount_pct ? `${number(line.discount_pct, 2)}%` : "—", `${number(line.tax_rate, 0)}%`, money(lineTotal(line))]),
+      line.discount_pct ? discountText(line.discount_pct) : "—", `${number(line.tax_rate, 0)}%`, money(lineTotal(line))]),
     totals: [{ label: "Subtotal", value: money(doc.gross) }, ...(doc.discount ? [{ label: "Descuento", value: money(-doc.discount) }] : []),
       { label: "Base imponible", value: money(doc.subtotal) }, { label: "IVA", value: money(doc.tax) },
       ...(doc.igtf ? [{ label: "IGTF 3 %", value: money(doc.igtf) }] : []),
@@ -255,14 +255,14 @@ function printable(doc: Detail, company: string): Printable {
 }
 
 function TotalsBox({ totals, rate, margins }: { totals: Totals; rate: number; margins?: boolean }) {
-  const rows: [string, number][] = [["Subtotal", totals.gross], ...(totals.discount ? [["Descuento", -totals.discount] as [string, number]] : []),
-    ["Base imponible", totals.subtotal], ["IVA", totals.tax], ...(totals.igtf ? [["IGTF 3 %", totals.igtf] as [string, number]] : []),
-    ...(totals.cash_rounding || totals.cash_rounding_bs ? [["Ajuste por redondeo", totals.cash_rounding ?? 0] as [string, number]] : [])];
+  const rows: [string, string][] = [["Subtotal", money(totals.gross)], ...(totals.discount ? [["Descuento", money(-totals.discount)] as [string, string]] : []),
+    ["Base imponible", money(totals.subtotal)], ["IVA", money(totals.tax)], ...(totals.igtf ? [["IGTF 3 %", money(totals.igtf)] as [string, string]] : []),
+    ...(totals.cash_rounding || totals.cash_rounding_bs ? [["Ajuste por redondeo", `${money(totals.cash_rounding ?? 0)} (Bs ${number(totals.cash_rounding_bs ?? 0, 2)})`] as [string, string]] : [])];
   return <div className="flex flex-wrap items-end justify-between gap-4">
     {margins && totals.margin != null ? <p className="text-sm text-muted print:hidden">Costo {money(totals.cost)} · Margen {money(totals.margin)}
       {totals.subtotal ? ` (${number(100 * totals.margin / totals.subtotal, 1)}%)` : ""}</p> : <span />}
     <dl className="grid min-w-64 gap-1 text-sm">
-      {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-6"><dt className="text-muted">{label}</dt><dd className="tabular-nums">{money(value)}</dd></div>)}
+      {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-6"><dt className="text-muted">{label}</dt><dd className="tabular-nums">{value}</dd></div>)}
       <div className="flex justify-between gap-6 border-t border-line pt-1 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{money(totals.total)}</dd></div>
       <div className="flex justify-between gap-6 font-semibold text-primary"><dt>Total en Bs</dt><dd className="tabular-nums">{bs(totals.total_bs)}</dd></div>
       <div className="text-right text-xs text-muted">Tasa {number(rate, 4)} Bs/USD</div>

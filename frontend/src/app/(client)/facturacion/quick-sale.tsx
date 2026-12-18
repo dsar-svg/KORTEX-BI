@@ -8,7 +8,7 @@ import { KortexSpinner } from "@/components/ui/kortex-spinner";
 import { GettingStarted } from "../migracion/getting-started";
 import { useSession } from "@/components/layout/session";
 import { api, ApiError } from "@/lib/api";
-import { cn, money, number } from "@/lib/utils";
+import { cn, discountText, money, number } from "@/lib/utils";
 import { bankMethods, banksUs, banksVe, methods } from "../cobranzas/receivables";
 import { priceFor, type Customer, type Product } from "./billing";
 import { emptyTerms, FinancingTermsFields, resolveTerms, termsPayload, type FinancingProvider, type Terms } from "@/components/financing-terms";
@@ -32,25 +32,55 @@ const paymentMethods = methods.filter((method) => method !== "Otro");
 // Mitad hacia arriba como Decimal, incluso cuando 10,075 se representa como 10,07499…
 // Igual que documents.totals con Decimal: enteros exactos y mitad hacia arriba (cantidad y precio con 4 decimales, IVA con 3).
 // Con números de punto flotante, un IVA de 0,0049999968 se redondeaba a 0,01 y el servidor rechazaba el total.
-function exactTotals(items: { quantity: number; unit_price: number; product: { tax_rate: number } }[], discountPct = 0) {
+type TotaledLine = { quantity: number; unit_price: number; discount_pct: number; product: { tax_rate: number } };
+
+function exactTotals(items: TotaledLine[]) {
   // Fuera de lo que admite el servidor (o 1e305, NaN…): no se calcula, se avisa y no se cobra.
-  if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct > 100
-      || items.some((item) => ![item.quantity, item.unit_price].every((value) => Number.isFinite(value) && value >= 0 && value < 1e12)))
-    return { gross: 0, discount: 0, subtotal: 0, tax: 0, total: 0, invalid: true };
+  if (items.some((item) => ![item.quantity, item.unit_price, item.discount_pct].every((value) => Number.isFinite(value) && value >= 0 && value < 1e12)))
+    return { gross: 0, discount: 0, subtotal: 0, tax: 0, total: 0, amounts: [], invalid: true };
   const scaled = (value: number, digits: number) => BigInt(Math.round(Number(value) * 10 ** digits));
   const halfUp = (value: bigint, divisor: bigint) => Number((2n * value + divisor) / (2n * divisor)) / 100;
-  const discount = scaled(discountPct, 3);  // 100 % = 100.000 en escala 10³ (admite hasta 3 decimales en el %)
   let gross = 0n, net = 0n, taxed = 0n;
+  const rawAmounts: bigint[] = [];
   for (const item of items) {
     const line = scaled(item.quantity, 4) * scaled(item.unit_price, 4);  // escala 10⁸
+    const discount = scaled(item.discount_pct, 3);  // 100 % = 100.000 en escala 10³
+    const taxRate = scaled(item.product.tax_rate, 3);
     gross += line;
     net += line * (100000n - discount);  // escala 10¹³
-    taxed += line * (100000n - discount) * scaled(item.product.tax_rate, 3);  // escala 10¹⁶
+    taxed += line * (100000n - discount) * taxRate;  // escala 10¹⁶
+    rawAmounts.push(line * (100000n - discount) * (100000n + taxRate));  // con IVA, escala 10¹⁶
   }
   const subtotal = halfUp(net, 10n ** 11n), tax = halfUp(taxed, 10n ** 16n);
   const grossTotal = halfUp(gross, 10n ** 6n);
+  const total = Math.round((subtotal + tax) * 100) / 100;
+  // La columna «Con IVA» muestra el mismo total que cobra el servidor. Reparto por redondeo acumulado en
+  // BigInt: rawAmounts tiene escala 10¹⁸ y cada céntimo son 10¹⁶; ninguna línea queda negativa y la suma cuadra.
+  const exactCents = rawAmounts.map((value) => Number(value) / 1e16);  // solo para desviaciones de presentación
+  const divisor = 10n ** 16n;
+  let cumulative = 0n, previous = 0n;
+  const amounts = rawAmounts.map((value) => {
+    cumulative += value;
+    const rounded = (2n * cumulative + divisor) / (2n * divisor);  // mitad hacia arriba, en céntimos acumulados
+    const amount = Number(rounded - previous) / 100;
+    previous = rounded;
+    return amount;
+  });
+  // El servidor redondea neto e IVA por separado: queda a lo sumo ±1 céntimo de presentación por repartir.
+  const residual = Math.round(total * 100) - Number(previous);
+  if (residual && amounts.length) {
+    let target = -1;
+    amounts.forEach((amount, index) => {
+      const centsAmount = Math.round(amount * 100);
+      const deviation = centsAmount - exactCents[index];
+      const fits = residual > 0 ? deviation < 0 : centsAmount > 0 && deviation > 0;
+      if (fits && (target < 0 || rawAmounts[index] > rawAmounts[target])) target = index;
+    });
+    if (target < 0) target = amounts.indexOf(Math.max(...amounts));
+    amounts[target] = (Math.round(amounts[target] * 100) + residual) / 100;
+  }
   return { gross: grossTotal, discount: cents(grossTotal - subtotal), subtotal, tax,
-           total: Math.round((subtotal + tax) * 100) / 100, invalid: false };
+           total, amounts, invalid: false };
 }
 
 // Cantidad con la escala del servidor (4 decimales): 0,14 + 1 da 1,14 y no 1,1400000000000001.
@@ -61,18 +91,35 @@ function cents(value: number) {
   return rounded > 0 && value < 0 ? -rounded / 100 : rounded / 100;
 }
 
-function splitPayments(payments: Payment[], base: number, rate: number | null, igtf: boolean, roundingUsd = 0) {
+// Reparto entero de céntimos por restos mayores con piso de un céntimo por abono cuando el total lo
+// permite: igual que split_bs_equivalents en operations.py, el orden solo desempata fracciones idénticas.
+function splitBsEquivalents(amounts: number[], rate: number, totalUsd: number): number[] {
+  const centsTotal = Math.round(totalUsd * 100);
+  const floors: number[] = amounts.map(() => centsTotal >= amounts.length ? 1 : 0);
+  const remaining: number = centsTotal - floors.reduce((sum: number, value: number) => sum + value, 0);
+  const weights = amounts.map((amount, index) => Math.max(amount / rate * 100 - floors[index], 0));
+  const weightSum = weights.reduce((sum, value) => sum + value, 0);
+  const shares = weights.map((weight) => weightSum > 0 ? remaining * weight / weightSum : 0);
+  const base = shares.map(Math.floor);
+  const leftover = remaining - base.reduce((sum, value) => sum + value, 0);
+  const order = shares.map((_, index) => index).sort((a, b) => (shares[b] - base[b]) - (shares[a] - base[a]) || a - b);
+  for (const index of order.slice(0, leftover)) base[index] += 1;
+  return base.map((extra, index) => (floors[index] + extra) / 100);
+}
+
+function splitPayments(payments: Payment[], base: number, rate: number | null, igtf: boolean,
+                       rounding: { usd: number; cashAmount: number }, cashIndex: number) {
   // Los montos escritos son antes del impuesto. La última forma cubre el saldo en su moneda.
   let bolivars = 0, converted = 0, dollars = 0;
   const rows = payments.map((payment, index) => {
     const usd = usdMethods.has(payment.method);
     const last = index === payments.length - 1;
-    const singleCash = payments.length === 1 && payment.method.startsWith("Efectivo") && roundingUsd !== 0;
-    const remaining = singleCash
-      ? (usd ? cents(base + roundingUsd) : cents(cents((base + roundingUsd) * (rate ?? 0))))
+    const roundedCash = index === cashIndex && rounding.cashAmount > 0;
+    const remaining = roundedCash
+      ? rounding.cashAmount
       : usd ? cents(base - dollars - converted) : cents(cents(base - dollars) * (rate ?? 0) - bolivars);
     const automatic = last && payment.amount === null;
-    const amount = automatic ? Math.max(0, remaining) : cents(Number(payment.amount));
+    const amount = roundedCash ? rounding.cashAmount : (automatic ? Math.max(0, remaining) : cents(Number(payment.amount)));
     const previous = converted;
     if (usd) dollars += amount;
     else if (rate) {
@@ -82,47 +129,58 @@ function splitPayments(payments: Payment[], base: number, rate: number | null, i
     }
     return { ...payment, usd, last, automatic, amount, equivalent: usd ? amount : cents(converted - previous) };
   });
-  // El IGTF se redondea una sola vez y se cobra en la última línea USD.
-  const taxable = Math.max(0, cents(base - converted));
-  const difference = cents(base + roundingUsd - dollars - converted);
+  // El IGTF se redondea una sola vez y se cobra en la última línea USD (si el efectivo redondeado en USD ya lo incluye, no se repite).
+  // Con efectivo redondeado en Bs, la base es el principal escrito en los demás pagos USD: el saldo en Bs no lleva impuesto.
+  const cashBsRounded = cashIndex >= 0 && rounding.cashAmount > 0 && !rows[cashIndex]?.usd;
+  if (cashBsRounded) {
+    // Igual que quick_payments: los demás abonos en Bs reparten su equivalente por restos mayores y el
+    // efectivo redondeado recibe el residual de la conversión total, sin depender del orden.
+    const otherIndexes = rows.map((_, index) => index).filter((index) => !rows[index].usd && index !== cashIndex);
+    const otherConverted = cents(otherIndexes.reduce((sum, index) => sum + rows[index].amount, 0) / (rate ?? 1));
+    const shares = splitBsEquivalents(otherIndexes.map((index) => rows[index].amount), rate ?? 1, otherConverted);
+    otherIndexes.forEach((index, at) => { rows[index].equivalent = shares[at]; });
+    rows[cashIndex].equivalent = cents(converted - otherConverted);
+  }
+  const taxable = cashBsRounded ? cents(dollars) : Math.max(0, cents(base - converted));
   const tax = igtf ? cents(taxable * 0.03) : 0;
-  const taxIndex = rows.map((row) => row.usd).lastIndexOf(true);
+  const usdCashAlreadyRounded = cashIndex >= 0 && rounding.cashAmount > 0 && rows[cashIndex]?.usd;
+  const taxIndex = usdCashAlreadyRounded ? -1 : rows.map((row) => row.usd).lastIndexOf(true);
+  const appliedSum = rows.reduce((sum, row, index) => sum + row.equivalent + (!(index === cashIndex && rounding.cashAmount > 0) && index === taxIndex ? tax : 0), 0);
+  const difference = cents(base + tax + rounding.usd - appliedSum);
+  // La diferencia de conversión va al efectivo redondeado si lo hay, y si no al último pago en Bs (como quick_payments).
+  const differenceIndex = cashBsRounded ? cashIndex : rows.map((row) => row.usd).lastIndexOf(false);
   const lines = rows.map((row, index) => {
-    const applied = cents(row.amount + (index === taxIndex ? tax : 0));
+    const alreadyRounded = index === cashIndex && rounding.cashAmount > 0;
+    const applied = cents(row.amount + (!alreadyRounded && index === taxIndex ? tax : 0));
     const cash = row.method.startsWith("Efectivo");
     const change = cash && row.received ? cents(Number(row.received) - applied) : null;
-    const allocated = cents(row.equivalent + (index === taxIndex ? tax : 0) + (row.last ? difference : 0));
+    const allocated = cents(row.equivalent + (index === taxIndex ? tax : 0) + (index === differenceIndex ? difference : 0));
     return { ...row, applied, cash, change, allocated };
   });
-  return { lines, tax, due: cents(base + tax + roundingUsd), difference, taxable };
+  return { lines, tax, due: cents(base + tax + rounding.usd), difference, taxable };
 }
 
-// Mismo cálculo que cash_rounding_delta en operations.py: mitad hacia arriba sobre el total final.
-function roundingDelta(base: number, step: number, rate: number, usd: boolean): { usd: number; bs: number } {
-  if (!step || !rate) return { usd: 0, bs: 0 };
+// Mismo cálculo que quick_payments en operations.py: redondeo sobre el componente en efectivo con mitad hacia arriba.
+// cashTarget está en la moneda del efectivo: en Bs se redondean los bolívares exactos del saldo, sin reconvertir desde USD.
+// En USD el ajuste en Bs es la diferencia entre convertir el total final y el total sin ajuste (untaxedTotal).
+function roundingDelta(cashTarget: number, step: number, rate: number, usd: boolean, untaxedTotal: number, otherBs: number): { usd: number; bs: number; cashAmount: number } {
+  if (!step || !rate || cashTarget <= 0) return { usd: 0, bs: 0, cashAmount: 0 };
   const roundTo = (value: number) => Math.round(Number((value / step).toFixed(6))) * step;
   if (usd) {
-    const rounded = cents(roundTo(base));
-    return { usd: cents(rounded - base), bs: cents(rounded * rate) - cents(base * rate) };
+    const rounded = cents(roundTo(cashTarget));
+    const delta = cents(rounded - cashTarget);
+    return { usd: delta, bs: cents(cents(untaxedTotal + delta) * rate) - cents(untaxedTotal * rate), cashAmount: rounded };
   }
-  const roundedBs = cents(roundTo(cents(base * rate)));
-  return { usd: cents(cents(roundedBs / rate) - base), bs: cents(roundedBs - cents(base * rate)) };
+  const roundedBs = cents(roundTo(cashTarget));
+  // Ajuste en USD por diferencia de equivalentes acumulados en Bs, igual que quick_payments: los demás
+  // pagos en Bs conservan su asignación sin importar el orden.
+  return { usd: cents(cents((otherBs + roundedBs) / rate) - cents((otherBs + cashTarget) / rate)), bs: cents(roundedBs - cashTarget), cashAmount: roundedBs };
 }
 
-// Reparte el % global por línea (3 decimales) y ajusta la línea mayor para que el subtotal redondeado cuadre al céntimo.
-function distributeDiscount<T extends { quantity: number; unit_price: number; product: { tax_rate: number } }>(items: T[], pct: number) {
-  if (pct <= 0 || pct >= 100 || !items.length) return items.map(item => ({ ...item, discount_pct: pct }));
-  const halfUp = (value: number) => cents(value);
-  const gross = halfUp(items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0));
-  const targetNet = halfUp(gross * (1 - pct / 100));
-  const assigned = items.map(item => ({ ...item, discount_pct: Number(pct.toFixed(3)) }));
-  const netOf = (rows: typeof assigned) => rows.reduce((sum, item) => sum + item.quantity * item.unit_price * (1 - item.discount_pct / 100), 0);
-  if (halfUp(netOf(assigned)) !== targetNet) {
-    const largest = assigned.reduce((best, item, index) => item.quantity * item.unit_price > assigned[best].quantity * assigned[best].unit_price ? index : best, 0);
-    const direction = halfUp(netOf(assigned)) > targetNet ? 0.001 : -0.001;
-    assigned[largest] = { ...assigned[largest], discount_pct: Math.max(0, Number((assigned[largest].discount_pct + direction).toFixed(3))) };
-  }
-  return assigned;
+// Aplica el % global uniforme por línea (3 decimales) para que resumen, carrito y servidor usen exactamente los mismos importes.
+function distributeDiscount<T extends { quantity: number; unit_price: number; product: { tax_rate: number } }>(items: T[], pct: number): (T & { discount_pct: number })[] {
+  const discount_pct = Number.isFinite(pct) ? Number(pct.toFixed(3)) : 0;
+  return items.map(item => ({ ...item, discount_pct }));
 }
 
 // Caja al detal: buscar o escanear, cobrar y listo.
@@ -148,7 +206,8 @@ export function QuickSale() {
   const [roundStep, setRoundStep] = useState("");  // paso de redondeo de efectivo (vacío = sin redondeo)
   function updatePayments(next: Payment[]) {
     if (next.length < payments.length) next[next.length - 1] = { ...next[next.length - 1], amount: null };
-    if (next[0]?.method !== payments[0]?.method) setRoundStep("");
+    const cashMethod = (list: Payment[]) => { const cash = list.filter(row => row.method.startsWith("Efectivo")); return cash.length === 1 ? cash[0].method : ""; };
+    if (cashMethod(next) !== cashMethod(payments)) setRoundStep("");
     setPayments(next);
     if (!next.some((row) => usdMethods.has(row.method))) setChargeIgtf(false);
     if (next[0].method !== payments[0].method) localStorage.setItem(keys.method, next[0].method);
@@ -221,9 +280,9 @@ export function QuickSale() {
     if (!text || !products) return [];
     return products.filter((item) => item.sku.toLowerCase().includes(text) || item.name.toLowerCase().includes(text)).slice(0, 8);
   }, [query, products]);
-  const globalDiscount = Number(discountPct) || 0;
+  const globalDiscount = discountPct.trim() === "" ? 0 : Number(discountPct);
   const discountedItems = useMemo(() => distributeDiscount(items, globalDiscount), [items, globalDiscount]);
-  const { gross, discount: discountAmount, subtotal, tax, total, invalid: invalidCart } = exactTotals(discountedItems, globalDiscount);
+  const { gross, discount: discountAmount, subtotal, tax, total, amounts: lineAmounts, invalid: invalidCart } = exactTotals(discountedItems);
   const provider = providers.find((item) => item.id === providerId);
   // Con financiadora el cliente solo paga aquí la inicial que aprobó la app (si la hay); el resto lo cobra la app.
   // Igual que el servidor: la inicial se fija en USD a centavos y se pasa a Bs con la tasa de hoy.
@@ -232,16 +291,39 @@ export function QuickSale() {
   const paying = !provider || downPayment > 0;
   const hasUsd = paying && payments.some((row) => usdMethods.has(row.method));
   const igtf = hasUsd && chargeIgtf;
-  const singleCash = !provider && payments.length === 1 && payments[0].method.startsWith("Efectivo") && rate !== null;
+  const cashIndexes = provider ? [] : payments.map((row, index) => row.method.startsWith("Efectivo") ? index : -1).filter(index => index >= 0);
+  const cashIndex = cashIndexes.length === 1 ? cashIndexes[0] : -1;
+  const singleCash = cashIndex >= 0 && rate !== null;
   const step = singleCash ? Number(roundStep) || 0 : 0;
-  const baseBeforeRounding = igtf ? cents(total + cents(total * 0.03)) : total;
-  const rounding = step && rate ? roundingDelta(baseBeforeRounding, step, rate, usdMethods.has(payments[0].method)) : { usd: 0, bs: 0 };
-  const freeSale = !provider && total === 0 && !igtf;
+  const cashIsUsd = cashIndex >= 0 && usdMethods.has(payments[cashIndex]?.method);
+  // Saldo que cubre el componente en efectivo tras los demás pagos (acumulando Bs antes de convertir, igual que el servidor).
+  const otherBsTotal = payments.reduce((sum, row, index) => index === cashIndex || usdMethods.has(row.method) ? sum : sum + (row.amount === null ? 0 : cents(Number(row.amount))), 0);
+  const otherUsdTotal = payments.reduce((sum, row, index) => index === cashIndex || !usdMethods.has(row.method) ? sum : sum + (row.amount === null ? 0 : cents(Number(row.amount))), 0);
+  const baseTotal = provider ? downPayment : total;
+  const otherBsUsd = rate ? cents(otherBsTotal / rate) : 0;
+  const otherUsdEquivalent = otherUsdTotal + otherBsUsd;
+  // El IGTF recae solo sobre divisas: con efectivo en Bs, la base es el principal escrito en los demás pagos USD.
+  const igtfBaseCalc = cashIndex >= 0 && !cashIsUsd ? otherUsdTotal : Math.max(0, baseTotal - otherBsUsd);
+  const igtfAmount = igtf ? cents(igtfBaseCalc * 0.03) : 0;
+  const baseBeforeRounding = cents(baseTotal + igtfAmount);
+  // El efectivo en Bs cubre solo el principal que falta tras las divisas; su IGTF ya se cobra en la línea USD.
+  const cashTargetBs = cashIndex >= 0 && !cashIsUsd && rate ? cents(cents((baseTotal - otherUsdTotal) * rate) - otherBsTotal) : 0;
+  const cashFinal = cashIndex >= 0 && cashIsUsd ? Math.max(0, cents(baseBeforeRounding - otherUsdEquivalent)) : 0;
+  const rounding = step && rate ? roundingDelta(cashIsUsd ? cashFinal : cashTargetBs, step, rate, cashIsUsd, baseBeforeRounding, otherBsTotal) : { usd: 0, bs: 0, cashAmount: 0 };
+  // Un múltiplo de cero no es un cobro válido: se muestra el motivo y se calcula el resto como si no hubiera redondeo.
+  const roundingZero = step > 0 && rounding.cashAmount <= 0 && (cashIsUsd ? cashFinal : cashTargetBs) > 0;
+  const effectiveRounding = roundingZero ? { usd: 0, bs: 0, cashAmount: 0 } : rounding;
+  const roundedCashIndex = step > 0 && !roundingZero ? cashIndex : -1;
+  const freeSale = !provider && total === 0 && !igtf && globalDiscount === 100;
   const { lines, tax: taxIgtf, due, difference, taxable } = splitPayments(freeSale ? [] : (paying ? payments : []),
-    provider ? downPayment : total, rate, igtf, rounding.usd);
+    provider ? downPayment : total, rate, igtf, effectiveRounding, roundedCashIndex);
   // Igual que el servidor: el céntimo de tolerancia es redondeo de Bs y solo vale si hay un pago en Bs.
   const tolerance = payments.some((row) => !usdMethods.has(row.method)) ? 0.01 : 0;
+  // Redondear el efectivo exige conocer los demás pagos: una última línea en automático dejaría el saldo sin definir.
+  const roundingNeedsAmounts = step > 0 && cashIndex >= 0 && cashIndex !== payments.length - 1 && payments[payments.length - 1].amount === null;
   const paymentProblem = freeSale ? null
+    : roundingZero ? "El redondeo dejaría el efectivo en cero: quita el redondeo o elige un paso menor."
+    : roundingNeedsAmounts ? "Escribe el monto de la última forma de pago o deja el efectivo al final para redondear."
     : Math.abs(difference) > tolerance + 1e-9 ? "Revisa la suma de los pagos."
     : lines.some((line) => !(line.amount > 0)) ? "Indica un monto positivo en cada pago o quita la forma que sobra."
     : igtf && taxable <= 0 ? "Para cobrar IGTF debe quedar una parte en USD."
@@ -301,7 +383,10 @@ export function QuickSale() {
       row.bank, row.reference && `ref. ${row.reference}`].filter(Boolean).join(", ")).join(" · ")
       ?? [request.method, request.currency, request.bank, request.reference].filter(Boolean).join(", ");
     const savedDiscount = lines.find((line) => line.discount_pct)?.discount_pct;
-    return [who, store, names, savedDiscount ? `descuento ${number(savedDiscount, 2)}%` : "", via, tender, request.igtf && "IGTF incluido", request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
+    const cashMethod = savedPayments?.find((row) => row.method.startsWith("Efectivo"))?.method;
+    const savedRounding = request.cash_rounding && cashMethod
+      ? `redondeo al paso ${usdMethods.has(cashMethod) ? money(Number(request.cash_rounding)) : `Bs ${number(Number(request.cash_rounding), 2)}`}` : "";
+    return [who, store, names, savedDiscount ? `descuento ${discountText(savedDiscount)}` : "", savedRounding, via, tender, request.igtf && "IGTF incluido", request.rate ? `tasa ${number(request.rate, 4)}` : ""].filter(Boolean).join(" · ");
   }
   // Otra pestaña de la misma caja pudo guardar otro intento: solo se borra si sigue siendo el que respondió.
   function clearPending(attempt: string) {
@@ -355,7 +440,7 @@ export function QuickSale() {
       rate,  // el servidor rechaza el cobro si la tasa BCV ya no es la que vio el cajero
       total,  // y si el total en USD ya no es el que vio (y copió a la financiadora)
       financing: provider ? termsPayload(provider, total, terms) : null,
-      cash_rounding: step || undefined,
+      cash_rounding: freeSale ? undefined : step || undefined,
       igtf: igtf && !freeSale, payments: freeSale ? [] : lines.map(({ method, applied, bank, reference }) => ({
         method, amount: applied, bank: bankMethods.has(method) ? bank.trim() : null, reference: reference.trim() || null,
       })),
@@ -438,11 +523,11 @@ export function QuickSale() {
             {item.quantity > available(item.product) && <small className="block font-semibold text-crimson">Solo hay {number(available(item.product))} en {warehouseName}</small>}</td>
           <td data-label="Cantidad" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-20 text-right max-sm:w-full" type="number" min="0.01" max={available(item.product)} step="any" aria-label={`Cantidad de ${item.product.name}`} value={item.quantity}
             onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, quantity: qty(Number(event.target.value)) } : row))} /></td>
-          <td data-label="Precio" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-24 text-right max-sm:w-full" type="number" min="0" step="0.01" aria-label={`Precio de ${item.product.name}`} value={item.manual ? item.unit_price : item.unit_price.toFixed(2)}
-            onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, unit_price: Number(event.target.value), manual: true } : row))} /></td>
+          <td data-label="Precio" className="text-right max-sm:text-left max-sm:before:mb-1 max-sm:before:block max-sm:before:text-xs max-sm:before:text-muted max-sm:before:content-[attr(data-label)]"><input className="field w-24 text-right max-sm:w-full" type="number" min="0" step="0.01" aria-label={`Precio de ${item.product.name}`} value={item.manual ? (Number.isFinite(item.unit_price) ? item.unit_price : "") : item.unit_price.toFixed(2)}
+            onChange={(event) => setItems(items.map((row, at) => at === index ? { ...row, unit_price: event.target.value.trim() === "" ? NaN : Number(event.target.value), manual: true } : row))} /></td>
           <td className="text-right whitespace-nowrap max-sm:order-last max-sm:col-span-2 max-sm:text-left max-sm:font-semibold">
             {globalDiscount > 0 && <small className="block font-normal text-muted line-through">{money(cents(item.quantity * item.unit_price * (1 + item.product.tax_rate / 100)))}</small>}
-            {money(cents(item.quantity * item.unit_price * (1 - (discountedItems[index]?.discount_pct ?? 0) / 100) * (1 + item.product.tax_rate / 100)))}</td>
+            {money(lineAmounts[index] ?? 0)}</td>
           <td><Button variant="ghost" aria-label={`Quitar ${item.product.name}`} onClick={() => setItems(items.filter((_, at) => at !== index))}>✕</Button></td>
         </tr>)}</tbody></table></div> : <p className="empty">Escanea o busca un producto para empezar.</p>}
     </Card>
@@ -457,14 +542,17 @@ export function QuickSale() {
           {pendingSeller !== null && <small className="text-xs text-muted">Bloqueado hasta resolver el intento pendiente.</small>}</label>
         <div className="grid gap-1 rounded-xl bg-canvas p-3">
           <div className="flex items-end justify-between gap-3">
-            <label className="field-label w-36 text-xs">Descuento global %<input className="field text-right" type="number" min="0" max="100" step="0.01"
-              inputMode="decimal" placeholder="0" aria-label="Descuento global porcentaje" value={discountPct} onChange={(event) => setDiscountPct(event.target.value)} /></label>
+            <label className="field-label w-36 text-xs">Descuento global %<input className="field text-right" type="number" min="0" max="100" step="0.001"
+              inputMode="decimal" placeholder="0" aria-label="Descuento global porcentaje" value={discountPct} onChange={(event) => {
+                setDiscountPct(event.target.value);
+                if (Number(event.target.value) === 100) { setRoundStep(""); setChargeIgtf(false); }  // bonificación: sin IGTF ni redondeo
+              }} /></label>
             {discountAmount > 0 && <div className="grid gap-0.5 text-right text-sm"><span>Subtotal {money(gross)}</span>
               <span className="font-semibold text-primary">Descuento −{money(discountAmount)}</span></div>}
           </div>
           <div className="flex justify-between text-sm"><span>Total con IVA</span><span>{money(total)}</span></div>
           {igtf && !freeSale && <div className="flex justify-between text-sm"><span>IGTF 3 % {provider && "de la parte en USD de la inicial"}</span><span>{money(taxIgtf)}</span></div>}
-          {rounding.usd !== 0 && <div className="flex justify-between text-sm"><span>Ajuste por redondeo</span><span>{money(rounding.usd)} (Bs {number(rounding.bs, 2)})</span></div>}
+          {(effectiveRounding.usd !== 0 || effectiveRounding.bs !== 0) && <div className="flex justify-between text-sm"><span>Ajuste por redondeo</span><span>{money(effectiveRounding.usd)} (Bs {number(effectiveRounding.bs, 2)})</span></div>}
           <div className="flex flex-wrap justify-between text-lg font-bold"><span>{provider ? "A cobrar hoy (inicial)" : "A cobrar"}</span><span>{money(due)}</span></div>
           <div className="flex flex-wrap justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{rate ? `Bs ${number(rounding.bs ? cents(baseBeforeRounding * rate) + rounding.bs : cents(due * rate), 2)}` : "—"}</span></div>
           <p className="text-xs text-muted">{rate ? `Tasa BCV ${number(rate, 4)} Bs/USD` : "No hay tasa BCV de hoy."}</p>
@@ -500,23 +588,23 @@ export function QuickSale() {
                 aria-pressed={method === item} onClick={() => {
                   if (item !== method) editPayment(index, { ...newPayment(item), amount: usd === usdMethods.has(item) ? payments[index].amount : null });
                 }}>{item}</Button>)}</div>
-              <label className="field-label min-w-0">Monto {currency}{igtf && usd ? " sin IGTF" : ""}{automatic && " · automático"}
+              <label className="field-label min-w-0">Monto {currency}{igtf && usd && index !== roundedCashIndex ? " sin IGTF" : ""}{automatic && " · automático"}{index === roundedCashIndex && " · redondeado"}
                 <input className="field min-w-0 text-right" type="number" min="0.01" step="0.01" inputMode="decimal"
-                  required value={automatic ? amount.toFixed(2) : payments[index].amount ?? ""} onFocus={(event) => event.target.select()}
+                  required readOnly={index === roundedCashIndex} value={automatic || index === roundedCashIndex ? amount.toFixed(2) : payments[index].amount ?? ""} onFocus={(event) => event.target.select()}
                   onChange={(event) => editPayment(index, { amount: event.target.value })} />
               </label>
-              {last && !automatic && <Button variant="ghost" onClick={() => editPayment(index, { amount: null })}>Completar saldo</Button>}
+              {last && !automatic && index !== roundedCashIndex && <Button variant="ghost" onClick={() => editPayment(index, { amount: null })}>Completar saldo</Button>}
               {applied > amount && <p className="text-right text-sm font-semibold text-primary">Con IGTF: {money(applied)}</p>}
               {bankMethods.has(method) && <label className="field-label min-w-0">{usd ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
                 <input className="field min-w-0" list={listId} maxLength={80} value={bank} onChange={(event) => editPayment(index, { bank: event.target.value })} required />
                 <datalist id={listId}>{(banks.length ? banks.map((item) => item.name) : usd ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist>
               </label>}
               {cash ? <>
-                {singleCash && <label className="field-label min-w-0">Redondeo de efectivo<select className="field" aria-label="Paso de redondeo de efectivo"
+                {index === cashIndex && <label className="field-label min-w-0">Redondeo de efectivo<select className="field" aria-label="Paso de redondeo de efectivo"
                   value={roundStep} onChange={(event) => setRoundStep(event.target.value)}>
                   <option value="">Sin redondeo</option>
-                  {usd ? <><option value="0.05">Al múltiplo de $0,05</option><option value="0.1">Al múltiplo de $0,10</option><option value="0.5">Al múltiplo de $0,50</option></>
-                    : <><option value="1">A bolívares enteros (Bs 1)</option><option value="5">Al múltiplo de Bs 5</option><option value="10">Al múltiplo de Bs 10</option></>}
+                  {usd ? <><option value="0.05">Al múltiplo de $0,05</option><option value="0.5">Al múltiplo de $0,50</option></>
+                    : <><option value="1">A bolívares enteros (Bs 1)</option><option value="5">Al múltiplo de Bs 5</option></>}
                 </select></label>}
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="field-label min-w-0">Recibido {currency}<input className="field min-w-0 text-right" type="number" min="0" step="0.01" inputMode="decimal"
@@ -540,7 +628,7 @@ export function QuickSale() {
           <Link className="font-semibold underline" href={`/facturacion/entregas?doc=${done.id}`}>Ver o imprimir</Link></p>}
         <Button type="submit" disabled={busy || !items.length || !rate || !warehouseId || short.length > 0 || Boolean(paymentProblem) || Boolean(financing?.problem)}>
           {busy ? "Guardando…" : freeSale ? "Registrar venta bonificada" : provider && !paying ? `Registrar venta con ${provider.name}`
-            : `${provider ? "Cobrar inicial" : "Cobrar"} ${!hasUsd && rate ? `Bs ${number(rounding.bs ? cents(baseBeforeRounding * rate) + rounding.bs : cents(due * rate), 2)}` : money(due)}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
+            : `${provider ? "Cobrar inicial" : "Cobrar"} ${!hasUsd && rate ? `Bs ${number(effectiveRounding.bs ? cents(baseBeforeRounding * rate) + effectiveRounding.bs : cents(due * rate), 2)}` : money(due)}${provider ? ` y registrar con ${provider.name}` : ""}`}</Button>
       </form>
     </Card>
   </main>;

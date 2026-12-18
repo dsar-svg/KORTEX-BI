@@ -12,7 +12,7 @@ from app.api.operations import module_access, owned
 from app.core.access import business_today, require_module
 from app.models import DocumentKind, Return, ReturnAllocation, ReturnLine, SalesDocument
 from app.services import returns as service
-from app.services.documents import DocumentError, lines_of, totals
+from app.services.documents import DocumentError, doc_totals, lines_of
 from app.services.receivables import invoices
 
 router = APIRouter(prefix="/facturacion/devoluciones", tags=["devoluciones"])
@@ -43,6 +43,22 @@ class ApplyIn(BaseModel):
     attempt_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
+class PreviewIn(BaseModel):
+    invoice_id: UUID
+    lines: list[LineIn] = Field(min_length=1, max_length=200)
+
+
+@router.post("/previsualizar")
+async def preview_return(payload: PreviewIn, ctx=Depends(access)):
+    """Total y saldo a favor de las cantidades elegidas, sin registrar nada: guía el monto del reembolso."""
+    user, tenant, db = ctx
+    try:
+        return await service.return_preview(db, tenant.id, payload.invoice_id,
+                                            [(line.source_line_id, line.quantity) for line in payload.lines])
+    except DocumentError as error:
+        raise HTTPException(422, str(error)) from None
+
+
 def return_data(item: Return, unapplied: Decimal | None = None) -> dict:
     return {"id": item.id, "number": service.return_label(item), "invoice_id": item.invoice_id, "status": item.status,
             "doc_date": item.doc_date, "cancellation_date": item.cancellation_date, "subtotal": item.subtotal, "tax": item.tax, "igtf": item.igtf, "total": item.total,
@@ -61,7 +77,7 @@ async def invoice_returns(invoice_id: UUID, ctx=Depends(access)):
         raise HTTPException(404, "Nota de entrega no encontrada.")
     original = await lines_of(db, invoice.id)
     already = await service.returned_by_line(db, tenant.id, invoice.id)
-    summary = totals(original, invoice.igtf_applies, invoice.exchange_rate, invoice.igtf_base)
+    summary = doc_totals(invoice, original)
     items = list(await db.scalars(select(Return).where(Return.tenant_id == tenant.id, Return.invoice_id == invoice_id)
                                   .order_by(Return.number.desc())))
     return {"invoice_id": invoice.id, "total": summary["total"], "igtf_applies": invoice.igtf_applies,
