@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>KÓRTEX · Ventas financiadas y devaluación</title>
+  <link rel="stylesheet" href="frame.css">
+</head>
+<body>
+<main id="root" data-composition-id="financiadas" data-width="1920" data-height="1080" data-duration="77.4667" data-fps="30">
+
+  <!-- 1 · Gancho -->
+  <section id="s-gancho" class="clip scene dark" data-start="0" data-duration="6.76667" data-track-index="1" data-track-kind="graphics">
+    <div class="wordmark"><img src="assets/isotipo.webp" alt=""><span>KÓRTEX</span></div>
+    <div class="center">
+      <p class="kicker g1">Venta financiada con Cashea</p>
+      <h1 class="mega g2">$216<span class="dim">,00</span></h1>
+      <h2 class="headline g3">¿Cuánto <span class="accent">margen</span> te quedó de verdad?</h2>
+    </div>
+  </section>
+
+  <!-- 2 · Registrar una venta financiada -->
+  <section id="s-registrar" class="clip scene light" data-start="6.76667" data-duration="21.7667" data-track-index="1" data-track-kind="graphics">
+    <div class="side">
+      <p class="kicker">Simulación en vivo</p>
+      <h2 class="headline">Registra una <span class="accent">venta financiada</span></h2>
+      <ol class="steps">
+        <li class="st1">Cliente y producto</li>
+        <li class="st2">Nivel, inicial y cuotas</li>
+        <li class="st3">Calendario de cobro</li>
+      </ol>
+      <div class="stack">
+        <div class="stat c-margen"><span>Margen · $260 − $172</span><strong>$88,00</strong></div>
+        <div class="stat c-inicial"><span>Inicial hoy · 40 %</span><strong>$104,00</strong></div>
+        <div class="stat c-cuotas"><span>Cuotas · cada 14 días</span><strong>3 × $52,00</strong></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · Ventas financiadas anteriores, desde Excel -->
+  <section id="s-importar" class="clip scene light" data-start="28.5333" data-duration="11.1" data-track-index="1" data-track-kind="graphics">
+    <div class="side">
+      <p class="kicker">¿Ya vendías financiado?</p>
+      <h2 class="headline">Importa tus <span class="accent">ventas anteriores</span></h2>
+      <p class="lead">Desde Excel, con sus cuotas cobradas y pendientes.</p>
+      <div class="stack"><div class="stat c-importadas"><span>Importadas · Cashea</span><strong>3 ventas</strong></div></div>
+    </div>
+  </section>
+
+  <!-- 4 · El problema: BCV contra Binance -->
+  <section id="s-problema" class="clip scene dark" data-start="39.6333" data-duration="7.8" data-track-index="1" data-track-kind="graphics">
+    <div class="wordmark"><img src="assets/isotipo.webp" alt=""><span>KÓRTEX</span></div>
+    <div class="chart-head">
+      <p class="kicker">Cada cuota se paga en bolívares</p>
+      <h2 class="headline">El dólar paralelo <span class="warn">sube más rápido</span></h2>
+    </div>
+    <svg class="chart" viewBox="0 0 1400 560" aria-hidden="true">
+      <g class="grid"><line x1="80" y1="40" x2="80" y2="500"/><line x1="80" y1="500" x2="1340" y2="500"/>
+        <line x1="80" y1="385" x2="1340" y2="385"/><line x1="80" y1="270" x2="1340" y2="270"/><line x1="80" y1="155" x2="1340" y2="155"/></g>
+      <g class="ticks"><text x="80" y="540">1 oct.</text><text x="700" y="540" text-anchor="middle">15 nov.</text><text x="1340" y="540" text-anchor="end">21 dic.</text></g>
+      <path id="line-bcv" class="line bcv" d="M80,452 C400,400 800,300 1340,233"/>
+      <path id="line-bin" class="line bin" d="M80,420 C400,345 800,200 1340,86"/>
+      <path id="gap" class="gap" d="M1340,233 L1340,86"/>
+      <g class="tag t-bcv"><rect x="1080" y="300" width="240" height="64" rx="14"/><text x="1200" y="342" text-anchor="middle">BCV +35 %</text></g>
+      <g class="tag t-bin"><rect x="1040" y="8" width="280" height="64" rx="14"/><text x="1180" y="50" text-anchor="middle">Binance +45 %</text></g>
+    </svg>
+    <p class="note">Tasas ilustrativas de la demo, oct.–dic. 2026</p>
+  </section>
+
+  <!-- 5 · La devaluación en una venta saldada -->
+  <section id="s-devaluacion" class="clip scene light" data-start="47.4333" data-duration="10.5667" data-track-index="1" data-track-kind="graphics">
+    <div class="side">
+      <p class="kicker">Venta saldada · Cashea · $216</p>
+      <h2 class="headline">¿Dónde se va el <span class="accent">margen</span>?</h2>
+      <div class="stack">
+        <div class="stat k1"><span>Margen esperado</span><strong>$62,64</strong></div>
+        <div class="stat k3 bad"><span>Con tasa Binance</span><strong>$42,83</strong></div>
+      </div>
+    </div>
+    <div class="callout big c-perdido"><span>Margen perdido</span><strong>−$19,81</strong><em>31,6 % del margen esperado</em></div>
+  </section>
+
+  <!-- 6 · Cascada del margen -->
+  <section id="s-cascada" class="clip scene dark" data-start="58" data-duration="6" data-track-index="1" data-track-kind="graphics">
+    <div class="wordmark"><img src="assets/isotipo.webp" alt=""><span>KÓRTEX</span></div>
+    <div class="bars">
+      <div class="bar b-esp"><i></i><strong>$62,64</strong><span>Margen esperado</span></div>
+      <div class="bar b-lost"><i></i><strong>−$19,81</strong><span>Devaluación</span></div>
+      <div class="bar b-real"><i></i><strong>$42,83</strong><span>Lo que quedó</span></div>
+    </div>
+    <h2 class="headline cascade-title">Casi <span class="warn">un tercio</span> del margen, perdido en el camino.</h2>
+  </section>
+
+  <!-- 7 · Toda la cartera -->
+  <section id="s-cartera" class="clip scene light" data-start="64" data-duration="7.2" data-track-index="1" data-track-kind="graphics">
+    <div class="side">
+      <p class="kicker">Últimos 90 días · 16 ventas</p>
+      <h2 class="headline">En toda la <span class="accent">cartera</span></h2>
+    </div>
+    <div class="panel p-cartera">
+      <span>La devaluación ya se llevó</span>
+      <strong class="warn">$224,25</strong>
+      <em>1 de cada 4 dólares de margen esperado ($916,24)</em>
+    </div>
+  </section>
+
+  <!-- 8 · Cierre -->
+  <section id="s-cierre" class="clip scene dark" data-start="71.2" data-duration="6.26667" data-track-index="1" data-track-kind="graphics">
+    <div class="center">
+      <div class="logo-big e1"><img src="assets/isotipo.webp" alt=""><span>KÓRTEX</span></div>
+      <h2 class="headline e2">Financia sin regalar <span class="accent">tu margen.</span></h2>
+      <p class="cta e3">Agenda tu diagnóstico</p>
+    </div>
+  </section>
+
+  <!-- Pantallas del portal: fuera de las escenas, cada video con su propio tiempo -->
+  <div id="w-registrar" class="screen"><video id="v-registrar" class="clip" src="assets/registrar.mp4" muted playsinline data-start="6.76667" data-duration="21.7667"></video></div>
+  <div id="w-importar" class="screen"><video id="v-importar" class="clip" src="assets/importar.mp4" muted playsinline data-start="28.5333" data-duration="11.1"></video></div>
+  <div id="w-devaluacion" class="screen"><video id="v-devaluacion" class="clip" src="assets/devaluacion.mp4" muted playsinline data-start="47.4333" data-duration="10.5667"></video></div>
+  <div id="w-cartera" class="screen"><video id="v-cartera" class="clip" src="assets/cartera.mp4" muted playsinline data-start="64" data-duration="2.2"></video></div>
+
+  <p id="demo-tag" class="clip demo-tag" data-start="6.76667" data-duration="64.4333" data-track-index="2">Datos de demostración</p>
+
+  <!-- Audio: locución por escena y mezcla de música -->
+  <audio id="a-mezcla" class="clip" src="assets/mezcla.m4a" data-start="0" data-duration="77.4667" data-track-index="5"></audio>
+
+  <script src="assets/gsap.min.js"></script>
+  <script src="tiempos.js"></script>
+  <script src="motion.js"></script>
+</main>
+</body>
+</html>

@@ -1,0 +1,81 @@
+{
+  "total": 77.46666666666667,
+  "scenes": {
+    "gancho": {
+      "start": 0.0,
+      "dur": 6.766666666666667
+    },
+    "registrar": {
+      "start": 6.766666666666667,
+      "dur": 21.766666666666666,
+      "a": 0.267,
+      "c": 9.615,
+      "e": 15.532
+    },
+    "importar": {
+      "start": 28.533333333333335,
+      "dur": 11.1,
+      "a": 0.24,
+      "vista": 5.318,
+      "confirmar": 8.737
+    },
+    "problema": {
+      "start": 39.63333333333333,
+      "dur": 7.8
+    },
+    "devaluacion": {
+      "start": 47.43333333333333,
+      "dur": 10.566666666666666
+    },
+    "cascada": {
+      "start": 58.0,
+      "dur": 6.0
+    },
+    "cartera": {
+      "start": 64.0,
+      "dur": 7.2
+    },
+    "cierre": {
+      "start": 71.2,
+      "dur": 6.266666666666667
+    }
+  },
+  "voices": [
+    {
+      "file": "1-gancho",
+      "start": 0.6
+    },
+    {
+      "file": "3a-cliente",
+      "start": 7.284
+    },
+    {
+      "file": "3c-nivel",
+      "start": 16.632
+    },
+    {
+      "file": "3e-calendario",
+      "start": 22.549
+    },
+    {
+      "file": "4-importar",
+      "start": 28.873
+    },
+    {
+      "file": "5-problema",
+      "start": 40.133
+    },
+    {
+      "file": "6-devaluacion",
+      "start": 47.833
+    },
+    {
+      "file": "7-cartera",
+      "start": 64.4
+    },
+    {
+      "file": "8-cierre",
+      "start": 71.8
+    }
+  ]
+}
