@@ -789,23 +789,25 @@ def round_to_step(value: Decimal, step: Decimal) -> Decimal:
     return (value / step).quantize(Decimal("1"), ROUND_HALF_UP) * step
 
 
-def split_bs_equivalents(amounts: list[Decimal], rate: Decimal, total_usd: Decimal) -> list[Decimal]:
-    """Equivalente en USD de cada abono en Bs: céntimos enteros que suman `total_usd`, repartidos por
-    restos mayores con piso de un céntimo por pago cuando el total alcanza. El orden no cambia el reparto
-    (el índice solo desempata fracciones idénticas), así que ningún abono válido queda en cero."""
-    count = len(amounts)
-    cents_total = int((total_usd * 100).to_integral_value())
-    floors = [1] * count if cents_total >= count else [0] * count
-    remaining = cents_total - sum(floors)
-    weights = [max(amount / rate * 100 - floor, Decimal(0)) for amount, floor in zip(amounts, floors)]
-    weight_sum = sum(weights, Decimal(0))
-    shares = [remaining * weight / weight_sum if weight_sum > 0 else Decimal(0) for weight in weights]
-    base = [int(share) for share in shares]
-    leftover = remaining - sum(base)
-    order = sorted(range(count), key=lambda index: (shares[index] - base[index], Decimal(-index)), reverse=True)
-    for index in order[:leftover]:
-        base[index] += 1
-    return [Decimal(floor + extra) / 100 for floor, extra in zip(floors, base)]
+def split_bs_equivalents(amounts: list[Decimal], rate: Decimal, total_usd: Decimal) -> list[Decimal] | None:
+    """Equivalente en USD de cada abono en Bs, en céntimos que suman `total_usd`.
+    Parte del redondeo individual y reparte el residual del acumulado (primero al mayor), sin desviar
+    a nadie más de 2 céntimos de su propio redondeo (límite que exige register_payment) ni dejar un
+    abono por debajo de un céntimo. El orden no cambia el reparto. None si no existe reparto válido."""
+    base = [money(amount / rate) for amount in amounts]
+    result = list(base)
+    residual = int((total_usd - sum(base, Decimal(0))) * 100)  # céntimos por repartir
+    order = sorted(range(len(amounts)), key=lambda index: (-result[index], index))
+    while residual:
+        candidates = [index for index in order
+                      if (residual < 0 and result[index] > CENT and base[index] - result[index] < 2 * CENT)
+                      or (residual > 0 and result[index] - base[index] < 2 * CENT)]
+        if not candidates:
+            return None
+        target = candidates[0]
+        result[target] += CENT if residual > 0 else -CENT
+        residual += -1 if residual > 0 else 1
+    return result
 
 
 def cash_rounding_index(payload: QuickSaleIn, allowed_steps=None) -> int | None:
@@ -914,9 +916,12 @@ def quick_payments(payload: QuickSaleIn, due: Decimal, rate: Decimal, allowed_st
     bs_lines = [index for index, payment in enumerate(payments) if payment.currency != "USD"]
     if cash_index is not None and bs_lines:
         # Con redondeo, el equivalente en USD de todos los abonos en Bs (incluido el efectivo en Bs) se
-        # reparte por restos mayores con piso de un céntimo por abono cuando el total lo permite:
-        # ningún orden deja un abono válido en cero y el efectivo se valida en su moneda original.
+        # reparte sin desviar a nadie más de 2 céntimos de su propio redondeo (lo que register_payment
+        # admite) ni dejar un abono en cero; el orden no cambia el reparto.
         shares = split_bs_equivalents([payments[index].amount for index in bs_lines], rate, converted)
+        if shares is None:
+            raise DocumentError("Con esta tasa no hay un reparto en céntimos que cuadre estos pagos: "
+                                "ajusta algún importe o quita una forma de pago.")
         for index, share in zip(bs_lines, shares):
             applied[index] = share
     if abs(difference) > (CENT if bs_lines else 0):

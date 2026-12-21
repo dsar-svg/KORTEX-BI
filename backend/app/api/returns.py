@@ -98,6 +98,7 @@ async def return_detail(return_id: UUID, ctx=Depends(access)):
         allocations.append({"document_id": allocation.document_id, "number": target.number if target else None,
                             "amount_usd": allocation.amount_usd})
     return {**return_data(item, await service.allocated_credit(db, item)),
+            "requires_regularization": await service.requires_regularization(db, item),
             "lines": [{"id": line.id, "description": line.description, "quantity": line.quantity, "unit_price": line.unit_price,
                        "discount_pct": line.discount_pct, "tax_rate": line.tax_rate} for line in lines],
             "allocations": allocations}

@@ -91,20 +91,23 @@ function cents(value: number) {
   return rounded > 0 && value < 0 ? -rounded / 100 : rounded / 100;
 }
 
-// Reparto entero de céntimos por restos mayores con piso de un céntimo por abono cuando el total lo
-// permite: igual que split_bs_equivalents en operations.py, el orden solo desempata fracciones idénticas.
-function splitBsEquivalents(amounts: number[], rate: number, totalUsd: number): number[] {
-  const centsTotal = Math.round(totalUsd * 100);
-  const floors: number[] = amounts.map(() => centsTotal >= amounts.length ? 1 : 0);
-  const remaining: number = centsTotal - floors.reduce((sum: number, value: number) => sum + value, 0);
-  const weights = amounts.map((amount, index) => Math.max(amount / rate * 100 - floors[index], 0));
-  const weightSum = weights.reduce((sum, value) => sum + value, 0);
-  const shares = weights.map((weight) => weightSum > 0 ? remaining * weight / weightSum : 0);
-  const base = shares.map(Math.floor);
-  const leftover = remaining - base.reduce((sum, value) => sum + value, 0);
-  const order = shares.map((_, index) => index).sort((a, b) => (shares[b] - base[b]) - (shares[a] - base[a]) || a - b);
-  for (const index of order.slice(0, leftover)) base[index] += 1;
-  return base.map((extra, index) => (floors[index] + extra) / 100);
+// Equivalente en USD de cada abono en Bs, como split_bs_equivalents: redondeo individual + residual del
+// acumulado (primero al mayor), sin desviar a nadie más de 2 céntimos (lo que admite register_payment)
+// ni dejar un abono en cero. null si no existe reparto válido: hay que ajustar importes antes de cobrar.
+function splitBsEquivalents(amounts: number[], rate: number, totalUsd: number): number[] | null {
+  const base = amounts.map((amount) => cents(amount / rate));
+  const result = [...base];
+  let residual = Math.round((totalUsd - result.reduce((sum, value) => sum + value, 0)) * 100);
+  const order = result.map((_, index) => index).sort((a, b) => result[b] - result[a] || a - b);
+  while (residual !== 0) {
+    const target = order.find((index) => residual < 0
+      ? result[index] > 0.01 && base[index] - result[index] < 0.02 - 1e-9
+      : result[index] - base[index] < 0.02 - 1e-9);
+    if (target === undefined) return null;
+    result[target] = cents(result[target] + (residual > 0 ? 0.01 : -0.01));
+    residual += residual > 0 ? -1 : 1;
+  }
+  return result;
 }
 
 function splitPayments(payments: Payment[], base: number, rate: number | null, igtf: boolean,
@@ -132,14 +135,14 @@ function splitPayments(payments: Payment[], base: number, rate: number | null, i
   // El IGTF se redondea una sola vez y se cobra en la última línea USD (si el efectivo redondeado en USD ya lo incluye, no se repite).
   // Con efectivo redondeado en Bs, la base es el principal escrito en los demás pagos USD: el saldo en Bs no lleva impuesto.
   const cashBsRounded = cashIndex >= 0 && rounding.cashAmount > 0 && !rows[cashIndex]?.usd;
-  if (cashBsRounded) {
-    // Igual que quick_payments: los demás abonos en Bs reparten su equivalente por restos mayores y el
-    // efectivo redondeado recibe el residual de la conversión total, sin depender del orden.
-    const otherIndexes = rows.map((_, index) => index).filter((index) => !rows[index].usd && index !== cashIndex);
-    const otherConverted = cents(otherIndexes.reduce((sum, index) => sum + rows[index].amount, 0) / (rate ?? 1));
-    const shares = splitBsEquivalents(otherIndexes.map((index) => rows[index].amount), rate ?? 1, otherConverted);
-    otherIndexes.forEach((index, at) => { rows[index].equivalent = shares[at]; });
-    rows[cashIndex].equivalent = cents(converted - otherConverted);
+  const bsIndexes = rows.map((_, index) => index).filter((index) => !rows[index].usd);
+  let splitFailed = false;
+  if (cashIndex >= 0 && bsIndexes.length) {
+    // Igual que quick_payments: con redondeo, el equivalente en USD de todos los abonos en Bs (incluido el
+    // efectivo en Bs) se reparte sin desviar a nadie más de 2 céntimos, sin depender del orden.
+    const shares = splitBsEquivalents(bsIndexes.map((index) => rows[index].amount), rate ?? 1, converted);
+    if (shares === null) splitFailed = true;
+    else bsIndexes.forEach((index, at) => { rows[index].equivalent = shares[at]; });
   }
   const taxable = cashBsRounded ? cents(dollars) : Math.max(0, cents(base - converted));
   const tax = igtf ? cents(taxable * 0.03) : 0;
@@ -147,8 +150,10 @@ function splitPayments(payments: Payment[], base: number, rate: number | null, i
   const taxIndex = usdCashAlreadyRounded ? -1 : rows.map((row) => row.usd).lastIndexOf(true);
   const appliedSum = rows.reduce((sum, row, index) => sum + row.equivalent + (!(index === cashIndex && rounding.cashAmount > 0) && index === taxIndex ? tax : 0), 0);
   const difference = cents(base + tax + rounding.usd - appliedSum);
-  // La diferencia de conversión va al efectivo redondeado si lo hay, y si no al último pago en Bs (como quick_payments).
-  const differenceIndex = cashBsRounded ? cashIndex : rows.map((row) => row.usd).lastIndexOf(false);
+  // La diferencia la absorbe el abono en Bs de mayor asignación si hay redondeo; si no, el último en Bs.
+  const differenceIndex = cashIndex >= 0 && bsIndexes.length
+    ? bsIndexes.reduce((best, index) => rows[index].equivalent > rows[best].equivalent ? index : best, bsIndexes[0])
+    : rows.map((row) => row.usd).lastIndexOf(false);
   const lines = rows.map((row, index) => {
     const alreadyRounded = index === cashIndex && rounding.cashAmount > 0;
     const applied = cents(row.amount + (!alreadyRounded && index === taxIndex ? tax : 0));
@@ -157,7 +162,7 @@ function splitPayments(payments: Payment[], base: number, rate: number | null, i
     const allocated = cents(row.equivalent + (index === taxIndex ? tax : 0) + (index === differenceIndex ? difference : 0));
     return { ...row, applied, cash, change, allocated };
   });
-  return { lines, tax, due: cents(base + tax + rounding.usd), difference, taxable };
+  return { lines, tax, due: cents(base + tax + rounding.usd), difference, taxable, splitFailed };
 }
 
 // Mismo cálculo que quick_payments en operations.py: redondeo sobre el componente en efectivo con mitad hacia arriba.
@@ -315,13 +320,14 @@ export function QuickSale() {
   const effectiveRounding = roundingZero ? { usd: 0, bs: 0, cashAmount: 0 } : rounding;
   const roundedCashIndex = step > 0 && !roundingZero ? cashIndex : -1;
   const freeSale = !provider && total === 0 && !igtf && globalDiscount === 100;
-  const { lines, tax: taxIgtf, due, difference, taxable } = splitPayments(freeSale ? [] : (paying ? payments : []),
+  const { lines, tax: taxIgtf, due, difference, taxable, splitFailed } = splitPayments(freeSale ? [] : (paying ? payments : []),
     provider ? downPayment : total, rate, igtf, effectiveRounding, roundedCashIndex);
   // Igual que el servidor: el céntimo de tolerancia es redondeo de Bs y solo vale si hay un pago en Bs.
   const tolerance = payments.some((row) => !usdMethods.has(row.method)) ? 0.01 : 0;
   // Redondear el efectivo exige conocer los demás pagos: una última línea en automático dejaría el saldo sin definir.
   const roundingNeedsAmounts = step > 0 && cashIndex >= 0 && cashIndex !== payments.length - 1 && payments[payments.length - 1].amount === null;
   const paymentProblem = freeSale ? null
+    : splitFailed ? "Con esta tasa no hay un reparto en céntimos que cuadre estos pagos: ajusta algún importe o quita una forma de pago."
     : roundingZero ? "El redondeo dejaría el efectivo en cero: quita el redondeo o elige un paso menor."
     : roundingNeedsAmounts ? "Escribe el monto de la última forma de pago o deja el efectivo al final para redondear."
     : Math.abs(difference) > tolerance + 1e-9 ? "Revisa la suma de los pagos."
@@ -554,7 +560,7 @@ export function QuickSale() {
           {igtf && !freeSale && <div className="flex justify-between text-sm"><span>IGTF 3 % {provider && "de la parte en USD de la inicial"}</span><span>{money(taxIgtf)}</span></div>}
           {(effectiveRounding.usd !== 0 || effectiveRounding.bs !== 0) && <div className="flex justify-between text-sm"><span>Ajuste por redondeo</span><span>{money(effectiveRounding.usd)} (Bs {number(effectiveRounding.bs, 2)})</span></div>}
           <div className="flex flex-wrap justify-between text-lg font-bold"><span>{provider ? "A cobrar hoy (inicial)" : "A cobrar"}</span><span>{money(due)}</span></div>
-          <div className="flex flex-wrap justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{rate ? `Bs ${number(rounding.bs ? cents(baseBeforeRounding * rate) + rounding.bs : cents(due * rate), 2)}` : "—"}</span></div>
+          <div className="flex flex-wrap justify-between text-lg font-bold text-primary"><span>En Bs</span><span>{rate ? `Bs ${number(effectiveRounding.bs ? cents(baseBeforeRounding * rate) + effectiveRounding.bs : cents(due * rate), 2)}` : "—"}</span></div>
           <p className="text-xs text-muted">{rate ? `Tasa BCV ${number(rate, 4)} Bs/USD` : "No hay tasa BCV de hoy."}</p>
         </div>
         {providers.length > 0 && <fieldset className="grid gap-2"><legend className="field-label mb-1">Tipo de venta</legend>

@@ -11,7 +11,7 @@ type AvailableLine = { id: string; description: string; quantity: number; unit_p
 type ReturnRow = { id: string; number: string; status: "confirmed" | "cancelled"; doc_date: string; total: number;
   credit_amount: number; refund_method: "credit" | "cash"; refund_amount: number; refund_currency: string | null; notes: string | null };
 type ReturnsData = { invoice_id: string; total: number; igtf_applies: boolean; lines: AvailableLine[]; returns: ReturnRow[] };
-type ReturnDetail = ReturnRow & { unapplied_credit: number; lines: { id: string; description: string; quantity: number; unit_price: number }[];
+type ReturnDetail = ReturnRow & { unapplied_credit: number; requires_regularization?: boolean; lines: { id: string; description: string; quantity: number; unit_price: number }[];
   allocations: { document_id: string; number: number; amount_usd: number }[] };
 type OpenNote = { id: string; number: string; balance: number };
 type Account = { id: string; name: string; currency: "USD" | "VES"; is_active: boolean };
@@ -245,6 +245,7 @@ function ReturnDetailView({ detail, openNotes, onChanged, onError }: {
   }
   return <div className="grid gap-3 rounded-xl border border-primary/20 bg-brand-soft p-3 text-sm">
     <p><strong>{detail.number}</strong> · saldo a favor generado {money(detail.credit_amount)} · sin aplicar <strong>{money(detail.unapplied_credit)}</strong></p>
+    {detail.requires_regularization && <p role="alert" className="text-xs font-semibold text-crimson">Las devoluciones de esta nota superan su total (registro de una versión anterior). Anula la nota de crédito que generó el exceso para volver a usar su saldo a favor.</p>}
     <ul className="grid gap-0.5 text-xs">{detail.lines.map((line) => <li key={line.id}>{line.description} × {number(line.quantity, 2)} a {money(line.unit_price)}</li>)}</ul>
     {detail.allocations.length > 0 && <p className="text-xs text-muted">Aplicado a: {detail.allocations.map((item) => `${item.number} (${money(item.amount_usd)})`).join(", ")}</p>}
     {detail.unapplied_credit > 0 && <form className="flex flex-wrap items-end gap-2" onSubmit={apply}>

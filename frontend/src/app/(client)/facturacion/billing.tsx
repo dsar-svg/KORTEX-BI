@@ -172,6 +172,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   if (editing) return <Editor kind={doc.kind} catalog={catalog} initial={doc} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} />;
   const draft = doc.status === "draft";
   const moves = doc.kind === "dispatch" || (doc.kind === "invoice" && !doc.related.some((item) => item.kind === "dispatch" && item.relation === "source"));
+  const nets = netAmounts(doc.lines, doc.subtotal);  // importes de línea que suman exactamente la base imponible
   return <>
   <Card className="print-area grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -215,7 +216,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       <tbody>{doc.lines.map((line, index) => <tr key={index}>
         <td className="font-mono text-xs">{line.sku}</td><td>{line.description}</td><td className="text-right">{number(line.quantity, line.quantity % 1 ? 2 : 0)}</td>
         <td className="text-right">{money(line.unit_price)}</td><td className="text-right">{line.discount_pct ? discountText(line.discount_pct) : "—"}</td>
-        <td className="text-right">{number(line.tax_rate, 0)}%</td><td className="text-right">{money(line.quantity * line.unit_price * (1 - line.discount_pct / 100))}</td>
+        <td className="text-right">{number(line.tax_rate, 0)}%</td><td className="text-right">{money(nets[index])}</td>
         {can_view_margins && <td className="text-right text-muted print:hidden">{money(line.unit_cost)}</td>}
       </tr>)}</tbody></table></div>
     <TotalsBox totals={doc} rate={doc.exchange_rate} margins={can_view_margins} />
@@ -225,8 +226,37 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   </>;
 }
 
+// Importes netos de presentación con la misma aritmética entera del carrito (escala 10¹³ y mitad hacia
+// arriba en BigInt): redondeo acumulado y residual repartido para que las líneas sumen la base imponible.
+function netAmounts(lines: Line[], subtotal: number): number[] {
+  const scaled = (value: number, digits: number) => BigInt(Math.round(Number(value) * 10 ** digits));
+  const divisor = 10n ** 11n;  // un céntimo en la escala del neto
+  const rawNets = lines.map((line) => scaled(line.quantity, 4) * scaled(line.unit_price, 4) * (100000n - scaled(line.discount_pct, 3)));
+  const exactCents = rawNets.map((value) => Number(value) / 1e11);  // solo para desviaciones de presentación
+  let cumulative = 0n, previous = 0n;
+  const amounts = rawNets.map((value) => {
+    cumulative += value;
+    const rounded = (2n * cumulative + divisor) / (2n * divisor);
+    const amount = Number(rounded - previous);
+    previous = rounded;
+    return amount;  // céntimos
+  });
+  const residual = Math.round(subtotal * 100) - Number(previous);
+  if (residual && amounts.length) {
+    let target = -1;
+    amounts.forEach((amount, index) => {
+      const deviation = amount - exactCents[index];
+      const fits = residual > 0 ? deviation < 0 : amount > 0 && deviation > 0;
+      if (fits && (target < 0 || rawNets[index] > rawNets[target])) target = index;
+    });
+    if (target < 0) target = amounts.indexOf(Math.max(...amounts));
+    amounts[target] += residual;
+  }
+  return amounts.map((value) => value / 100);
+}
+
 function printable(doc: Detail, company: string): Printable {
-  const lineTotal = (line: Line) => line.quantity * line.unit_price * (1 - line.discount_pct / 100);
+  const nets = netAmounts(doc.lines, doc.subtotal);
   return {
     title: kinds[doc.kind].single, number: doc.number, company,
     badge: `${statusLabel[doc.status]} · Sin validez fiscal`,
@@ -242,8 +272,8 @@ function printable(doc: Detail, company: string): Printable {
     columns: [{ label: "SKU", width: 1.2 }, { label: "Descripción", width: 3.4 }, { label: "Cant.", align: "right", width: 0.8 },
       { label: "Precio", align: "right", width: 1.2 }, { label: "Desc.", align: "right", width: 0.8 }, { label: "IVA", align: "right", width: 0.7 },
       { label: "Importe", align: "right", width: 1.3 }],
-    rows: doc.lines.map((line) => [line.sku ?? "", line.description, number(line.quantity, line.quantity % 1 ? 2 : 0), money(line.unit_price),
-      line.discount_pct ? discountText(line.discount_pct) : "—", `${number(line.tax_rate, 0)}%`, money(lineTotal(line))]),
+    rows: doc.lines.map((line, index) => [line.sku ?? "", line.description, number(line.quantity, line.quantity % 1 ? 2 : 0), money(line.unit_price),
+      line.discount_pct ? discountText(line.discount_pct) : "—", `${number(line.tax_rate, 0)}%`, money(nets[index])]),
     totals: [{ label: "Subtotal", value: money(doc.gross) }, ...(doc.discount ? [{ label: "Descuento", value: money(-doc.discount) }] : []),
       { label: "Base imponible", value: money(doc.subtotal) }, { label: "IVA", value: money(doc.tax) },
       ...(doc.igtf ? [{ label: "IGTF 3 %", value: money(doc.igtf) }] : []),

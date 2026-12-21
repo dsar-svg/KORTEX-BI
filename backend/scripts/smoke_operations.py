@@ -703,6 +703,63 @@ try:
             check("los tres abonos aplican al menos un céntimo y la venta queda saldada",
                   abs(Decimal(str(multi["total"])) - multi_expected) < Decimal("0.0001")
                   and all(row["id"] != multi["id"] for row in c.get("/cxc/resumen").json()["invoices"]), multi)
+    # Efectivo en Bs pequeño redondeado junto a un abono grande: su céntimo no puede desaparecer por el residual.
+    small_cash = max(Decimal(5), ((Decimal(str(rate)) * Decimal("0.0056")) / 5).quantize(Decimal("1"), ROUND_HALF_UP) * 5)
+    small_target = small_cash - 1
+    small_other = bs_money("1.00") - small_target
+    small_expected = Decimal("1.00") + rounding_usd_of(small_target, small_cash, small_other)
+    small_mobile = {"method": "Pago móvil", "amount": str(small_other), "bank": "Banesco", "reference": RUN}
+    for order_name, payments in [
+        ("efectivo primero", [{"method": "Efectivo Bs", "amount": str(small_cash)}, small_mobile]),
+        ("pago móvil primero", [small_mobile, {"method": "Efectivo Bs", "amount": str(small_cash)}]),
+    ]:
+        small = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "1.00"}],
+                                     "cash_rounding": "5", "payments": payments}), f"efectivo Bs pequeño con abono grande ({order_name})")
+        check(f"el efectivo pequeño conserva su céntimo ({order_name})",
+              abs(Decimal(str(small["total"])) - small_expected) < Decimal("0.0001")
+              and all(row["id"] != small["id"] for row in c.get("/cxc/resumen").json()["invoices"]), small)
+    # Efectivo USD redondeado con tres abonos en Bs: el reparto también aplica a este tipo de efectivo.
+    usd_cash_target = Decimal("1.00") - (abonos_total / Decimal(str(rate))).quantize(Decimal(".01"), ROUND_HALF_UP)
+    usd_cash = (usd_cash_target / Decimal("0.05")).quantize(Decimal("1"), ROUND_HALF_UP) * Decimal("0.05")
+    usd_expected = Decimal("1.00") + (usd_cash - usd_cash_target).quantize(Decimal(".01"), ROUND_HALF_UP)
+    for label, permutation, cash_first in [("6,6,16 al final", [abono_a, abono_a, abono_c], False),
+                                           ("6,16,6 al final", [abono_a, abono_c, abono_a], False),
+                                           ("6,6,16 efectivo primero", [abono_a, abono_a, abono_c], True)]:
+        parts = [abono(value) for value in permutation]
+        payments = ([dollars(str(usd_cash))] + parts) if cash_first else (parts + [dollars(str(usd_cash))])
+        usd_mix = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "1.00"}],
+                                       "cash_rounding": "0.05", "payments": payments}), f"efectivo USD redondeado con abonos Bs ({label})")
+        check(f"los abonos en Bs conservan su céntimo ({label})",
+              abs(Decimal(str(usd_mix["total"])) - usd_expected) < Decimal("0.0001")
+              and all(row["id"] != usd_mix["id"] for row in c.get("/cxc/resumen").json()["invoices"]), usd_mix)
+    # Seis pagos válidos llegan hasta Tesorería (register_payment admite el reparto).
+    six_abono = (Decimal(str(rate)) * Decimal("0.02")).quantize(Decimal(".01"), ROUND_HALF_UP)
+    six_other = six_abono * 5
+    six_target = bs_money("1.02") - six_other
+    six_cash = (six_target / 5).quantize(Decimal("1"), ROUND_HALF_UP) * 5
+    six_expected = Decimal("1.02") + rounding_usd_of(six_target, six_cash, six_other)
+    six = ok(c.post(url, json={"warehouse_id": detal, "lines": [{"product_id": exempt["id"], "quantity": 1, "unit_price": "1.02"}],
+                               "cash_rounding": "5",
+                               "payments": [abono(six_abono) for _ in range(5)] + [{"method": "Efectivo Bs", "amount": str(six_cash)}]}),
+             "seis pagos con redondeo llegan a Tesorería")
+    check("los seis recibos quedan aplicados sin saldo",
+          abs(Decimal(str(six["total"])) - six_expected) < Decimal("0.0001") and len(six["payment_ids"]) == 6
+          and all(row["id"] != six["id"] for row in c.get("/cxc/resumen").json()["invoices"]), six)
+    # Reparto unitario con los importes exactos de la revisión, sin depender de la tasa del día.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from itertools import permutations
+        from app.api.operations import split_bs_equivalents
+        for permutation in sorted(set(permutations([Decimal("6"), Decimal("6"), Decimal("16")]))):
+            shares = split_bs_equivalents(list(permutation), Decimal("1000"), Decimal("0.03"))
+            check(f"reparto unitario de tres abonos {permutation}", shares == [Decimal("0.01")] * 3, shares)
+        shares = split_bs_equivalents([Decimal("896"), Decimal("5")], Decimal("900"), Decimal("1.00"))
+        check("reparto unitario con efectivo pequeño en Bs", shares == [Decimal("0.99"), Decimal("0.01")], shares)
+        # Seis pagos sin reparto válido: la desviación superaría lo que register_payment admite.
+        check("reparto imposible de seis pagos se detecta",
+              split_bs_equivalents([Decimal("5")] * 5 + [Decimal("995")], Decimal("1000"), Decimal("1.02")) is None)
+    finally:
+        sys.path.pop(0)
     for order_name, payments in [
         ("efectivo primero", [dollars("5.35"), {"method": "Zelle", "amount": 5, "bank": usd_bank_mix["name"]}]),
         ("efectivo último", [{"method": "Zelle", "amount": 5, "bank": usd_bank_mix["name"]}, dollars("5.35")]),
@@ -801,6 +858,9 @@ try:
                 refused(c.post("/facturacion/devoluciones/previsualizar",
                                json={"invoice_id": hist["id"], "lines": [{"source_line_id": hist_lines[1]["id"], "quantity": 1}]}),
                         "la previsualización también bloquea el exceso histórico")
+                frozen = ok(c.get(f"/facturacion/devoluciones/detalle/{first_nc['id']}"), "detalle de la NC histórica")
+                check("el exceso histórico queda congelado y marcado para regularización",
+                      frozen["unapplied_credit"] == 0 and frozen["requires_regularization"] is True, frozen)
         finally:
             if restore_rows is not None and patched:
                 asyncio.run(restore_rows())  # revierte los fixtures incluso si un caso falló a mitad

@@ -345,8 +345,21 @@ async def allocated_credit(db: AsyncSession, item: Return) -> Decimal:
                            .where(ReturnAllocation.return_id == item.id)) or ZERO
     prior = await db.scalar(select(func.coalesce(func.sum(Return.total), 0)).where(
         Return.invoice_id == item.invoice_id, Return.status == DocumentStatus.CONFIRMED, Return.id != item.id)) or ZERO
+    if prior + item.total > original["total"]:
+        # Exceso histórico (devoluciones de versiones que no descontaban el ajuste): el crédito queda
+        # congelado en cero hasta regularizar la nota; no se puede aplicar ni reembolsar el excedente.
+        return ZERO
     backing = max(-(original["total"] - await _paid(db, item.invoice_id) - prior - item.total - await _received(db, item.invoice_id)), ZERO)
     return max(min(item.credit_amount, backing) - item.refunded_usd - used, ZERO)
+
+
+async def requires_regularization(db: AsyncSession, item: Return) -> bool:
+    """True si las NC de la nota origen superan su total (histórico): su crédito queda congelado."""
+    invoice = await db.get(SalesDocument, item.invoice_id)
+    original = doc_totals(invoice, await lines_of(db, item.invoice_id))
+    prior = await db.scalar(select(func.coalesce(func.sum(Return.total), 0)).where(
+        Return.invoice_id == item.invoice_id, Return.status == DocumentStatus.CONFIRMED)) or ZERO
+    return prior > original["total"]
 
 
 async def apply_return_credit(db: AsyncSession, item: Return, target_id: UUID, amount_usd: Decimal, today: date,
@@ -357,8 +370,15 @@ async def apply_return_credit(db: AsyncSession, item: Return, target_id: UUID, a
     await db.refresh(item)
     if item.status != DocumentStatus.CONFIRMED:
         raise DocumentError(f"{return_label(item)} está anulada.")
+    # Primero el intento durable: reenviar una aplicación ya registrada reproduce su respuesta aunque la
+    # nota haya quedado marcada para regularización; solo las aplicaciones nuevas se bloquean.
     if attempt_id is not None and await check_attempt(db, item.tenant_id, attempt_id, attempt_payload or {}):
         return
+    invoice = await db.get(SalesDocument, item.invoice_id)
+    original = doc_totals(invoice, await lines_of(db, item.invoice_id))
+    prior_returns = list(await db.scalars(select(Return).where(
+        Return.invoice_id == item.invoice_id, Return.status == DocumentStatus.CONFIRMED)))
+    ensure_returnable(original, prior_returns)  # el exceso histórico se regulariza antes de mover crédito
     target = await db.get(SalesDocument, target_id)
     if target is None or target.tenant_id != item.tenant_id or target.customer_id != item.customer_id or target.id == item.invoice_id:
         raise DocumentError("Elige otra nota abierta del mismo cliente.")
