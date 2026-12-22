@@ -309,6 +309,20 @@ if providers:
         "financing": {"down_payment": 50, "installments": 3}, "currency": "VES", "method": "Pago móvil", "bank": "Banesco"}), "financiada sin IVA")
     parts = c.get(f"/financiamiento/ventas/{no_vat_financed.get('financed_sale_id')}").json().get("installments", [])
     check("las cuotas suman el total sin IVA", round(sum(part["amount_usd"] for part in parts), 2) == 100, parts)
+    # Dos productos, uno exento, con IVA: $126 al cliente, de los que $16 son IVA y $65 costo.
+    product_margin = lambda: {row["sku"]: row["expected_margin"] for row in c.get(f"/financiamiento/ventas?start={TODAY}&end={TODAY}").json()["by_product"]}  # noqa: E731
+    before = product_margin()
+    vat_financed = ok(c.post("/facturacion/venta-rapida", json={**vat_body, "lines": [*vat_body["lines"], {"product_id": exempt["id"], "quantity": 1}],
+        "total": 126, "provider_id": provider["id"], "financing": {"down_payment": 63, "installments": 3}, "currency": "VES",
+        "method": "Pago móvil", "bank": "Banesco"}), "financiada con IVA y un exento")
+    sale = c.get(f"/financiamiento/ventas/{vat_financed.get('financed_sale_id')}").json()
+    fee = 126 * sale["commission_pct"] / 100
+    check("el IVA no cuenta como margen de la venta", (sale["price"], sale["tax"]) == (126, 16) and abs(sale["expected_margin"] - (45 - fee)) < 0.01, sale)
+    plain = c.get(f"/financiamiento/ventas/{no_vat_financed.get('financed_sale_id')}").json()
+    check("sin IVA el margen no cambia", plain["tax"] == 0 and abs(plain["expected_margin"] - (40 - plain["commission_pct"])) < 0.01, plain)
+    after = product_margin()
+    check("por producto, cada uno resta solo su IVA", abs(after.get(vat_prod["sku"], 0) - before.get(vat_prod["sku"], 0) - (40 - fee * 116 / 126)) < 0.01
+          and abs(after.get(exempt["sku"], 0) - (5 - fee * 10 / 126)) < 0.01, (before.get(vat_prod["sku"]), after.get(vat_prod["sku"]), after.get(exempt["sku"])))
 check("la caja numera en su serie VD y consecutiva", with_vat["number"].startswith("VD-") and int(no_vat["number"][3:]) == int(with_vat["number"][3:]) + 1,
       (with_vat["number"], no_vat["number"]))
 note = ok(c.post("/facturacion/documentos", json={"kind": "invoice", "customer_id": retail["id"], "warehouse_id": mayor, "doc_date": TODAY,

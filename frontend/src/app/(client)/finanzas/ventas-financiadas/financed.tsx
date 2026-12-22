@@ -24,7 +24,7 @@ type Summary = {
   commission_withheld: number; surplus_bs: number;
   id: string; reference: string | null; customer_name: string; sale_date: string; provider: string; base_rate: number;
   level: string | null; provider_ref: string | null;
-  price: number; cost: number; commission: number; expected_margin: number; total_bs: number; pending_usd: number;
+  price: number; tax: number; cost: number; commission: number; expected_margin: number; expected_margin_pct?: Num; total_bs: number; pending_usd: number;
   paid_installments: number; installments: number; complete: boolean; exchange_loss_binance: number;
   overdue_installments: number; status: "paid" | "overdue" | "current";
   margin_bcv?: number; margin_bcv_pct?: Num; margin_binance?: number; margin_binance_pct?: Num;
@@ -117,7 +117,7 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
       : <>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <Metric label="Ventas financiadas" value={usd(listing.totals.price)} detail={`${listing.sales.length} ventas en los últimos 90 días`} icon="card" />
-          <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
+          <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio sin IVA, menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
           <Metric label="Pérdida vs. Binance" value={usd(listing.totals.exchange_loss_binance)} detail="Lo que valen menos los Bs cobrados al cambiarlos al dólar paralelo" icon="arrow-right-down" tone={listing.totals.exchange_loss_binance > 0 ? "red" : "dark"} />
           <Metric label="Te queda" value={usd(listing.totals.expected_margin - listing.totals.exchange_loss_binance)} detail="Margen esperado menos la pérdida de lo ya cobrado; lo pendiente todavía puede perder" icon="wallet-money" tone="teal" />
           <Metric label="Por cobrar" value={usd(listing.totals.pending_usd)} detail={`Hoy ${listing.rates.bcv ? bs(listing.totals.pending_usd * listing.rates.bcv) : "—"} · BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
@@ -281,7 +281,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
         </div></Card>
     : <KortexSpinner label={version ? "Actualizando venta…" : "Cargando venta…"} />;
   const stats: [string, string, string?][] = [
-    ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.price ? sale.expected_margin / sale.price : null)}`],
+    ["Margen esperado", `${usd(sale.expected_margin)} · ${pct(sale.expected_margin_pct)}`, Number(sale.tax) > 0 ? `Sin contar ${usd(sale.tax)} de IVA` : ""],
     ["Margen con tasa BCV", sale.margin_bcv == null ? "Sin cobros" : `${usd(sale.margin_bcv)} · ${pct(sale.margin_bcv_pct)}`, "Sobre lo cobrado"],
     ["Margen con tasa Binance", sale.margin_binance == null ? "—" : `${usd(sale.margin_binance)} · ${pct(sale.margin_binance_pct)}`, "Sobre lo cobrado"],
     ["Por cobrar", usd(sale.pending_usd), sale.overdue_installments ? `${sale.overdue_installments} ${sale.overdue_installments === 1 ? "cuota vencida" : "cuotas vencidas"}` : statusLabel[sale.status][0]],

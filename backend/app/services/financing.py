@@ -82,13 +82,14 @@ def ratio(part: Decimal, whole: Decimal) -> Decimal | None:
 
 def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: Decimal, sale_date: date,
            installments: list[Installment], bcv: Rate, binance: Rate, today: date | None = None,
-           commission_base: Decimal | None = None) -> dict:
+           commission_base: Decimal | None = None, tax: Decimal = ZERO) -> dict:
+    """`price` es lo que paga el cliente; `tax` es el IVA que lleva dentro: se cobra, pero no es ganancia."""
     today = today or date.today()
     total_usd = sum((item.amount_usd for item in installments), ZERO)
     commission = (price if commission_base is None else commission_base) * commission_pct / 100
     financed = sum((item.amount_usd for item in installments if item.number), ZERO)
     withheld_usd = surplus_bs = ZERO
-    rows, totals = [], {"bcv": ZERO, "binance": ZERO, "cost": ZERO, "shortfall": ZERO, "loss": ZERO}
+    rows, totals = [], {"bcv": ZERO, "binance": ZERO, "cost": ZERO, "tax": ZERO, "shortfall": ZERO, "loss": ZERO}
     has_binance = True
     for item in sorted(installments, key=lambda value: (value.number, value.due_date)):
         share = item.amount_usd / total_usd if total_usd else ZERO
@@ -116,10 +117,11 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
                 fee = retained / rate
                 withheld_usd += fee
                 surplus_bs += max(ZERO, -item.withheld_bs)
-            totals["cost"] += cost * share + fee
+            totals["cost"] += (cost + tax) * share + fee
+            totals["tax"] += tax * share
             totals["shortfall"] += row["expected_usd"] - usd
             row.update(bcv_rate=rate, usd_bcv=usd, differential=row["expected_usd"] - usd,
-                       margin_bcv=totals["bcv"] - totals["cost"], margin_bcv_pct=ratio(totals["bcv"] - totals["cost"], totals["bcv"]))
+                       margin_bcv=totals["bcv"] - totals["cost"], margin_bcv_pct=ratio(totals["bcv"] - totals["cost"], totals["bcv"] - totals["tax"]))
             if parallel is None and not dollars:  # sin tasa Binance ese día: el acumulado Binance deja de ser comparable
                 has_binance = False
             else:
@@ -131,16 +133,16 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
                 row.update(binance_rate=parallel, usd_binance=usd_binance)
                 if has_binance:
                     row.update(margin_binance=totals["binance"] - totals["cost"],
-                               margin_binance_pct=ratio(totals["binance"] - totals["cost"], totals["binance"]))
+                               margin_binance_pct=ratio(totals["binance"] - totals["cost"], totals["binance"] - totals["tax"]))
         rows.append(row)
     paid = [row for row in rows if "usd_bcv" in row]
-    expected = price - cost - commission
+    expected = price - tax - cost - commission
     overdue = sum(1 for row in rows if row["overdue"])
     pending_usd = sum((row["amount_usd"] for row in rows if "usd_bcv" not in row), ZERO)
     summary = {
         "commission_withheld": withheld_usd, "surplus_bs": surplus_bs,
-        "price": price, "cost": cost, "commission": commission, "expected_margin": expected,
-        "expected_margin_pct": ratio(expected, price), "total_usd": total_usd, "total_bs": (price * base_rate).quantize(CENT),
+        "price": price, "tax": tax, "cost": cost, "commission": commission, "expected_margin": expected,
+        "expected_margin_pct": ratio(expected, price - tax), "total_usd": total_usd, "total_bs": (price * base_rate).quantize(CENT),
         "pending_usd": pending_usd, "paid_installments": len(paid), "installments": len(rows), "complete": len(paid) == len(rows),
         "overdue_installments": overdue, "status": "paid" if len(paid) == len(rows) else "overdue" if overdue else "current",
         "collected_usd_bcv": totals["bcv"], "shortfall_usd": totals["shortfall"],
@@ -149,12 +151,12 @@ def margin(price: Decimal, cost: Decimal, commission_pct: Decimal, base_rate: De
     if paid:
         # Margen al cierre de lo cobrado: costo y comisión de las cuotas cobradas.
         summary["margin_bcv"] = totals["bcv"] - totals["cost"]
-        summary["margin_bcv_pct"] = ratio(summary["margin_bcv"], totals["bcv"])
+        summary["margin_bcv_pct"] = ratio(summary["margin_bcv"], totals["bcv"] - totals["tax"])
         summary["rate_change_bcv"] = paid[-1]["bcv_rate"] / base_rate - 1
         if has_binance:
             summary["collected_usd_binance"] = totals["binance"]
             summary["margin_binance"] = totals["binance"] - totals["cost"]
-            summary["margin_binance_pct"] = ratio(summary["margin_binance"], totals["binance"])
+            summary["margin_binance_pct"] = ratio(summary["margin_binance"], totals["binance"] - totals["tax"])
         if summary["complete"]:
             summary["lost_bcv"] = expected - summary["margin_bcv"]
             summary["lost_bcv_pct"] = ratio(summary["lost_bcv"], expected)
@@ -307,4 +309,11 @@ if __name__ == "__main__":  # autoprueba: venta de $100 en 5 cuotas fijas en USD
     extra = margin(D(100), D(70), D(5), D(100), date(2026, 11, 1), down, lambda d: D(100), lambda d: D(110), today=date(2026, 11, 30))
     assert q(extra["summary"]["margin_bcv"]) == D("30.00") and extra["summary"]["surplus_bs"] == D("150")
     assert q(extra["summary"]["exchange_loss_binance"]) == q(D("6000") / 100 - D("6000") / 110)
+    # Laptop de $560 + 16 % de IVA: el IVA se cobra en las cuotas, pero no es margen.
+    laptop = schedule(D("649.60"), D(100), sale, D(40), 3, 14)
+    for item in laptop:
+        item.paid_date, item.paid_bs = sale, item.amount_usd * 100
+    vat = margin(D("649.60"), D(415), D(4), D(100), sale, laptop, lambda d: D(100), lambda d: D(100), today=sale, tax=D("89.60"))["summary"]
+    assert q(vat["expected_margin"]) == q(vat["margin_bcv"]) == q(vat["margin_binance"]) == D("119.02") and q(vat["lost_binance"]) == 0
+    assert q(vat["expected_margin_pct"] * 100) == q(vat["margin_bcv_pct"] * 100) == D("21.25") and vat["price"] == D("649.60")
     print("ok")

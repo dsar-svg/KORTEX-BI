@@ -14,11 +14,11 @@ from app.core.access import business_today, current_user, require_module, requir
 from app.core.db import get_db
 from app.models import (ExchangeRate, FinancedInstallment, FinancedInstallmentPart, FinancingDeposit,
                         FinancedSale, FinancedSaleLine, FinancingProvider, Product, Role,
-                        SalesDocument, Tenant, User)
+                        SalesDocument, SalesDocumentLine, Tenant, User)
 from app.services.document_excel import CONTROL_CHARS, MAX_CELL_CHARS, MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, build as build_excel
 from app.services.deposits import expected_commissions
 from app.models.history import HistoryEntry
-from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money
+from app.services.documents import IGTF_PCT, DocumentError, label, lock_tenant, money, totals
 from app.services.exchange_rates import RateBook, refresh_rates, save
 from app.services.financing import Installment, create_financed_sale, margin
 from app.services.treasury import USD_METHODS, require_account
@@ -151,6 +151,16 @@ async def store_provider(item: FinancingProvider, payload: ProviderIn, context):
     return provider_data(item)
 
 
+def tax_shares(lines) -> dict[str, Decimal]:
+    """Parte del precio con IVA que es impuesto, por descripción: la copian igual la nota y la venta financiada."""
+    amounts = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    for line in lines:
+        net = line.quantity * line.unit_price * (1 - line.discount_pct / 100)
+        amounts[line.description][0] += net * line.tax_rate / 100
+        amounts[line.description][1] += net * (1 + line.tax_rate / 100)
+    return {name: tax / gross for name, (tax, gross) in amounts.items() if gross}
+
+
 async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
     sales = list(await db.scalars(select(FinancedSale).where(FinancedSale.tenant_id == tenant.id, *criteria)
                                   .order_by(FinancedSale.sale_date.desc(), FinancedSale.created_at.desc())))
@@ -181,6 +191,15 @@ async def load_sales(db: AsyncSession, tenant: Tenant, *criteria):
                 SalesDocument.igtf_applies.is_(True), SalesDocument.igtf_base.is_not(None))):
             igtf[document.financed_sale_id] = money(document.igtf_base * IGTF_PCT / 100)
     parts["igtf"] = igtf
+    # El precio financiado lleva el IVA de la nota de origen: se separa para no contarlo como margen.
+    documents = {item.id: item for item in await db.scalars(select(SalesDocument).where(
+        SalesDocument.tenant_id == tenant.id, SalesDocument.financed_sale_id.in_(ids)))} if ids else {}
+    sold = defaultdict(list)
+    if documents:
+        for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_(documents))):
+            sold[documents[line.document_id].financed_sale_id].append(line)
+    parts["tax"] = {sale_id: totals(group, False, Decimal(1))["tax"] for sale_id, group in sold.items()}
+    parts["tax_share"] = {sale_id: tax_shares(group) for sale_id, group in sold.items()}
     return sales, lines, installments, names, deposits, parts
 
 
@@ -208,7 +227,8 @@ def evaluate(sale: FinancedSale, lines, installments, book: RateBook, deposits, 
                                 withheld_bs=item.historical_withheld_bs if item.historical_rate else item.withheld_bs,
                                 deposit_rate=deposit.bcv_rate if deposit else item.historical_rate))
     result = margin(price, cost, sale.commission_pct, sale.base_rate, sale.sale_date, plan,
-                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today(), commission_base=sale.commission_base_usd)
+                    lambda day: book.get("bcv", day), lambda day: book.get("binance", day), business_today(), commission_base=sale.commission_base_usd,
+                    tax=parts.get("tax", {}).get(sale.id, Decimal(0)))
     stored = {item.number: item for item in installments}
     for row in result["installments"]:
         item = stored[row["number"]]
@@ -247,7 +267,8 @@ async def sales(start: date | None = None, end: date | None = None, context=Depe
                 "expected_margin": Decimal(0), "exchange_loss": Decimal(0)})
             item["units"] += line.quantity
             item["sales"] += line.quantity * line.unit_price
-            item["expected_margin"] += line.quantity * (line.unit_price - line.unit_cost) - summary["commission"] * share
+            net_price = line.unit_price * (1 - parts["tax_share"].get(sale.id, {}).get(line.product_name, Decimal(0)))
+            item["expected_margin"] += line.quantity * (net_price - line.unit_cost) - summary["commission"] * share
             item["exchange_loss"] += summary["exchange_loss_binance"] * share
     totals = {key: sum((row[key] for row in listing), Decimal(0)) for key in ("price", "expected_margin", "exchange_loss_binance", "pending_usd",
               "commission", "commission_withheld", "surplus_bs")}
