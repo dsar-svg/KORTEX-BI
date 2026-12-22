@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Metric } from "@/components/kpi-cards/metric";
+import { BankField, useTillAccounts } from "@/components/bank-field";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DocumentActions } from "@/components/ui/document-actions";
@@ -294,7 +295,8 @@ function PaymentDetail({ id, version, onClose, onCancel, onEdit }: {
 function PaymentForm({ customers, open, customer, invoice, edit, onSaved, onClose }: {
   customers: Customer[]; open: Open[]; customer?: string; invoice?: Open; edit?: Detail; onSaved: (message: string, id: string) => void; onClose: () => void;
 }) {
-  const [customerId, setCustomerId] = useState(edit?.customer_id ?? customer ?? customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState(edit?.customer_id ?? customer ?? "");
+  const accounts = useTillAccounts();
   const [paidDate, setPaidDate] = useState(edit?.paid_date ?? businessDate());
   const [currency, setCurrency] = useState<"USD" | "VES">(edit?.currency ?? "USD");
   const [amount, setAmount] = useState(edit ? String(edit.amount) : invoice ? String(invoice.balance) : "");
@@ -382,19 +384,18 @@ function PaymentForm({ customers, open, customer, invoice, edit, onSaved, onClos
     {reading && <p role="status" className={cn("text-sm", reading.error ? "notice-error" : reading.busy ? "text-muted" : "notice-ok")}>{reading.text}</p>}
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="field-label">Cliente<select className="field" value={customerId} onChange={(event) => { setCustomerId(event.target.value); setPicks({}); }}>
+        <label className="field-label">Cliente<select className="field" required value={customerId} onChange={(event) => { setCustomerId(event.target.value); setPicks({}); }}>
+          {!customerId && <option value="" disabled>Elige un cliente</option>}
           {customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label className="field-label">Fecha del pago<input className="field" type="date" required value={paidDate} onChange={(event) => setPaidDate(event.target.value)} /></label>
-        <label className="field-label">Método<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>{methods.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="field-label">Método<select className="field" value={method} onChange={(event) => { setMethod(event.target.value); setBank(""); }}>{methods.map((item) => <option key={item}>{item}</option>)}</select></label>
         <label className="field-label">Referencia<input className="field" value={reference} maxLength={80} placeholder="Nº de operación" onChange={(event) => setReference(event.target.value)} /></label>
         {bankMethods.has(method) && <label className="field-label">{method === "Zelle" ? "Cuenta Zelle que recibió" : "Banco donde entró el pago"}
-          <input className="field" list="kortex-banks" required value={bank} maxLength={80} placeholder={method === "Zelle" ? "Ej.: Bank of America" : "Ej.: Banesco"}
-            onChange={(event) => setBank(event.target.value)} />
-          <datalist id="kortex-banks">{(method === "Zelle" ? banksUs : banksVe).map((item) => <option key={item} value={item} />)}</datalist></label>}
+          <BankField accounts={accounts} currency={currency} value={bank} suggestions={method === "Zelle" ? banksUs : banksVe} listId="kortex-banks" className="field" onChange={setBank} /></label>}
         <label className="field-label">Moneda<select className="field" value={currency} onChange={(event) => {
           const next = event.target.value as "USD" | "VES";
           if (amount && Number(rate)) setAmount(String(round(next === "VES" ? Number(amount) * Number(rate) : Number(amount) / Number(rate))));
-          setCurrency(next);
+          setCurrency(next); setBank("");
         }}><option value="USD">Dólares</option><option value="VES">Bolívares</option></select></label>
         <label className="field-label">Monto en {currency === "USD" ? "USD" : "Bs"}<input className="field" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
         <label className="field-label">Tasa Bs/USD<input className="field" type="number" min="0.000001" step="any" required value={rate} onChange={(event) => setRate(event.target.value)} /></label>
@@ -440,7 +441,7 @@ function StatementView({ customers, version }: { customers: Customer[]; version:
     api<Statement>(`/cxc/clientes/${customerId}`, { signal: controller.signal }).then(setData).catch(() => undefined);
     return () => controller.abort();
   }, [customerId, version]);
-  if (!customers.length) return <p className="empty">Registra clientes en Facturación.</p>;
+  if (!customers.length) return <p className="empty">Primero registra un cliente en Clientes.</p>;
   return <>
     <label className="field-label max-w-md print:hidden">Cliente<select className="field" value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
       {customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>

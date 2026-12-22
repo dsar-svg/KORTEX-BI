@@ -19,7 +19,7 @@ from app.models import (CommissionPlan, Customer, DocumentKind, DocumentStatus, 
                         SalesDocumentLine, Stock, StockMove, Tenant, User, Warehouse)
 from app.services.commissions import clean_seller, seller_key
 from app.services.documents import (CENT, IGTF_PCT, DocumentError, cancel, check_matches_dispatch, confirm, confirmed_dispatch, convert, doc_totals, label,
-                                    lines_of, lock_tenant, money, move_stock, next_number, tenant_valuation, totals)
+                                    lines_of, lock_tenant, money, move_stock, next_number, tenant_valuation, totals, RETAIL_SERIES)
 from app.api.migration import import_products
 from app.services import migration
 from app.services.exchange_rates import RateBook
@@ -409,8 +409,9 @@ async def customer_card(customer_id: UUID, context=Depends(sales_access)):
     rows = await receivable_rows(db, tenant.id, business_today(), customer_id)
     documents = []
     for document in await db.scalars(select(SalesDocument).where(SalesDocument.customer_id == customer_id)
-                                     .order_by(SalesDocument.doc_date.desc(), SalesDocument.number.desc()).limit(100)):
+                                     .order_by(SalesDocument.doc_date.desc(), SalesDocument.series.desc(), SalesDocument.number.desc()).limit(100)):
         documents.append({"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
+                          "retail": document.is_till,
                           "doc_date": document.doc_date, "due_date": document.due_date, "payment_method": document.payment_method,
                           "total": doc_totals(document, await lines_of(db, document.id))["total"]})
     return {**customer_data(item, rows), "open_invoices": rows, "documents": documents}
@@ -452,7 +453,7 @@ def document_summary(document: SalesDocument, customer: str, lines, margins: boo
     result = doc_totals(document, lines)
     if not margins:
         result.pop("cost"), result.pop("margin")
-    return {"id": document.id, "kind": document.kind, "number": label(document), "status": document.status,
+    return {"id": document.id, "kind": document.kind, "number": label(document), "status": document.status, "retail": document.is_till,
             "customer": customer, "doc_date": document.doc_date, "payment_method": document.payment_method, **result}
 
 
@@ -497,7 +498,7 @@ async def salespeople(context=Depends(sales_access)):
 
 @sales_router.get("/documentos")
 async def documents(kind: DocumentKind | None = None, status: DocumentStatus | None = None, q: str | None = None,
-                    context=Depends(sales_access)):
+                    retail: bool | None = None, context=Depends(sales_access)):
     user, tenant, db = context
     query = select(SalesDocument, Customer.name).join(Customer, Customer.id == SalesDocument.customer_id).where(
         SalesDocument.tenant_id == tenant.id)
@@ -505,9 +506,11 @@ async def documents(kind: DocumentKind | None = None, status: DocumentStatus | N
         query = query.where(SalesDocument.kind == kind)
     if status:
         query = query.where(SalesDocument.status == status)
+    if retail is not None:
+        query = query.where(SalesDocument.is_till.is_(retail))
     if q:
         query = query.where(Customer.name.icontains(q, autoescape=True))
-    rows = list(await db.execute(query.order_by(SalesDocument.doc_date.desc(), SalesDocument.number.desc()).limit(300)))
+    rows = list(await db.execute(query.order_by(SalesDocument.doc_date.desc(), SalesDocument.series.desc(), SalesDocument.number.desc()).limit(300)))
     lines = defaultdict(list)
     if rows:
         for line in await db.scalars(select(SalesDocumentLine).where(SalesDocumentLine.document_id.in_([doc.id for doc, _ in rows]))):
@@ -755,6 +758,7 @@ class QuickSaleIn(BaseModel):
     lines: list[QuickLine] = Field(min_length=1, max_length=300)
     payments: list[QuickPaymentIn] | None = Field(default=None, max_length=6)
     igtf: bool = False
+    charge_vat: bool = True  # apagado: la venta se registra sin IVA, sin cambiar el IVA del producto
     # Formato anterior: un pago por el importe completo, calculado en el servidor.
     currency: Literal["USD", "VES"] = "VES"
     method: str | None = Field(default=None, min_length=1, max_length=40)
@@ -987,7 +991,7 @@ def quick_result(document: SalesDocument, lines, receipts: list[Payment]) -> dic
 
 @sales_router.post("/venta-rapida")
 async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
-    """Venta al detal en un paso: nota de entrega confirmada, inventario descontado y cobro registrado."""
+    """Venta al detal en un paso: documento VD confirmado, inventario descontado y cobro registrado."""
     user, tenant, db = context
     await lock_tenant(db, tenant.id)  # siempre antes que el bloqueo de numeración, como en convertir e importar
     if any(line.discount_pct.normalize().as_tuple().exponent < -3 for line in payload.lines):
@@ -1018,7 +1022,7 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
             # primero las líneas con precio explícito: las implícitas consumen lo que quede de su producto
             matched = all(take(line, True) for line in payload.lines) and all(take(line, False) for line in payload.lines)
             if done.status == DocumentStatus.CANCELLED:
-                raise HTTPException(409, f"Esta venta ya se registró como {label(done)} y luego se anuló. Revisa Notas de entrega antes de cobrarla otra vez.")
+                raise HTTPException(409, f"Esta venta ya se registró como {label(done)} y luego se anuló. Revisa Ventas al detal antes de cobrarla otra vez.")
             receipts = list(await db.scalars(select(Payment).where(
                 Payment.tenant_id == tenant.id, Payment.source_document_id == done.id).order_by(Payment.number)))
             if any(item.is_cancelled for item in receipts):
@@ -1030,10 +1034,11 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
                         Customer.tenant_id == tenant.id, Customer.name == WALK_IN))) == done.customer_id
                     and (payload.rate is None or abs(payload.rate - done.exchange_rate) <= Decimal("0.0000005"))
                     and (payload.total is None or payload.total == totals(saved_lines, False, done.exchange_rate)["total"])
+                    and payload.charge_vat == done.charge_vat
                     and same_rounding(done, payload)
                     and await same_payments(db, done, payload, receipts))
             if not same:
-                raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa nota antes de cobrar de nuevo.")
+                raise HTTPException(409, f"Esta caja ya registró {label(done)} con otros datos. Revisa esa venta antes de cobrar de nuevo.")
 
             return quick_result(done, saved_lines, receipts)
     if any(line.unit_price is not None and line.unit_price.normalize().as_tuple().exponent < -4 for line in payload.lines):
@@ -1066,8 +1071,9 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     if payload.rate is not None and abs(payload.rate - bcv) > Decimal("0.0000005"):
         raise HTTPException(422, f"La tasa BCV cambió a {bcv:,.4f} Bs/USD. Revisa el monto en Bs y cobra de nuevo.")
     wholesale = tenant.has_dual_sales_channels and customer.price_list == "wholesale"
-    document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=DocumentKind.INVOICE, status=DocumentStatus.DRAFT,
-                             number=await next_number(db, tenant.id, DocumentKind.INVOICE), customer_id=customer.id,
+    document = SalesDocument(id=uuid4(), tenant_id=tenant.id, kind=DocumentKind.INVOICE, status=DocumentStatus.DRAFT, series=RETAIL_SERIES,
+                             is_till=True, charge_vat=payload.charge_vat,
+                             number=await next_number(db, tenant.id, DocumentKind.INVOICE, RETAIL_SERIES), customer_id=customer.id,
                              warehouse_id=payload.warehouse_id, doc_date=today, salesperson=clean_seller(payload.salesperson) or None,
                              rate_source="bcv", exchange_rate=bcv,
                              payment_method=PaymentMethod.FINANCED if financed else PaymentMethod.CREDIT,
@@ -1078,7 +1084,8 @@ async def quick_sale(payload: QuickSaleIn, context=Depends(sales_access)):
     await db.flush()
     db.add_all(SalesDocumentLine(
         document_id=document.id, position=index, product_id=line.product_id, description=products[line.product_id].name,
-        quantity=line.quantity, discount_pct=line.discount_pct, tax_rate=products[line.product_id].tax_rate,
+        quantity=line.quantity, discount_pct=line.discount_pct,
+        tax_rate=products[line.product_id].tax_rate if payload.charge_vat else Decimal(0),
         unit_cost=products[line.product_id].unit_cost,
         unit_price=line.unit_price if line.unit_price is not None else
         (products[line.product_id].wholesale_price if wholesale and products[line.product_id].wholesale_price is not None

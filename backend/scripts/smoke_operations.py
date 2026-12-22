@@ -282,6 +282,45 @@ for row in rows[1:]:
 counted = ok(c.post("/almacen/importar", content=xlsx(rows), headers={"Content-Type": "application/octet-stream"}), "subir el conteo físico")
 check("el conteo ajusta solo la diferencia", stock(pid)[MAYOR] == 8 and counted.get("stock_changes", 0) >= 1, (stock(pid), counted))
 
+print("IVA opcional y serie propia de la caja")
+vat_prod = ok(c.post("/almacen/productos", json={"sku": f"V-{RUN}", "name": f"Iva {RUN}", "unit_cost": 60, "price": 100, "tax_rate": 16}), "producto con IVA 16 %")
+ok(c.post("/almacen/ajustes", json={"product_id": vat_prod["id"], "warehouse_id": detal, "kind": "entry", "quantity": 10, "unit_cost": 60}), "existencia")
+vat_body = {"warehouse_id": detal, "lines": [{"product_id": vat_prod["id"], "quantity": 1}], "currency": "USD", "method": "Efectivo USD"}
+with_vat = ok(c.post("/facturacion/venta-rapida", json={**vat_body, "total": 116}), "venta con IVA por defecto")
+no_vat_body = {**vat_body, "charge_vat": False, "total": 100, "attempt_id": f"sin-iva-{RUN}"}
+no_vat = ok(c.post("/facturacion/venta-rapida", json=no_vat_body), "venta sin IVA")
+detail = doc(no_vat["id"])
+check("sin IVA: total 100, impuesto 0 y línea al 0 %", no_vat.get("total") == 100 and detail["tax"] == 0 and detail["lines"][0]["tax_rate"] == 0, detail)
+check("el producto conserva su 16 %", next(row for row in c.get("/almacen/productos").json() if row["id"] == vat_prod["id"])["tax_rate"] == 16)
+check("reintento sin IVA devuelve la misma venta", c.post("/facturacion/venta-rapida", json=no_vat_body).json().get("id") == no_vat["id"])
+refused(c.post("/facturacion/venta-rapida", json={**no_vat_body, "charge_vat": True, "total": 116}), "mismo intento con IVA rechazado")
+untotaled = {key: value for key, value in no_vat_body.items() if key != "total"}
+refused(c.post("/facturacion/venta-rapida", json={**untotaled, "charge_vat": True}), "mismo intento con IVA rechazado aunque no envíe total")
+exempt = ok(c.post("/almacen/productos", json={"sku": f"E-{RUN}", "name": f"Exento {RUN}", "unit_cost": 5, "price": 10, "tax_rate": 0}), "producto exento")
+ok(c.post("/almacen/ajustes", json={"product_id": exempt["id"], "warehouse_id": detal, "kind": "entry", "quantity": 5, "unit_cost": 5}), "existencia del exento")
+exempt_body = {**vat_body, "lines": [{"product_id": exempt["id"], "quantity": 1}], "attempt_id": f"exento-{RUN}"}
+exempt_sale = ok(c.post("/facturacion/venta-rapida", json=exempt_body), "venta exenta con IVA activado")
+check("reintento exento devuelve la misma venta", c.post("/facturacion/venta-rapida", json=exempt_body).json().get("id") == exempt_sale["id"])
+refused(c.post("/facturacion/venta-rapida", json={**exempt_body, "charge_vat": False}), "mismo intento exento con otra elección de IVA rechazado")
+refused(c.post("/facturacion/venta-rapida", json={**vat_body, "charge_vat": False, "total": 116}), "sin IVA con el total que lo incluye rechazado")
+if providers:
+    # La inicial de caja es la mitad: debe salir del total sin IVA y las cuotas sumar ese mismo total.
+    no_vat_financed = ok(c.post("/facturacion/venta-rapida", json={**vat_body, "charge_vat": False, "total": 100, "provider_id": provider["id"],
+        "financing": {"down_payment": 50, "installments": 3}, "currency": "VES", "method": "Pago móvil", "bank": "Banesco"}), "financiada sin IVA")
+    parts = c.get(f"/financiamiento/ventas/{no_vat_financed.get('financed_sale_id')}").json().get("installments", [])
+    check("las cuotas suman el total sin IVA", round(sum(part["amount_usd"] for part in parts), 2) == 100, parts)
+check("la caja numera en su serie VD y consecutiva", with_vat["number"].startswith("VD-") and int(no_vat["number"][3:]) == int(with_vat["number"][3:]) + 1,
+      (with_vat["number"], no_vat["number"]))
+note = ok(c.post("/facturacion/documentos", json={"kind": "invoice", "customer_id": retail["id"], "warehouse_id": mayor, "doc_date": TODAY,
+                                                  "payment_method": "credit", "lines": [{"product_id": vat_prod["id"], "quantity": 1, "unit_price": 100}]}), "nota de entrega")
+till_list = {row["id"]: row for row in c.get("/facturacion/documentos?kind=invoice&retail=true").json()}
+note_list = {row["id"]: row for row in c.get("/facturacion/documentos?kind=invoice&retail=false").json()}
+check("la última venta de caja encabeza la lista, sobre las NE del mismo día", next(iter(till_list.values()))["number"].startswith("VD-"))
+check("una venta de caja sin intento también es al detal", quick["id"] in till_list)
+check("la venta de caja sale solo en Ventas al detal", no_vat["id"] in till_list and no_vat["id"] not in note_list)
+check("la nota de entrega sale solo en su lista, con número NE", note["id"] in note_list and note["id"] not in till_list and doc(note["id"])["number"].startswith("NE-"))
+check("ningún documento está en las dos listas", not set(till_list) & set(note_list) and all(row["retail"] for row in till_list.values()))
+
 print("Casos de la revisión independiente")
 order2 = ok(c.post("/facturacion/documentos", json={"kind": "order", "customer_id": retail["id"], "warehouse_id": mayor, "doc_date": TODAY,
                                                     "payment_method": "cash", "lines": [{"product_id": pid, "quantity": 1, "unit_price": 20}]}), "pedido nuevo")

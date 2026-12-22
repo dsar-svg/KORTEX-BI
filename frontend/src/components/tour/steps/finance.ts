@@ -34,9 +34,9 @@ export const finance: Record<string, TourStep[]> = {
   ],
 
   "/finanzas/ventas-financiadas/cuotas": [
-    { title: "Cuotas por cobrar",
+    { title: "Cuotas de financiadoras",
       body: "Aquí ves los pendientes por vencimiento. Para cobrar una inicial o un pago individual, abre la venta y pulsa «Cobrar» en la cuota." },
-    { title: "Resumen de pendientes", text: "Cuotas por cobrar",
+    { title: "Resumen de pendientes", text: "Cuotas de financiadoras",
       body: "Debajo del título ves cuántas cuotas faltan y por cuánto. Las vencidas salen en rojo. Si trabajas con varias financiadoras, puedes filtrar por una." },
     { title: "Depósitos pendientes", text: "Depósitos pendientes por financiadora",
       body: "Revisa el neto estimado por semana de vencimiento. Registrar depósito selecciona las cuotas del grupo para que las compares con la liquidación." },

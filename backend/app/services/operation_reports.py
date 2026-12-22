@@ -41,7 +41,7 @@ DOCUMENTS = """
 SELECT d.id, d.tenant_id, 0 AS erp_company_id, c.name AS customer_name,
        d.salesperson AS salesperson_name, w.name AS warehouse_name, w.channel AS sales_channel,
        d.doc_date AS invoice_date, coalesce(d.due_date,d.doc_date) AS due_date,
-       coalesce(d.opening_ref,'NE-' || lpad(d.number::text,greatest(5,length(d.number::text)),'0')) AS invoice_number,
+       coalesce(d.opening_ref,coalesce(nullif(d.series,''),'NE') || '-' || lpad(d.number::text,greatest(5,length(d.number::text)),'0')) AS invoice_number,
        coalesce((CAST(:balances AS jsonb)->>CAST(d.id AS text))::numeric,0) AS amount_due,
        CASE WHEN d.opening_ref IS NULL THEN 'sale' ELSE 'opening' END AS external_id, 'KÓRTEX ERP' AS origin
 FROM sales_documents d JOIN customers c ON c.id=d.customer_id AND c.tenant_id=d.tenant_id

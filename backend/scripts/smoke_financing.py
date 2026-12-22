@@ -45,21 +45,33 @@ def balance(account_id):
     return next(item["balance"] for item in c.get("/tesoreria/cuentas").json()["accounts"] if item["id"] == account_id)
 
 
-ok(c.post("/auth/login", json={"email": os.environ.get("KORTEX_EMAIL", "direccion@demo.kortex.invalid"),
-                               "password": os.environ.get("KORTEX_PASSWORD", "Demo1234!")}), "login")
+EMAIL = os.environ.get("KORTEX_EMAIL")
+if not EMAIL:
+    raise SystemExit("Define KORTEX_EMAIL con un usuario del seed: este smoke no usa la empresa demo por defecto.")
+ok(c.post("/auth/login", json={"email": EMAIL, "password": os.environ.get("KORTEX_PASSWORD", "Demo1234!")}), "login")
 
 print("Financiadora con niveles")
 LEVELS = [{"name": "Nivel 1 · Semilla", "down_payment_pct": 60, "installments": [3]},
           {"name": "Nivel 3 · Hoja", "down_payment_pct": 40, "installments": [12, 3, 6, 9, 6]}]
-base = {"name": f"Cashea {RUN}", "commission_pct": 5, "down_payment_pct": 60, "installments": 3, "interval_days": 14}
+base = {"name": "Cashea Smoke", "commission_pct": 5, "down_payment_pct": 60, "installments": 3, "interval_days": 14}
 refused(c.post("/financiamiento/proveedores", json={**base, "levels": [LEVELS[0], LEVELS[0]]}), "niveles con el mismo nombre rechazados")
 refused(c.post("/financiamiento/proveedores", json={**base, "levels": [{**LEVELS[0], "installments": [0]}]}), "cuotas fuera de 1 a 24 rechazadas")
 refused(c.post("/financiamiento/proveedores", json={**base, "levels": [{**LEVELS[0], "name": "   "}]}), "nivel sin nombre rechazado")
-everything = ok(c.post("/financiamiento/proveedores", json={**base, "name": f"Todo {RUN}",
-                                                            "levels": [{"name": "Todas", "down_payment_pct": 0, "installments": list(range(24, 0, -1))}]}),
-                "nivel con las 24 cuotas posibles")
+
+
+def upsert_provider(name, levels, label):
+    payload = {**base, "name": name, "levels": levels}
+    existing = next((item for item in c.get("/financiamiento/proveedores").json() if item["name"] == name), None)
+    if existing:
+        ok(c.put(f"/financiamiento/proveedores/{existing['id']}", json=payload), f"actualizar {name}")
+        return next(item for item in c.get("/financiamiento/proveedores").json() if item["name"] == name)
+    return ok(c.post("/financiamiento/proveedores", json=payload), label)
+
+
+everything = upsert_provider("Todo Smoke", [{"name": "Todas", "down_payment_pct": 0, "installments": list(range(24, 0, -1))}],
+                             "nivel con las 24 cuotas posibles")
 check("las 24 cuotas quedan ordenadas", everything.get("levels", [{}])[0].get("installments") == list(range(1, 25)), everything)
-provider = ok(c.post("/financiamiento/proveedores", json={**base, "levels": LEVELS}), "crear financiadora con 2 niveles")
+provider = upsert_provider("Cashea Smoke", LEVELS, "crear financiadora con 2 niveles")
 check("las cuotas de un nivel quedan ordenadas y sin repetir", provider.get("levels", [{}, {}])[1].get("installments") == [3, 6, 9, 12], provider)
 listed = next((item for item in ok(c.get("/facturacion/financiadoras"), "financiadoras para la caja") if item["id"] == provider["id"]), {})
 check("la caja ve los niveles sin la comisión", len(listed.get("levels", [])) == 2 and "commission_pct" not in listed, listed)
@@ -222,7 +234,7 @@ def login_member(client, role, modules, slug=None):
         return None
     companies = c.get("/auth/me").json().get("companies", [])
     slug = slug or ("cobranzas" if role == "area_manager" else "vendedor")
-    credentials = {"email": f"finanzas-{slug}@demo.kortex.invalid", "password": member_password(slug)}
+    credentials = {"email": f"finanzas-{slug}-{RUN}@demo.kortex.invalid", "password": member_password(slug)}
     member = {**credentials, "full_name": f"Prueba {role}", "role": role, "allowed_modules": modules,
               "can_view_margins": False, "company_warehouses": {str(row["id"]): [] for row in companies} or None}
     if role == "sales_rep":

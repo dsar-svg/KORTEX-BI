@@ -2,17 +2,22 @@ import type { TourStep } from ".";
 
 export const billing: Record<string, TourStep[]> = {
   "/facturacion/caja": [
-    { title: "Venta rápida", body: "Es la caja para vender al detal: buscas o escaneas el producto, eliges cómo paga el cliente y cobras. Al cobrar se crea la nota de entrega, se descuenta el inventario y queda el cobro registrado." },
+    { title: "Venta rápida", body: "Es la caja para vender al detal: buscas o escaneas el producto, eliges cómo paga el cliente y cobras. Al cobrar se guarda en Ventas realizadas con su número VD, se descuenta el inventario y queda el cobro registrado." },
     { title: "Almacén de la caja", text: "Almacén", body: "De aquí sale la mercancía. La caja lo recuerda en este equipo y no te deja vender más de lo que hay en ese almacén." },
     { title: "Busca o escanea", text: "Producto o código", body: "Escribe el SKU o el nombre, o pasa el lector de código de barras. Usa ↑ ↓ para elegir, Enter para agregar y Esc para limpiar. Puedes cambiar cantidad y precio en la lista." },
     { title: "Cliente y vendedor", text: "Cliente", body: "Si no eliges a nadie, la venta va a «Consumidor final». Un cliente al mayor paga el precio al mayor. El vendedor que elijas es el que suma la comisión." },
     { title: "Forma de pago", text: "Forma de pago", body: "Puedes combinar hasta seis pagos para la venta o la inicial. Agrega otra forma, indica los montos en su moneda y la última cubre el saldo. Si marcas «Cobrar IGTF (3 %)», se suma solo sobre la parte en USD. En efectivo, escribe cuánto recibiste para ver el vuelto de cada pago." },
-    { title: "Cobra la venta", text: "Cobrar", body: "Arriba ves el total con IVA, lo que toca cobrar y su valor en Bs a la tasa BCV de hoy. Pulsa este botón o Ctrl+Enter desde cualquier campo." },
-    { title: "Cómo vender", body: "1. Escanea o busca cada producto y pulsa Enter.\n2. Elige el cliente si no es consumidor final.\n3. Marca la forma de pago y anota lo recibido.\n4. Pulsa Cobrar y, si quieres, «Ver o imprimir» la nota." },
+    { title: "IVA de la venta", text: "Cobrar IVA", body: "Marcado, cada producto suma su IVA. Desmárcalo para vender sin IVA: el total, la inicial y las cuotas se recalculan. La caja recuerda tu elección en este equipo." },
+    { title: "Cobra la venta", text: "Cobrar", body: "Arriba ves el total, lo que toca cobrar y su valor en Bs a la tasa BCV de hoy. Pulsa este botón o Ctrl+Enter desde cualquier campo." },
+    { title: "Cómo vender", body: "1. Escanea o busca cada producto y pulsa Enter.\n2. Elige el cliente si no es consumidor final.\n3. Marca la forma de pago y anota lo recibido.\n4. Pulsa Cobrar y, si quieres, «Ver o imprimir» la venta." },
+  ],
+  "/facturacion/detal": [
+    { title: "Ventas realizadas", body: "Todo lo que se cobró en Venta rápida, con su propia numeración VD. Las notas de entrega de pedidos y ventas a crédito están aparte." },
+    { title: "Abrir una venta", body: "Pulsa el número para verla, imprimirla, anularla o registrar una devolución. Las ventas hechas antes de esta separación conservan su número NE." },
   ],
   "/facturacion": [
     { title: "Cotizaciones", body: "Aquí preparas presupuestos para tus clientes. Es el primer paso del flujo: cotización → pedido → nota de salida → nota de entrega. Una cotización no mueve inventario ni genera deuda." },
-    { title: "Nueva cotización", text: "＋ Nueva cotización", body: "Abre el formulario: eliges cliente, almacén, fecha y forma de pago, y buscas los productos por SKU o nombre. Se guarda como borrador." },
+    { title: "Nueva cotización", text: "＋ Nueva cotización", body: "Abre el formulario: eliges cliente, almacén, fecha y condición de pago, y buscas los productos por SKU o nombre. Se guarda como borrador." },
     { title: "Precios y tasa", body: "Los precios salen en USD según la lista del cliente, al mayor o al detal. En «Más opciones» eliges el vendedor y la tasa: BCV del día o una personalizada. Marca IGTF si pagará en divisas." },
     { title: "Tus cotizaciones", text: "Cotizaciones", area: true, body: "Aquí está la lista con número, cliente, forma de pago, estado y total en USD y Bs. Pulsa el número para abrir una." },
     { title: "Dentro del documento", body: "Puedes editarla mientras sea borrador, imprimirla o sacarla en PDF o Excel, y anularla. Todos los documentos dicen «sin validez fiscal»." },
@@ -20,8 +25,8 @@ export const billing: Record<string, TourStep[]> = {
   ],
   "/facturacion/pedidos": [
     { title: "Pedidos", body: "Un pedido es la venta ya acordada con el cliente. Puede venir de una cotización o crearse aquí directo. De aquí sale la nota de salida o la nota de entrega." },
-    { title: "Nuevo pedido", text: "＋ Nuevo pedido", body: "Crea un pedido sin cotización previa: cliente, almacén, forma de pago y productos. Queda como borrador hasta que lo confirmes." },
-    { title: "Forma de pago", body: "Elige contado, crédito o financiada (Cashea u otra financiadora). Esa condición pasa a la nota de entrega que generes después." },
+    { title: "Nuevo pedido", text: "＋ Nuevo pedido", body: "Crea un pedido sin cotización previa: cliente, almacén, condición de pago y productos. Queda como borrador hasta que lo confirmes." },
+    { title: "Condición de pago", body: "Elige contado, crédito o financiada (Cashea u otra financiadora). Esa condición pasa a la nota de entrega que generes después." },
     { title: "Tus pedidos", text: "Pedidos", area: true, body: "Lista de pedidos con su estado: borrador, confirmado o anulado. Pulsa el número para abrirlo, imprimirlo o anularlo." },
     { title: "Despachar un pedido", body: "1. Abre el pedido.\n2. Pulsa «Crear nota de salida» si la mercancía sale del almacén antes de entregarse, o «Crear nota de entrega» si la entregas directo.\nSolo puedes usar uno de los dos caminos." },
   ],
@@ -33,8 +38,8 @@ export const billing: Record<string, TourStep[]> = {
     { title: "Despachar y entregar", body: "1. Abre la nota de salida.\n2. Pulsa «Confirmar y descontar inventario».\n3. Cuando el cliente reciba, pulsa «Crear nota de entrega»." },
   ],
   "/facturacion/entregas": [
-    { title: "Notas de entrega", body: "Es la venta final. Si es de contado, al confirmarla se registra el cobro solo. Si es a crédito, queda en Cuentas por cobrar. Las ventas de Venta rápida también aparecen aquí." },
-    { title: "Nueva nota de entrega", text: "＋ Nueva nota de entrega", body: "Crea una venta directa sin pedido. Elige cliente, almacén, forma de pago y productos; se guarda como borrador." },
+    { title: "Notas de entrega", body: "Es la venta final. Si es de contado, al confirmarla se registra el cobro solo. Si es a crédito, queda en Cuentas por cobrar. Lo que cobras en Venta rápida está en Ventas realizadas." },
+    { title: "Nueva nota de entrega", text: "＋ Nueva nota de entrega", body: "Crea una venta directa sin pedido. Elige cliente, almacén, condición de pago y productos; se guarda como borrador." },
     { title: "Tus notas de entrega", text: "Notas de entrega", area: true, body: "Lista con número, fecha, cliente, forma de pago, estado y total en USD y Bs. Pulsa el número para abrir la nota e imprimirla." },
     { title: "Ventas a crédito", body: "La nota vence a los días de crédito del cliente si no pones fecha. No se confirma si lo que debe el cliente más esta nota pasa de su límite." },
     { title: "Devoluciones", body: "En una nota confirmada aparece el botón «Devoluciones». Puedes devolver parte o todo: la mercancía vuelve al almacén y, si ya estaba pagada, queda saldo a favor para reembolsar o aplicar a otras notas." },

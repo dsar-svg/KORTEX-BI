@@ -118,7 +118,7 @@ function CalculationView() {
             <td className={cn("text-right", row.profit < 0 && "text-crimson")}>{money(row.profit)}</td>
             <td className={cn("text-right font-semibold", row.commission < 0 ? "text-crimson" : "text-primary")}>{money(row.commission)}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="empty">Asigna un vendedor al facturar o en Venta rápida para ver el detalle.</p>}
+        </table></div> : <p className="empty">Asigna un vendedor en la nota de entrega o en Venta rápida para ver el detalle.</p>}
       </Card>
     </>}
   </main>;

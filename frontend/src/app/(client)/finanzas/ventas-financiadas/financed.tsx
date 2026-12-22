@@ -5,6 +5,7 @@ import { financedSalesPath } from "@/lib/api";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Metric } from "@/components/kpi-cards/metric";
 import { useSession } from "@/components/layout/session";
+import { BankField, useTillAccounts } from "@/components/bank-field";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
@@ -114,10 +115,11 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
             { key: "units", label: "Unidades", display: "number" }, { key: "sales", label: "Ventas", display: "money" },
             { key: "expected_margin", label: "Margen esperado", display: "money" }, { key: "exchange_loss", label: "Pérdida vs. Binance", display: "overdue" }]} /></Card>
       : <>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <Metric label="Ventas financiadas" value={usd(listing.totals.price)} detail={`${listing.sales.length} ventas en los últimos 90 días`} icon="card" />
           <Metric label="Margen esperado" value={usd(listing.totals.expected_margin)} detail="Precio menos costo y comisión, al momento de la venta" icon="graph-up" tone="teal" />
           <Metric label="Pérdida vs. Binance" value={usd(listing.totals.exchange_loss_binance)} detail="Lo que valen menos los Bs cobrados al cambiarlos al dólar paralelo" icon="arrow-right-down" tone={listing.totals.exchange_loss_binance > 0 ? "red" : "dark"} />
+          <Metric label="Te queda" value={usd(listing.totals.expected_margin - listing.totals.exchange_loss_binance)} detail="Margen esperado menos la pérdida de lo ya cobrado; lo pendiente todavía puede perder" icon="wallet-money" tone="teal" />
           <Metric label="Por cobrar" value={usd(listing.totals.pending_usd)} detail={`Hoy ${listing.rates.bcv ? bs(listing.totals.pending_usd * listing.rates.bcv) : "—"} · BCV ${number(listing.rates.bcv, 2)} · Binance ${number(listing.rates.binance, 2)}`} icon="wallet" tone="amber" />
         </div>
         <Card className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -132,18 +134,18 @@ export function FinancedSalesPage({ tab }: { tab: Tab }) {
         <Card className="grid gap-3">
           <h2>Ventas de los últimos 90 días</h2>
           {listing.sales.length ? <div className="overflow-x-auto"><table className="data-table">
-            <thead><tr><th>Fecha</th><th>Cliente</th><th>Financiadora</th><th className="text-right">Precio</th><th className="text-right">Cuotas cobradas</th><th>Estado</th>
-              <th className="text-right">Por cobrar</th><th className="text-right">Margen esperado</th><th className="text-right">Pérdida vs. Binance</th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Cliente</th><th>Financiadora</th><th className="text-right">Precio</th><th className="text-right">Margen esperado</th><th className="text-right">Pérdida vs. Binance</th>
+              <th className="text-right">Cuotas cobradas</th><th>Estado</th><th className="text-right">Por cobrar</th></tr></thead>
             <tbody>{listing.sales.map((sale) => <tr key={sale.id} className={cn(selected === sale.id && "bg-brand-soft")}>
               <td className="whitespace-nowrap">{localDate(sale.sale_date)}</td>
-              <td><button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => openSale(sale.id)}>
+              <td><button type="button" className="text-left font-semibold text-primary underline-offset-2 hover:underline" onClick={() => openSale(sale.id)}>
                 {sale.customer_name}</button>{sale.reference && <small className="block text-muted">{sale.reference}</small>}</td>
               <td>{sale.provider}</td><td className="text-right">{usd(sale.price)}</td>
+              <td className="text-right">{usd(sale.expected_margin)}</td><td className="text-right font-semibold text-crimson">{usd(sale.exchange_loss_binance)}</td>
               <td className="text-right">{sale.paid_installments} de {sale.installments}</td>
               <td><span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", statusLabel[sale.status][1])}>
                 {statusLabel[sale.status][0]}{sale.overdue_installments > 1 ? ` (${sale.overdue_installments})` : ""}</span></td>
-              <td className="text-right">{usd(sale.pending_usd)}</td><td className="text-right">{usd(sale.expected_margin)}</td>
-              <td className="text-right font-semibold text-crimson">{usd(sale.exchange_loss_binance)}</td>
+              <td className="text-right">{usd(sale.pending_usd)}</td>
             </tr>)}</tbody></table></div> : <p className="empty">Todavía no hay ventas financiadas. Registra la primera para ver cuánto margen se pierde por la tasa.</p>}
         </Card>
       </>}
@@ -195,7 +197,7 @@ function PendingInstallments({ rates }: { rates: Listing["rates"] }) {
     }} />;
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2>Cuotas por cobrar</h2>
+      <div><h2>Cuotas de financiadoras</h2>
         <p className="text-sm text-muted">{visible.length} pendientes por {usd(visible.reduce((sum, row) => sum + Number(row.amount_usd), 0))}
           {overdue.length > 0 && <> · <span className="font-semibold text-crimson">{overdue.length} vencidas por {usd(overdue.reduce((sum, row) => sum + Number(row.amount_usd), 0))}</span></>}</p></div>
       {providers.size > 1 && <select className="field w-auto max-w-full" aria-label="Financiadora" value={provider} onChange={(event) => { setProvider(event.target.value); setPicked(new Set()); }}>
@@ -290,7 +292,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
   return <Card className="grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 break-words"><h2>{sale.customer_name}{sale.reference ? ` · ${sale.reference}` : ""}</h2>
-        <p className="text-sm text-muted break-all">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
+        <p className="text-sm text-muted ">{sale.provider}{sale.level ? ` · ${sale.level}` : ""}{sale.provider_ref ? ` · orden ${sale.provider_ref}` : ""} · {localDate(sale.sale_date)} · {usd(sale.price)} ({bs(sale.total_bs)} a tasa BCV {number(sale.base_rate, 4)} del día de la venta)
           {` · Comisión esperada ${usd(sale.commission)} · Comisión retenida (estimada) ${usd(sale.commission_withheld)}`}
           {sale.surplus_bs > 0 && ` · Sobrante ${bs(sale.surplus_bs)}`}</p></div>
       <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +338,7 @@ function SaleDetail({ id, version, onChanged, onClose }: { id: string; version: 
           <td className="text-right">{number(item.binance_rate, 2)}</td><td className="text-right">{usd(item.usd_binance)}</td>
           <td className="text-right whitespace-nowrap">{usd(item.margin_binance)} <small className="text-muted">{pct(item.margin_binance_pct)}</small></td>
           <td>{item.historical ? <small className="text-muted">Cobro de apertura</small> : item.deposit_number != null ? <small className="text-muted">Anular desde Cobros</small>
-            : <Button variant="ghost" disabled={busy} onClick={() => act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) }))}>Deshacer</Button>}</td>
+            : <Button variant="ghost" disabled={busy} onClick={() => { if (confirm("¿Deshacer este cobro? La cuota vuelve a quedar pendiente.")) act(() => api(`/financiamiento/cuotas/${item.id}`, { method: "PATCH", body: JSON.stringify({ paid_date: null }) })); }}>Deshacer</Button>}</td>
         </> : <><td><Button variant={paying === item.id ? "default" : "outline"} disabled={busy} onClick={() => setPaying(item.id)}>Cobrar</Button></td>
           <td colSpan={8} className="text-sm text-muted">Pendiente</td></>}
       </tr>)}</tbody>
@@ -352,18 +354,19 @@ type Payment = { paid_date: string; paid_bs: number | null; payment_method: stri
 function PayForm({ item, saleDate, busy, onPay }: { item: Installment; saleDate: string; busy: boolean; onPay: (payment: Payment) => void }) {
   const today = businessDate();
   const [method, setMethod] = useState("Pago móvil");
+  const [bank, setBank] = useState("");
+  const accounts = useTillAccounts();
   return <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const text = (name: string) => String(form.get(name) ?? "").trim() || null;
     onPay({ paid_date: String(form.get("paid_date")), paid_bs: text("paid_bs") ? Number(form.get("paid_bs")) : null,
-      payment_method: method, bank: bankMethods.has(method) ? text("bank") : null, reference: text("reference") });
+      payment_method: method, bank: bankMethods.has(method) ? bank.trim() || null : null, reference: text("reference") });
   }}>
     <label className="field-label text-xs">Fecha de cobro<input className="field" type="date" name="paid_date" required min={saleDate} max={today} defaultValue={today} /></label>
-    <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => setMethod(event.target.value)}>
+    <label className="field-label text-xs">Forma de pago<select className="field" value={method} onChange={(event) => { setMethod(event.target.value); setBank(""); }}>
       {methods.map((value) => <option key={value}>{value}</option>)}</select></label>
-    {bankMethods.has(method) && <label className="field-label text-xs">Banco<input className="field w-40" name="bank" list="kortex-installment-banks" required />
-      <datalist id="kortex-installment-banks">{(method === "Zelle" ? banksUs : banksVe).map((value) => <option key={value} value={value} />)}</datalist></label>}
+    {bankMethods.has(method) && <label className="field-label text-xs">Banco<BankField accounts={accounts} currency={usdMethods.has(method) ? "USD" : "VES"} value={bank} suggestions={method === "Zelle" ? banksUs : banksVe} listId="kortex-installment-banks" className="field w-40" onChange={setBank} /></label>}
     <label className="field-label text-xs">Referencia<input className="field w-32" name="reference" maxLength={80} /></label>
     {!usdMethods.has(method) && <label className="field-label text-xs">Bs recibidos<input className="field w-36" type="number" name="paid_bs" min="0.01" step="0.01" placeholder="USD × BCV del día" /></label>}
     <Button type="submit" variant="outline" disabled={busy}>Marcar cobrada</Button>

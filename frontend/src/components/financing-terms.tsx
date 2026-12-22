@@ -18,9 +18,9 @@ export const emptyTerms: Terms = { level: "", down: "", installments: 0, provide
 export const casheaLevels: Level[] = [
   { name: "Nivel 1 · Semilla", down_payment_pct: 60, installments: [3] },
   { name: "Nivel 2 · Raíz", down_payment_pct: 50, installments: [3] },
-  { name: "Nivel 3 · Hoja", down_payment_pct: 40, installments: [3, 6, 9, 12] },
-  { name: "Nivel 4 · Tronco", down_payment_pct: 40, installments: [3, 6, 9, 12] },
-  { name: "Nivel 5 · Árbol", down_payment_pct: 40, installments: [3, 6, 9, 12] },
+  { name: "Nivel 3 · Hoja", down_payment_pct: 40, installments: [3, 6] },
+  { name: "Nivel 4 · Tronco", down_payment_pct: 40, installments: [3, 6] },
+  { name: "Nivel 5 · Árbol", down_payment_pct: 40, installments: [3, 6, 9] },
   { name: "Nivel 6 · Araguaney", down_payment_pct: 40, installments: [3, 6, 9, 12] },
 ];
 

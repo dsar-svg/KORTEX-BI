@@ -16,6 +16,7 @@ ZERO = Decimal(0)
 CENT = Decimal("0.01")
 IGTF_PCT = Decimal(3)
 PREFIX = {DocumentKind.QUOTE: "COT", DocumentKind.ORDER: "PED", DocumentKind.DISPATCH: "NS", DocumentKind.INVOICE: "NE"}
+RETAIL_SERIES = "VD"  # ventas de caja: numeración propia, aparte de las notas de entrega
 NEXT = {DocumentKind.QUOTE: {DocumentKind.ORDER},  # la cotización solo se convierte en pedido
         DocumentKind.ORDER: {DocumentKind.DISPATCH, DocumentKind.INVOICE}, DocumentKind.DISPATCH: {DocumentKind.INVOICE},
         DocumentKind.INVOICE: set()}
@@ -59,14 +60,14 @@ def doc_totals(document: SalesDocument, lines, igtf_applies: bool | None = None)
 
 
 def label(document: SalesDocument) -> str:
-    return f"{PREFIX[document.kind]}-{document.number:05d}"
+    return f"{document.series or PREFIX[document.kind]}-{document.number:05d}"
 
 
-async def next_number(db: AsyncSession, tenant_id: UUID, kind: DocumentKind) -> int:
+async def next_number(db: AsyncSession, tenant_id: UUID, kind: DocumentKind, series: str = "") -> int:
     # Serializa la numeración por empresa y tipo hasta el commit.
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"doc:{tenant_id}:{kind.value}"})
     current = await db.scalar(select(func.max(SalesDocument.number)).where(
-        SalesDocument.tenant_id == tenant_id, SalesDocument.kind == kind))
+        SalesDocument.tenant_id == tenant_id, SalesDocument.kind == kind, SalesDocument.series == series))
     return (current or 0) + 1
 
 

@@ -99,12 +99,15 @@ class Customer(Identity, TenantScoped, Base):
 class SalesDocument(Identity, TenantScoped, Base):
     __tablename__ = "sales_documents"
     __table_args__ = (
-        sa.UniqueConstraint("tenant_id", "kind", "number"),
+        sa.UniqueConstraint("tenant_id", "kind", "series", "number"),
         sa.UniqueConstraint("tenant_id", "client_ref"),
         sa.CheckConstraint("igtf_base >= 0", name="igtf_base_nonnegative"),
     )
 
     kind: Mapped[DocumentKind] = mapped_column(enum_column(DocumentKind, "document_kind"))
+    series: Mapped[str] = mapped_column(sa.String(4), server_default="")  # vacío: el prefijo del tipo; VD: venta de caja
+    is_till: Mapped[bool] = mapped_column(server_default=sa.false())  # hecha en Venta rápida, aunque conserve un número NE
+    charge_vat: Mapped[bool] = mapped_column(server_default=sa.true())  # lo que eligió la caja; un reintento debe coincidir
     number: Mapped[int]
     status: Mapped[DocumentStatus] = mapped_column(enum_column(DocumentStatus, "document_status"), server_default="draft")
     customer_id: Mapped[UUID] = mapped_column(sa.ForeignKey("customers.id", ondelete="RESTRICT"))

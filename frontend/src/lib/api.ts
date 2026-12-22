@@ -77,7 +77,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export const labels = {
   pulso: "Pulso Ejecutivo",
   ventas: "Ventas y Rentabilidad",
-  clientes: "Clientes",
+  clientes: "Análisis de clientes",
   finanzas: "Finanzas y Cartera",
   inventario: "Inventario y Rotación",
   agente: "Agente Estratega",

@@ -99,6 +99,7 @@ export function ReturnsPanel({ doc, canViewMargins = true, onChanged }: {
           {item.status === "confirmed" && <Button variant="outline" className="px-2 text-xs" onClick={() => openDetail(item.id)}>
             {detail?.id === item.id ? "Cerrar detalle" : "Detalle / aplicar crédito"}</Button>}
           {item.status === "confirmed" && <Button variant="ghost" className="px-2 text-xs text-crimson" onClick={async () => {
+            if (!confirm(`¿Anular ${item.number}? La mercancía vuelve a salir del inventario.`)) return;
             setNotice(undefined);
             try { await api(`/facturacion/devoluciones/${item.id}/anular`, { method: "POST" }); await refresh(); setNotice({ error: false, message: `${item.number} anulada. La mercancía salió del inventario.` }); }
             catch (error) { setNotice({ error: true, message: (error as Error).message }); }

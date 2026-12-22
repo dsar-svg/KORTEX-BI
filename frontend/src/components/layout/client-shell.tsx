@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SolarIcon, type SolarIconName } from "@/components/ui/solar-icon";
 import { Button } from "@/components/ui/button";
 import { useLogout, useSession } from "./session";
@@ -22,33 +22,37 @@ const financeLinks = [
   { href: routes.finanzas, label: "Cartera" },
   { href: cashPlannerPath, label: "Proyección de caja" },
 ];
+const migrationPath = "/migracion";
 type Space = "analisis" | "operacion";
-type Entry = { href: string; label: string; icon: SolarIconName; module: Module; sections?: { href: string; label: string }[] };
+type Entry = { href: string; label: string; icon: SolarIconName; module: Module; group?: string; sections?: { href: string; label: string }[] };
 // Dos espacios para no mezclar reportes (datos del ERP) con el trabajo diario (documentos propios).
 const analysisModules: Module[] = ["pulso", "ventas", "clientes", "finanzas", "inventario", "agente"];
 const accountModules: Module[] = ["equipo", "suscripcion", "configuracion"];
 const operationEntries: Entry[] = [
-  { href: routes.facturacion, label: labels.facturacion, icon: "bill-list", module: "facturacion", sections: [
-    { href: "/facturacion/caja", label: "Venta rápida" }, { href: routes.facturacion, label: "Cotizaciones" }, { href: "/facturacion/pedidos", label: "Pedidos" },
-    { href: "/facturacion/salidas", label: "Notas de salida" }, { href: "/facturacion/entregas", label: "Notas de entrega" },
-    { href: "/facturacion/clientes", label: "Clientes" }] },
-  { href: receivablesPath, label: "Cuentas por cobrar", icon: "wallet-money", module: "facturacion", sections: [
+  { group: "Vender", href: "/facturacion/caja", label: "Ventas al detal", icon: "card", module: "facturacion", sections: [
+    { href: "/facturacion/caja", label: "Venta rápida" }, { href: "/facturacion/detal", label: "Ventas realizadas" }] },
+  { group: "Vender", href: routes.facturacion, label: "Ventas al mayor", icon: "bill-list", module: "facturacion", sections: [
+    { href: routes.facturacion, label: "Cotizaciones" }, { href: "/facturacion/pedidos", label: "Pedidos" },
+    { href: "/facturacion/salidas", label: "Notas de salida" }, { href: "/facturacion/entregas", label: "Notas de entrega" }] },
+  { group: "Vender", href: "/facturacion/clientes", label: "Clientes", icon: "users-group-two-rounded", module: "facturacion" },
+  { group: "Cobrar", href: receivablesPath, label: "Cuentas por cobrar", icon: "wallet-money", module: "facturacion", sections: [
     { href: receivablesPath, label: "Resumen" }, { href: `${receivablesPath}/notas`, label: "Notas por cobrar" },
     { href: `${receivablesPath}/cobros`, label: "Cobros" }, { href: `${receivablesPath}/estado`, label: "Estado de cuenta" }] },
-  { href: commissionsPath, label: "Comisiones", icon: "chart-square", module: "facturacion", sections: [
-    { href: commissionsPath, label: "Cálculo" }, { href: `${commissionsPath}/tabulador`, label: "Tabulador" }] },
-  { href: purchasesPath, label: "Compras y proveedores", icon: "card", module: "facturacion", sections: [
+  { group: "Cobrar", href: financedSalesPath, label: "Ventas financiadas", icon: "calendar", module: "finanzas", sections: [
+    { href: financedSalesPath, label: "Ventas y margen" }, { href: `${financedSalesPath}/cuotas`, label: "Cuotas de financiadoras" },
+    { href: `${financedSalesPath}/productos`, label: "Por producto" },
+    { href: `${financedSalesPath}/financiadoras`, label: "Financiadoras" }, { href: `${financedSalesPath}/tasas`, label: "Tasas de cambio" }] },
+  { group: "Inventario y compras", href: routes.almacen, label: labels.almacen, icon: "box", module: "almacen", sections: [
+    { href: routes.almacen, label: "Productos y existencias" }, { href: "/almacen/movimientos", label: "Movimientos" },
+    { href: "/almacen/importar", label: "Cargar por Excel" }] },
+  { group: "Inventario y compras", href: purchasesPath, label: "Compras y proveedores", icon: "garage", module: "facturacion", sections: [
     { href: purchasesPath, label: "Resumen" }, { href: `${purchasesPath}/documentos`, label: "Compras" },
     { href: `${purchasesPath}/por-pagar`, label: "Por pagar" }, { href: `${purchasesPath}/pagos`, label: "Pagos" },
     { href: `${purchasesPath}/proveedores`, label: "Proveedores" }] },
-  { href: treasuryPath, label: "Caja y bancos", icon: "wallet", module: "finanzas" },
-  { href: financedSalesPath, label: "Ventas financiadas", icon: "calendar", module: "finanzas", sections: [
-    { href: financedSalesPath, label: "Ventas" }, { href: `${financedSalesPath}/cuotas`, label: "Cuotas por cobrar" },
-    { href: `${financedSalesPath}/productos`, label: "Por producto" },
-    { href: `${financedSalesPath}/financiadoras`, label: "Financiadoras" }, { href: `${financedSalesPath}/tasas`, label: "Tasas de cambio" }] },
-  { href: routes.almacen, label: labels.almacen, icon: "box", module: "almacen", sections: [
-    { href: routes.almacen, label: "Productos y existencias" }, { href: "/almacen/movimientos", label: "Movimientos" },
-    { href: "/almacen/importar", label: "Cargar por Excel" }, { href: "/migracion", label: "Migración inicial" }] },
+  { group: "Dinero", href: treasuryPath, label: "Caja y bancos", icon: "buildings-2", module: "finanzas" },
+  { group: "Dinero", href: commissionsPath, label: "Comisiones", icon: "stars", module: "facturacion", sections: [
+    { href: commissionsPath, label: "Cálculo" }, { href: `${commissionsPath}/tabulador`, label: "Tabulador" }] },
+  { group: "Puesta en marcha", href: migrationPath, label: "Migración inicial", icon: "database", module: "almacen" },
 ];
 
 export function ClientShell({ children }: { children: ReactNode }) {
@@ -116,21 +120,24 @@ export function ClientShell({ children }: { children: ReactNode }) {
     analisis: analysisModules.filter(allowed).map(moduleEntry),
     operacion: session.tenant?.product_type === "connected" ? [] : operationEntries.filter(entry => {
       if (!allowed(entry.module)) return false;
+      if (entry.href === migrationPath && !allowed("facturacion")) return false;  // el servidor pide ambos módulos
       if (entry.href === commissionsPath && session.tenant?.plan_tier === "pulso") return false;
       if (entry.href === financedSalesPath && !session.tenant?.permits_financing) return false;
       return ![treasuryPath, financedSalesPath, purchasesPath, commissionsPath].includes(entry.href) || session.can_view_margins;
     }),
   };
+  // Con un solo canal no hay «mayor»: el mismo flujo de cotización a entrega lleva un nombre neutro.
+  const entryLabel = (entry: Entry) => entry.href === routes.facturacion && !hasDualChannels ? "Pedidos y entregas" : entry.label;
   const both = spaces.analisis.length > 0 && spaces.operacion.length > 0;
   const shown = both ? spaces[space] : [...spaces.analisis, ...spaces.operacion];
   function navLink(entry: Entry) {
     const active = entry.href === pathname || entry === operation || (entry.href === routes.finanzas && !!financeSection);
     return <div key={entry.href}><Link href={entry.href} onClick={() => setDrawer(false)} aria-current={pathname === entry.href ? "page" : undefined}
       className={cn("flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-semibold transition-colors duration-120 lg:min-h-10", active && !financeDetail && !entry.sections ? "bg-white text-primary" : "hover:bg-white/60")}>
-      <SolarIcon name={entry.icon} size={20} className={cn("size-5 shrink-0", active ? "text-primary" : "text-slate-500/85")} /> {entry.label}
+      <SolarIcon name={entry.icon} size={20} className={cn("size-5 shrink-0", active ? "text-primary" : "text-slate-500/85")} /> {entryLabel(entry)}
       {entry.module === "clientes" && lockedCustomers && <SolarIcon name="lock-keyhole" size={15} className="ml-auto text-slate-500" />}
     </Link>{entry.href === routes.finanzas && financeNavigation(true)}
-      {active && entry.sections && <ul aria-label={`Secciones de ${entry.label}`} className="ml-5 grid border-l border-sidebar/20 pl-2">
+      {active && entry.sections && <ul aria-label={`Secciones de ${entryLabel(entry)}`} className="ml-5 grid border-l border-sidebar/20 pl-2">
         {entry.sections.filter(section => !(entry.href === financedSalesPath && session.tenant?.plan_tier === "pulso" && [financedSalesPath, `${financedSalesPath}/productos`].includes(section.href))).map((section) => <li key={section.href}><Link href={section.href} onNavigate={() => setDrawer(false)}
           aria-current={section.href === pathname ? "page" : undefined}
           className={cn("flex min-h-9 items-center rounded-lg px-3 text-[13px] whitespace-nowrap hover:bg-white/70", section.href === pathname && "bg-white font-bold text-primary")}>
@@ -169,7 +176,9 @@ export function ClientShell({ children }: { children: ReactNode }) {
               onClick={() => { setSpace(key); if (!spaces[key].some((entry) => entry.href === pathname)) router.push(lastPage.current[key] ?? spaces[key][0].href); }}>{label}</button>)}
         </div>}
         <nav aria-label="Navegación principal" className="mt-4 grid gap-1">
-          {shown.map(navLink)}
+          {shown.map((entry, index) => <Fragment key={entry.href}>
+            {entry.group && entry.group !== shown[index - 1]?.group && <p className={cn("px-3 text-[11px] font-semibold uppercase tracking-wide text-sidebar/70", index > 0 && "mt-3")}>{entry.group}</p>}
+            {navLink(entry)}</Fragment>)}
           {accountModules.some(allowed) && <p className="mt-4 px-3 text-[11px] font-semibold uppercase tracking-wide text-sidebar/70">Cuenta</p>}
           {accountModules.filter(allowed).map(moduleEntry).map(navLink)}
         </nav>
@@ -189,7 +198,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
         <div className="mx-auto flex min-h-[70px] max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <Button variant="ghost" className="size-11 px-0 lg:hidden" aria-label="Abrir menú" aria-controls="client-sidebar" aria-expanded={drawer} onClick={() => setDrawer(true)}><SolarIcon name="hamburger-menu" /></Button>
-            <div><h1 className="max-sm:text-xl">{operation ? operation.label : financeDetail ? financeSection?.label : labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
+            <div><h1 className="max-sm:text-xl">{operation ? entryLabel(operation) : financeDetail ? financeSection?.label : labels[module]}</h1><div className="text-xs text-muted">{session.tenant?.company_name}</div></div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {visibleFilters && <Button variant="outline" className="sm:hidden" aria-expanded={filtersOpen} aria-controls="portal-filters"

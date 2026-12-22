@@ -161,7 +161,7 @@ async def require_account(db: AsyncSession, tenant_id: UUID, currency: str, meth
     kind = "bank" if bank else "cash"
     names = ", ".join(account.name for account in active if account.kind == kind) or "ninguna"
     where = f"la cuenta «{bank.strip()}»" if bank else "una sola caja de efectivo"
-    raise DocumentError(f"No hay {where} activa en {'USD' if currency == 'USD' else 'Bs'} en Tesorería. "
+    raise DocumentError(f"No hay {where} activa en {'USD' if currency == 'USD' else 'Bs'} en Caja y bancos. "
                         f"{'Cuentas bancarias' if bank else 'Cajas'} en esa moneda: {names}. Escribe el nombre exacto de la cuenta.")
 
 

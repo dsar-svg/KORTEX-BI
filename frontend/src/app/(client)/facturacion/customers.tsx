@@ -13,7 +13,7 @@ import { billingPaths, type Customer } from "./billing";
 type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Card_ = Customer & {
   open_invoices: { id: string; number: string; doc_date: string; due_date: string; total: number; balance: number; days_overdue: number }[];
-  documents: { id: string; kind: Kind; number: string; status: "draft" | "confirmed" | "cancelled"; doc_date: string; total: number; payment_method: string }[];
+  documents: { id: string; kind: Kind; retail: boolean; number: string; status: "draft" | "confirmed" | "cancelled"; doc_date: string; total: number; payment_method: string }[];
 };
 const kindLabel: Record<Kind, string> = { quote: "Cotización", order: "Pedido", dispatch: "Nota de salida", invoice: "Nota de entrega" };
 const statusLabel = { draft: "Borrador", confirmed: "Confirmado", cancelled: "Anulado" };
@@ -30,7 +30,7 @@ export function Customers({ customers, onSaved }: { customers: Customer[]; onSav
       : filter === "overdue" ? Number(item.overdue) > 0 : item.is_active === false));
   const owed = customers.reduce((sum, item) => sum + Number(item.balance ?? 0), 0);
   const late = customers.reduce((sum, item) => sum + Number(item.overdue ?? 0), 0);
-  return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
+  return <div className={cn("grid gap-5", selected && "xl:grid-cols-[3fr_2fr]")}>
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2>Clientes ({customers.length})</h2>
@@ -55,9 +55,7 @@ export function Customers({ customers, onSaved }: { customers: Customer[]; onSav
         : <p className="empty">{customers.length ? "Ningún cliente coincide." : "Registra tu primer cliente o impórtalos en Migración inicial."}</p>}
     </Card>
     {selected === "new" ? <CustomerForm onCancel={() => setSelected(null)} onSaved={(id) => { setSelected(id); onSaved(); }} />
-      : selected ? <CustomerCard id={selected} version={customers} onClose={() => setSelected(null)} onSaved={onSaved} />
-      : <Card className="grid content-start gap-2"><h2>Ficha del cliente</h2>
-        <p className="text-sm text-muted">Elige un cliente para ver sus datos, su crédito, lo que debe y sus documentos.</p></Card>}
+      : selected && <CustomerCard id={selected} version={customers} onClose={() => setSelected(null)} onSaved={onSaved} />}
   </div>;
 }
 
@@ -107,7 +105,7 @@ function CustomerCard({ id, version, onClose, onSaved }: { id: string; version: 
         <thead><tr><th>Documento</th><th>Fecha</th><th>Estado</th><th className="text-right">Total</th></tr></thead>
         <tbody>{data.documents.map((row) => <tr key={row.id}>
           <td><Link className="font-semibold text-primary hover:underline whitespace-nowrap" href={`${billingPaths[row.kind]}?doc=${row.id}`}>{row.number}</Link>
-            <small className="block text-muted">{kindLabel[row.kind]}</small></td>
+            <small className="block text-muted">{row.retail ? "Venta al detal" : kindLabel[row.kind]}</small></td>
           <td className="whitespace-nowrap">{localDate(row.doc_date)}</td><td>{statusLabel[row.status]}</td><td className="text-right">{money(row.total)}</td></tr>)}</tbody></table></div>
         : <p className="text-sm text-muted">Todavía no tiene documentos.</p>}
     </div>

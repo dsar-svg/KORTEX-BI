@@ -23,7 +23,7 @@ type Kind = "quote" | "order" | "dispatch" | "invoice";
 type Status = "draft" | "confirmed" | "cancelled";
 type Payment = "cash" | "credit" | "financed";
 type Totals = { gross: number; discount: number; subtotal: number; tax: number; igtf: number; cash_rounding?: number; cash_rounding_bs?: number; total: number; total_bs: number; cost?: number; margin?: number };
-type Row = Totals & { id: string; kind: Kind; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
+type Row = Totals & { id: string; kind: Kind; retail: boolean; number: string; status: Status; customer: string; doc_date: string; payment_method: Payment };
 export type Customer = {
   id: string; name: string; tax_id: string | null; phone: string | null; email: string | null; address: string | null; price_list: "retail" | "wholesale";
   contact_name?: string | null; credit_limit?: number | null; credit_days?: number; notes?: string | null; is_active?: boolean;
@@ -66,10 +66,14 @@ function preview(lines: Line[], igtf: boolean, rate: number): Totals {
   return { gross: round(gross), discount: round(gross) - subtotal, subtotal, tax, igtf: igtfAmount, total, total_bs: round(total * rate) };
 }
 
+const retailPath = "/facturacion/detal";
+const titleOf = (doc: { kind: Kind; retail: boolean }) => doc.retail ? "Venta al detal" : kinds[doc.kind].single;
+
 export const billingPaths: Record<Kind | "clientes", string> = { quote: "/facturacion", order: "/facturacion/pedidos", dispatch: "/facturacion/salidas",
   invoice: "/facturacion/entregas", clientes: "/facturacion/clientes" };
 
-export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
+// retail: las ventas hechas en la caja, que tienen lista y numeración propias (VD) aparte de las notas de entrega.
+export function BillingPage({ tab, retail = false }: { tab: Kind | "clientes"; retail?: boolean }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>();
   const [catalog, setCatalog] = useState<Catalog>();
@@ -81,6 +85,7 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
     if (url !== window.location.pathname + window.location.search) window.history.pushState(null, "", url);
   };
   const [version, setVersion] = useState(0);
+  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const reload = () => setVersion((value) => value + 1);
   useEffect(() => {
@@ -104,37 +109,44 @@ export function BillingPage({ tab }: { tab: Kind | "clientes" }) {
     if (tab === "clientes") return;
     const controller = new AbortController();
     setRows(undefined);
-    api<Row[]>(`/facturacion/documentos?kind=${tab}`, { signal: controller.signal }).then(setRows)
+    api<Row[]>(`/facturacion/documentos?kind=${tab}${tab === "invoice" ? `&retail=${retail}` : ""}`, { signal: controller.signal }).then(setRows)
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, [tab, version]);
+  }, [tab, retail, version]);
+
+  const needle = query.trim().toLowerCase();
+  const visible = rows?.filter((row) => `${row.number} ${row.customer} ${paymentLabel[row.payment_method]} ${statusLabel[row.status]}`.toLowerCase().includes(needle));
 
   return <main className="workspace grid gap-5">
     {tab === "quote" && !open && <GettingStarted />}
     {error && <div role="alert" className="notice-error flex flex-wrap items-center justify-between gap-3">{error}<Button variant="outline" onClick={() => { setError(""); reload(); }}>Reintentar</Button></div>}
-    {!catalog ? !error && <KortexSpinner label="Cargando facturación…" />
+    {!catalog ? !error && <KortexSpinner label="Cargando…" />
       : tab === "clientes" ? <Customers customers={catalog.customers} onSaved={reload} />
       : <>
         {open === "new" ? <Editor kind={tab} catalog={catalog} onClose={() => setOpen(null)} onSaved={(id) => { setOpen(id); reload(); }} />
-          : open ? <Viewer key={open} id={open} catalog={catalog} version={version} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
+          : open ? <Viewer key={open} id={open} catalog={catalog} version={version} retail={retail} onOpen={(id, kind) => { if (kind && kind !== tab) router.push(`${billingPaths[kind]}?doc=${id}`); else setOpen(id); }} onChanged={reload} onClose={() => setOpen(null)} />
+          : retail ? <Button className="justify-self-start" onClick={() => router.push("/facturacion/caja")}><span aria-hidden="true">＋</span> Nueva venta rápida</Button>
           : <Button className="justify-self-start" onClick={() => setOpen("new")}><span aria-hidden="true">＋</span> {newLabel(tab)}</Button>}
-        <Card className="grid gap-3"><h2>{kinds[tab].plural}</h2>
-          {!rows ? <KortexSpinner label="Cargando documentos…" /> : rows.length ? <div className="overflow-x-auto"><table className="data-table">
+        <Card className="grid gap-3"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2>{retail ? "Ventas realizadas" : kinds[tab].plural}</h2>
+          {retail && <p className="text-sm text-muted">Lo que se cobró en Venta rápida.</p>}</div>
+          {!!rows?.length && <input className="field max-w-64" type="search" aria-label="Buscar documento" placeholder="Buscar número o cliente" value={query} onChange={(event) => setQuery(event.target.value)} />}</div>
+          {!rows || !visible ? <KortexSpinner label="Cargando documentos…" /> : visible.length ? <div className="overflow-x-auto"><table className="data-table">
             <thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Pago</th><th>Estado</th><th className="text-right">Total USD</th><th className="text-right">Total Bs</th></tr></thead>
-            <tbody>{rows.map((row) => <tr key={row.id} className={cn(open === row.id && "bg-brand-soft")}>
+            <tbody>{visible.map((row) => <tr key={row.id} className={cn(open === row.id && "bg-brand-soft")}>
               <td><button type="button" className="whitespace-nowrap font-semibold text-primary hover:underline" onClick={() => setOpen(row.id)}>{row.number}</button></td>
               <td className="whitespace-nowrap">{localDate(row.doc_date)}</td><td>{row.customer}</td><td>{paymentLabel[row.payment_method]}</td>
               <td><span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", statusTone[row.status])}>{statusLabel[row.status]}</span></td>
               <td className="text-right">{money(row.total)}</td><td className="text-right whitespace-nowrap">{bs(row.total_bs)}</td>
-            </tr>)}</tbody></table></div> : <p className="empty">Todavía no hay {kinds[tab].plural.toLowerCase()}.</p>}
+            </tr>)}</tbody></table></div> : <p className="empty">{rows.length ? "Ningún documento coincide." : <>Todavía no hay {retail ? "ventas al detal" : kinds[tab].plural.toLowerCase()}.</>}</p>}
         </Card>
       </>}
   </main>;
 }
 
-function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
-  id: string; catalog: Catalog; version: number; onOpen: (id: string, kind?: Kind) => void; onChanged: () => void; onClose: () => void;
+function Viewer({ id, catalog, version, retail, onOpen, onChanged, onClose }: {
+  id: string; catalog: Catalog; version: number; retail: boolean; onOpen: (id: string, kind?: Kind) => void; onChanged: () => void; onClose: () => void;
 }) {
+  const router = useRouter();
   const { can_view_margins, tenant } = useSession();
   const [doc, setDoc] = useState<Detail>();
   const [editing, setEditing] = useState(false);
@@ -144,10 +156,14 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     setEditing(false);
-    api<Detail>(`/facturacion/documentos/${id}`, { signal: controller.signal }).then(setDoc)
+    api<Detail>(`/facturacion/documentos/${id}`, { signal: controller.signal }).then((found) => {
+      // Cobros, comisiones y clientes enlazan a Notas de entrega: una venta de caja se abre en su propia sección.
+      if (found.kind === "invoice" && found.retail !== retail) router.replace(`${found.retail ? retailPath : billingPaths.invoice}?doc=${id}`);
+      else setDoc(found);
+    })
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
-  }, [id, version]);
+  }, [id, retail, router, version]);
   async function act(path: string, body?: object, open?: Kind) {
     setBusy(true); setError("");
     try {
@@ -177,7 +193,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
   <Card className="print-area grid gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted">{kinds[doc.kind].single} · sin validez fiscal</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted">{titleOf(doc)} · sin validez fiscal</p>
         <h2>{doc.number} <span className={cn("ml-2 rounded-full px-2 py-0.5 align-middle text-xs font-semibold", statusTone[doc.status])}>{statusLabel[doc.status]}</span></h2>
         <p className="text-sm text-muted">{localDate(doc.doc_date)}{doc.due_date ? ` · vence ${localDate(doc.due_date)}` : ""} · {doc.warehouse.name}
           {doc.salesperson ? ` · Vendedor: ${doc.salesperson}` : ""}</p>
@@ -199,9 +215,7 @@ function Viewer({ id, catalog, version, onOpen, onChanged, onClose }: {
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Cliente</p><strong>{doc.customer.name}</strong>
         {doc.customer.tax_id && <p>RIF {doc.customer.tax_id}</p>}{doc.customer.address && <p className="text-muted">{doc.customer.address}</p>}</div>
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Pago</p><strong>{paymentLabel[doc.payment_method]}{doc.provider ? ` · ${doc.provider.name}` : ""}</strong>
-        {doc.financing_terms && <p>{[doc.financing_terms.level, doc.financing_terms.down_payment != null && `inicial ${money(doc.financing_terms.down_payment)}`,
-          doc.financing_terms.installments && `${doc.financing_terms.installments} cuotas`, doc.financing_terms.provider_ref && `orden ${doc.financing_terms.provider_ref}`]
-          .filter(Boolean).join(" · ")}</p>}
+        {doc.financing_terms && <p>{financingText(doc)}</p>}
         <p>Tasa {doc.rate_source === "bcv" ? "BCV" : "personalizada"}: {number(doc.exchange_rate, 4)} Bs/USD</p>{doc.igtf_applies && <p>Pago en divisas (IGTF 3 %)</p>}</div>
       <div className="rounded-xl bg-canvas p-3 text-sm"><p className="text-xs text-muted">Documentos relacionados</p>
         {doc.related.length ? doc.related.map((item) => <button key={item.id} type="button" className="block text-left text-primary hover:underline print:no-underline"
@@ -255,17 +269,22 @@ function netAmounts(lines: Line[], subtotal: number): number[] {
   return amounts.map((value) => value / 100);
 }
 
+function financingText({ financing_terms: terms }: Detail): string {
+  return terms ? [terms.level, terms.down_payment != null && `inicial ${money(terms.down_payment)}`,
+    terms.installments && `${terms.installments} cuotas`, terms.provider_ref && `orden ${terms.provider_ref}`].filter(Boolean).join(" · ") : "";
+}
+
 function printable(doc: Detail, company: string): Printable {
   const nets = netAmounts(doc.lines, doc.subtotal);
   return {
-    title: kinds[doc.kind].single, number: doc.number, company,
+    title: titleOf(doc), number: doc.number, company,
     badge: `${statusLabel[doc.status]} · Sin validez fiscal`,
     date: [`Fecha: ${localDate(doc.doc_date)}`, doc.due_date && `Vence: ${localDate(doc.due_date)}`, `Almacén: ${doc.warehouse.name}`,
       doc.salesperson && `Vendedor: ${doc.salesperson}`].filter(Boolean).join(" · "),
     blocks: [
       { label: "Cliente", lines: [doc.customer.name, doc.customer.tax_id && `RIF/CI: ${doc.customer.tax_id}`, doc.customer.address,
         doc.customer.phone && `Tel.: ${doc.customer.phone}`].filter((line): line is string => !!line) },
-      { label: "Condiciones de pago", lines: [`${paymentLabel[doc.payment_method]}${doc.provider ? ` · ${doc.provider.name}` : ""}`,
+      { label: "Condiciones de pago", lines: [`${paymentLabel[doc.payment_method]}${doc.provider ? ` · ${doc.provider.name}` : ""}`, ...(financingText(doc) ? [financingText(doc)] : []),
         `Tasa ${doc.rate_source === "bcv" ? "BCV" : "acordada"}: ${number(doc.exchange_rate, 4)} Bs/USD`, ...(doc.igtf_applies ? ["Pago en divisas (IGTF 3 %)"] : [])] },
       ...(doc.related.length ? [{ label: "Documentos relacionados", lines: doc.related.map((item) => `${item.relation === "source" ? "Viene de" : "Generó"} ${item.number}`) }] : []),
     ],
@@ -337,10 +356,14 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
     `${product.sku} ${product.name}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8);
   const warehouseName = catalog.warehouses.find((item) => item.id === warehouseId)?.name ?? "";
   const customer = catalog.customers.find((item) => item.id === customerId);
+  function addProduct(product: Product) {
+    setLines([...lines, { product_id: product.id, sku: product.sku, description: product.name, quantity: 1, unit_price: priceFor(product, customer), discount_pct: 0, tax_rate: product.tax_rate }]);
+    setQuery("");
+  }
   const update = (index: number, patch: Partial<Line>) => setLines(lines.map((line, position) => position === index ? { ...line, ...patch } : line));
   if (!catalog.customers.length || !catalog.warehouses.length || !catalog.products.length) return <Card className="grid gap-2">
     <h2>Faltan datos para facturar</h2>
-    <p className="text-sm text-muted">Necesitas al menos un cliente (pestaña Clientes) y productos con almacén (módulo Productos y almacén).</p>
+    <p className="text-sm text-muted">Necesitas al menos un cliente (módulo Clientes) y productos con almacén (módulo Productos y almacén).</p>
     <Button variant="outline" className="justify-self-start" onClick={onClose}>Volver</Button></Card>;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -383,7 +406,7 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
         <label className="field-label">Almacén<select className="field" value={warehouseId} onChange={(event) => setWarehouseId(event.target.value)}>
           {catalog.warehouses.map((item) => <option key={item.id} value={item.id}>{item.name}{item.channel ? ` · ${item.channel === "retail" ? "detal" : "mayor"}` : ""}</option>)}</select></label>
         <label className="field-label">Fecha<input className="field" type="date" required value={docDate} onChange={(event) => setDocDate(event.target.value)} /></label>
-        <label className="field-label">Forma de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
+        <label className="field-label">Condición de pago<select className="field" value={payment} onChange={(event) => setPayment(event.target.value as Payment)}>
           {(Object.keys(paymentLabel) as Payment[]).filter(key => key !== "financed" || tenant?.permits_financing).map((key) => <option key={key} value={key}>{paymentLabel[key]}</option>)}</select></label>
         {payment === "financed" && <label className="field-label">Financiadora<select className="field" required value={providerId} onChange={(event) => { setProviderId(event.target.value); setTerms(emptyTerms); }}>
           {providers.length ? providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">Regístrala en Ventas financiadas</option>}</select></label>}
@@ -406,10 +429,16 @@ function Editor({ kind, catalog, initial, onClose, onSaved }: {
       <fieldset className="grid gap-3 rounded-xl border border-line p-3">
         <legend className="px-2 font-semibold">Productos</legend>
         <div className="relative">
-          <label className="field-label">Buscar producto por SKU o nombre<input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ej.: NEV-01 o nevera" /></label>
+          <label className="field-label">Buscar producto por SKU o nombre<input className="field" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Escribe el SKU o el nombre"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();  // Enter o el lector agregan el producto; no guardan el borrador
+              const pick = catalog.products.find((item) => item.sku.toLowerCase() === query.trim().toLowerCase()) ?? matches[0];
+              if (pick) addProduct(pick);
+            }} /></label>
           {matches.length > 0 && <ul className="absolute z-10 mt-1 grid w-full gap-0.5 rounded-xl border border-line bg-white p-1 shadow-lg">
             {matches.map((product) => <li key={product.id}><button type="button" className="flex w-full justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-canvas"
-              onClick={() => { setLines([...lines, { product_id: product.id, sku: product.sku, description: product.name, quantity: 1, unit_price: priceFor(product, catalog.customers.find((item) => item.id === customerId)), discount_pct: 0, tax_rate: product.tax_rate }]); setQuery(""); }}>
+              onClick={() => addProduct(product)}>
               <span><span className="font-mono text-xs">{product.sku}</span> · {product.name}</span>
               <span className="text-muted">{money(priceFor(product, catalog.customers.find((item) => item.id === customerId)))} · {number(product.stock[warehouseName] ?? 0)} en {warehouseName}</span></button></li>)}
           </ul>}

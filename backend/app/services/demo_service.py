@@ -14,7 +14,7 @@ from app.core.access import business_today
 from app.core.plans import PLANS
 from app.core.sales_channels import SalesChannel
 from app.core.security import passwords
-from app.models import (CashAccount, FinancedInstallment, FinancedSale, FinancingDeposit, FinancingDepositLine,
+from app.models import (CashAccount, FinancedInstallment, FinancedSale, FinancedSaleLine, FinancingDepositLine,
                         FinancingProvider, PlanTier, Role, Tenant, User, WarehouseStock)
 from app.models.accounts import DEMO_TENANT_ID
 from app.services.documents import lock_tenant, money
@@ -31,13 +31,20 @@ DEMO_COMPANIES = {
     5: ("Horizonte Occidente C.A.", ("Maracaibo", "Cabimas")),
 }
 CATALOG = (
-    ("Herramientas", "Taladro industrial", 65), ("Herramientas", "Juego de brocas", 18),
-    ("Construcción", "Cemento gris", 9), ("Construcción", "Mortero listo", 15),
-    ("Electricidad", "Cable THW", 42), ("Electricidad", "Interruptor bipolar", 16),
-    ("Plomería", "Tubería PVC", 7), ("Plomería", "Válvula de paso", 14),
-    ("Pinturas", "Pintura exterior", 24), ("Pinturas", "Esmalte industrial", 19),
-    ("Seguridad industrial", "Casco de seguridad", 12), ("Seguridad industrial", "Guantes anticorte", 8),
+    ("Laptops", "Laptop 15 pulgadas Ryzen 5", 560), ("Laptops", "Laptop 14 pulgadas Core i5", 640),
+    ("Computadoras", "PC de escritorio Core i5", 480), ("Computadoras", "PC gamer Ryzen 7", 980),
+    ("Monitores", "Monitor 24 pulgadas IPS", 145), ("Monitores", "Monitor curvo 27 pulgadas", 215),
+    ("Impresoras", "Impresora multifuncional de tinta", 230), ("Impresoras", "Impresora láser", 165),
+    ("Almacenamiento", "Disco SSD 480 GB", 45), ("Almacenamiento", "Disco externo 1 TB", 68),
+    ("Accesorios", "Teclado mecánico", 38), ("Accesorios", "Mouse inalámbrico", 16),
 )
+# Catálogo de la muestra anterior: las ventas que ya entraron en un depósito no se borran, solo cambian de producto.
+OLD_PRODUCTS = {
+    "Taladro industrial": "Monitor curvo 27 pulgadas", "Juego de brocas": "Disco externo 1 TB", "Cemento gris": "Teclado mecánico",
+    "Mortero listo": "Disco externo 1 TB", "Cable THW": "Impresora láser", "Interruptor bipolar": "Disco externo 1 TB",
+    "Tubería PVC": "Mouse inalámbrico", "Válvula de paso": "Disco SSD 480 GB", "Pintura exterior": "Disco externo 1 TB",
+    "Esmalte industrial": "Disco externo 1 TB", "Casco de seguridad": "Disco SSD 480 GB", "Guantes anticorte": "Teclado mecánico",
+}
 
 
 def build_snapshot(company_id: int, warehouses: list[str], today: date) -> Snapshot:
@@ -63,7 +70,8 @@ def build_snapshot(company_id: int, warehouses: list[str], today: date) -> Snaps
         pool = products[:-6] if (today - issued).days < 65 else products
         lines = []
         for product in random.sample(pool, random.randint(2, 4)):
-            quantity = Decimal(random.randint(3, 33))
+            # Los equipos caros se venden por pocas unidades: así ventas, cartera y caja siguen en la misma escala.
+            quantity = max(Decimal(1), (random.randint(3, 33) * 20 / product.sale_price).quantize(Decimal(1)))
             lines.append(InvoiceLine(
                 product.external_id, quantity, product.sale_price, product.cost_price,
                 product.sale_price * quantity, (product.sale_price - product.cost_price) * quantity,
@@ -127,7 +135,10 @@ DEMO_PROVIDERS = (
     ("Cashea", Decimal(4), Decimal(40), 3, 14, [
         {"name": "Nivel 1 · Semilla", "down_payment_pct": 60, "installments": [3]},
         {"name": "Nivel 2 · Raíz", "down_payment_pct": 50, "installments": [3]},
-        {"name": "Nivel 3 · Hoja", "down_payment_pct": 40, "installments": [3, 6]}]),
+        {"name": "Nivel 3 · Hoja", "down_payment_pct": 40, "installments": [3, 6]},
+        {"name": "Nivel 4 · Tronco", "down_payment_pct": 40, "installments": [3, 6]},
+        {"name": "Nivel 5 · Árbol", "down_payment_pct": 40, "installments": [3, 6, 9]},
+        {"name": "Nivel 6 · Araguaney", "down_payment_pct": 40, "installments": [3, 6, 9, 12]}]),
     ("Krece", Decimal(6), Decimal(30), 4, 15, []),
 )
 DEMO_BUYERS = ("María González", "José Rodríguez", "Ana Pérez", "Carlos Hernández", "Luisa Martínez", "Pedro Ramírez",
@@ -135,30 +146,35 @@ DEMO_BUYERS = ("María González", "José Rodríguez", "Ana Pérez", "Carlos Her
 DEMO_FINANCED_PREFIX = "DEMO-FIN-"
 
 
-async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
-    """Rehace la muestra: borra las ventas DEMO-FIN- y los depósitos que las cubren, y genera 16 ventas nuevas.
-    Así la demo no acumula ventas de corridas anteriores ni de esquemas viejos (DEMO-FIN-001…)."""
-    await lock_tenant(db, tenant.id)
-    sale_ids = select(FinancedSale.id).where(
-        FinancedSale.tenant_id == tenant.id, FinancedSale.reference.startswith(DEMO_FINANCED_PREFIX))
-    # Solo depósitos con todas sus cuotas en ventas demo: uno que también cubra cuotas reales se conserva.
-    deposit_ids = list(await db.scalars(select(FinancingDepositLine.deposit_id).where(
-        FinancingDepositLine.sale_id.in_(sale_ids)).distinct().except_(select(FinancingDepositLine.deposit_id).where(
-        FinancingDepositLine.sale_id.not_in(sale_ids)))))
-    await db.execute(delete(FinancedSale).where(FinancedSale.id.in_(sale_ids)))  # las cuotas y sus partes caen en cascada
-    if deposit_ids:
-        await db.execute(delete(FinancingDepositLine).where(FinancingDepositLine.deposit_id.in_(deposit_ids)))
-        await db.execute(delete(FinancingDeposit).where(FinancingDeposit.tenant_id == tenant.id,
-                                                        FinancingDeposit.id.in_(deposit_ids)))
-    existing = {}
+async def upsert_demo_providers(db: AsyncSession, tenant: Tenant) -> dict[str, FinancingProvider]:
+    """Crea las financiadoras de la muestra si faltan y, solo en la empresa demo, actualiza sus niveles."""
     providers = {item.name: item for item in await db.scalars(
         select(FinancingProvider).where(FinancingProvider.tenant_id == tenant.id))}
     for name, commission, down, count, interval, levels in DEMO_PROVIDERS:
         if name not in providers:
             providers[name] = FinancingProvider(tenant_id=tenant.id, name=name, commission_pct=commission,
-                                                down_payment_pct=down, installments=count, interval_days=interval, levels=levels)
+                                                down_payment_pct=down, installments=count, interval_days=interval,
+                                                levels=levels)
             db.add(providers[name])
+        elif tenant.id == DEMO_TENANT_ID and providers[name].levels != levels:
+            providers[name].levels = levels
     await db.flush()
+    return providers
+
+
+async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
+    """Renueva la muestra hasta 16 ventas. Las que ya entraron en un depósito se conservan, porque su detalle es inmutable
+    en la base; el resto se borra y se genera de nuevo."""
+    await lock_tenant(db, tenant.id)
+    demo_sales = (FinancedSale.tenant_id == tenant.id, FinancedSale.reference.startswith(DEMO_FINANCED_PREFIX))
+    await db.execute(delete(FinancedSale).where(*demo_sales, ~select(FinancingDepositLine.id).where(
+        FinancingDepositLine.sale_id == FinancedSale.id).exists()))  # las cuotas y sus partes caen en cascada
+    kept = {sale.reference: sale for sale in await db.scalars(select(FinancedSale).where(*demo_sales))}
+    skus = {name: f"H1-{index:02}-1" for index, (_, name, _) in enumerate(CATALOG, 1)}
+    for line in await db.scalars(select(FinancedSaleLine).where(FinancedSaleLine.sale_id.in_([sale.id for sale in kept.values()]))):
+        if name := OLD_PRODUCTS.get(line.product_name.split(" · ")[0]):
+            line.product_name, line.sku = f"{name} · Modelo 1", skus[name]
+    providers = await upsert_demo_providers(db, tenant)
     book = await RateBook.load(db)
     random = Random(7)
     sample = {}
@@ -174,13 +190,13 @@ async def publish_financed_demo(db: AsyncSession, tenant: Tenant, today: date):
         lines = []
         for category_index in random.sample(range(len(CATALOG)), random.randint(1, 2)):
             _, product, price = CATALOG[category_index]
-            unit_price = Decimal(price * 4)
+            unit_price = Decimal(price)
             lines.append({"sku": f"H1-{category_index + 1:02}-1", "product_name": f"{product} · Modelo 1",
-                          "quantity": Decimal(random.randint(1, 3)), "unit_price": unit_price,
+                          "quantity": Decimal(random.randint(1, 3) if price < 100 else 1), "unit_price": unit_price,
                           "unit_cost": (unit_price * random.randrange(58, 72) / 100).quantize(Decimal(".01"))})
         reference = f"{DEMO_FINANCED_PREFIX}{day:%Y%m%d}"
-        if reference in existing:
-            sample[existing[reference].id] = existing[reference]
+        if reference in kept:
+            sample[kept[reference].id] = kept[reference]
             continue
         sale = await create_financed_sale(
             db, tenant.id, provider, DEMO_BUYERS[index % len(DEMO_BUYERS)], reference, day, lines,

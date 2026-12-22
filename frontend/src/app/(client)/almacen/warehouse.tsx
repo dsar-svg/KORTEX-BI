@@ -45,7 +45,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
   const dual = tenant?.has_dual_sales_channels;
   const atLimit = tenant?.warehouse_limit != null && warehouses.length >= tenant.warehouse_limit;
   const [editing, setEditing] = useState<Product | null>(null);
-  const [panel, setPanel] = useState<"producto" | "ajuste" | "traslado" | "almacen">("producto");
+  const [panel, setPanel] = useState<"producto" | "ajuste" | "traslado" | "almacen" | null>(products.length ? null : "producto");
   const [kind, setKind] = useState("entry");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "low" | "empty" | "inactive">("all");
@@ -91,8 +91,13 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
       quantity: Number(form.get("quantity")), note: form.get("note") || null }, "Traslado registrado.");
   }
   const byChannel = (channel: Warehouse["channel"]) => warehouses.filter((item) => item.channel === channel);
+  const totals = dual && warehouses.length > 2;  // con un almacén por canal repetirían la existencia
   const sumOf = (item: Product, channel: Warehouse["channel"]) => byChannel(channel).reduce((sum, store) => sum + Number(item.stock[store.name] ?? 0), 0);
-  return <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
+  return <div className={cn("grid gap-5", panel && "xl:grid-cols-[3fr_2fr]")}>
+    <div className="flex flex-wrap gap-2 xl:col-span-full">
+      {([["producto", editing ? "Editar producto" : "Nuevo producto"], ["ajuste", "Ingreso o egreso"], ["traslado", "Traslado"], ["almacen", "Almacenes"]] as const).map(([key, label]) =>
+        <Button key={key} variant={panel === key ? "default" : "outline"} aria-pressed={panel === key} onClick={() => { setPanel(key); setNotice(undefined); }}>{label}</Button>)}
+    </div>
     <Card className="grid content-start gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2>Productos ({products.length})</h2>
         <div className="flex flex-wrap gap-2">
@@ -104,7 +109,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
       {visible.length ? <div className="overflow-x-auto"><table className="data-table">
         <thead><tr><th>SKU</th><th>Producto</th><th className="text-right">{dual ? "Detal" : "Precio"}</th>{dual && <th className="text-right">Mayor</th>}{can_view_margins && <th className="text-right">Costo prom.</th>}<th className="text-right">IVA</th>
           {warehouses.map((item) => <th key={item.id} className="text-right">{item.name}{dual && <span className="block text-xs font-normal text-muted">{channelLabel[item.channel]}</span>}</th>)}
-          {dual && <><th className="text-right">Total mayor</th><th className="text-right">Total detal</th></>}</tr></thead>
+          {totals && <><th className="text-right">Total mayor</th><th className="text-right">Total detal</th></>}</tr></thead>
         <tbody>{visible.map((item) => <tr key={item.id} className={cn(editing?.id === item.id && "bg-brand-soft", !item.is_active && "opacity-60")}>
           <td className="whitespace-nowrap font-mono text-xs">{item.sku}</td>
           <td><button type="button" className="text-left font-semibold text-primary hover:underline" onClick={() => { setEditing(item); setPanel("producto"); setNotice(undefined); }}>{item.name}</button>
@@ -112,15 +117,12 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
           <td className="text-right">{money(item.price)}</td>{dual && <td className="text-right">{item.wholesale_price != null ? money(item.wholesale_price) : "—"}</td>}{can_view_margins && <td className="text-right">{money(item.unit_cost)}</td>}
           <td className="text-right">{number(item.tax_rate)}%</td>
           {warehouses.map((store) => <td key={store.id} className="text-right">{number(item.stock[store.name] ?? 0, (item.stock[store.name] ?? 0) % 1 ? 2 : 0)}</td>)}
-          {dual && (["wholesale", "retail"] as const).map((channel) => <td key={channel} className={cn("text-right font-semibold", sumOf(item, channel) <= 0 && "text-crimson")}>
+          {totals && (["wholesale", "retail"] as const).map((channel) => <td key={channel} className={cn("text-right font-semibold", sumOf(item, channel) <= 0 && "text-crimson")}>
             {number(sumOf(item, channel), sumOf(item, channel) % 1 ? 2 : 0)}</td>)}
         </tr>)}</tbody></table></div> : <p className="empty">{products.length ? "Ningún producto coincide." : "Crea productos o cárgalos por Excel."}</p>}
     </Card>
-    <Card className="grid content-start gap-3">
-      <div className="flex flex-wrap gap-2">
-        {([["producto", editing ? "Editar producto" : "Nuevo producto"], ["ajuste", "Ingreso o egreso"], ["traslado", "Traslado"], ["almacen", "Almacenes"]] as const).map(([key, label]) =>
-          <Button key={key} variant={panel === key ? "default" : "outline"} aria-pressed={panel === key} onClick={() => { setPanel(key); setNotice(undefined); }}>{label}</Button>)}
-      </div>
+    {panel && <Card className="grid content-start gap-3">
+      <Button variant="ghost" className="justify-self-end" onClick={() => { setPanel(null); setEditing(null); setNotice(undefined); }}>Cerrar</Button>
       {panel === "producto" ? <form key={editing?.id ?? "new"} className="grid gap-3" onSubmit={submitProduct}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field-label">SKU<input className="field" name="sku" required maxLength={80} defaultValue={editing?.sku} /></label>
@@ -193,7 +195,7 @@ function Products({ products, warehouses, onSaved }: { products: Product[]; ware
         {atLimit && <p className="text-sm text-muted">Alcanzaste el límite de almacenes de tu plan.</p>}
         {dual && <p className="text-xs text-muted">La venta rápida descuenta del inventario al detal. Las notas de clientes al mayor salen por defecto del inventario al mayor.</p>}
       </div>}
-    </Card>
+    </Card>}
   </div>;
 }
 
